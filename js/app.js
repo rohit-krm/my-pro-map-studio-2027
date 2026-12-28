@@ -22,7 +22,10 @@ import {
   drawLiveHud,
   drawActiveZoneBadge,
   drawMinimalEnding,
-  draw2DCarFallback,
+  drawRealisticRailwayTrack,
+  drawSleekSUV,
+  drawTrainCoach,
+  drawAirplane,
   easeOutBack,
   easeInOutCubic
 } from './canvasRenderer.js';
@@ -32,6 +35,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   supabaseReady: false,
   routeMode: 'road',
+  trainCoaches: 5,
   start: { ...JAUNPUR_CONFIG.defaultStart, mediaEl: null, pinSize: 1.0 },
   end: { ...JAUNPUR_CONFIG.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '' },
   hook: {
@@ -313,8 +317,9 @@ function resizeCanvas() {
   const frame = $('preview-frame'), cv = $('overlay-canvas');
   if (!frame || !cv) return;
   const r = frame.getBoundingClientRect();
-  cv.width = Math.max(360, Math.round(r.width));
-  cv.height = Math.max(640, Math.round(r.height));
+  cv.width = Math.max(100, Math.round(r.width));
+  cv.height = Math.max(100, Math.round(r.height));
+  if (map) map.resize();
 }
 
 // ==============================================================================
@@ -606,7 +611,7 @@ function renderFrame(sec) {
     return;
   }
 
-  // PHASE 2: SMOOTH 0.9s GLIDE FROM HOOK OVERVIEW -> 3D DRIVING CAMERA (ZERO TELEPORT!)
+  // PHASE 2: SMOOTH 0.9s GLIDE FROM HOOK OVERVIEW -> 3D DRIVING CAMERA (NO PREMATURE ROAD!)
   const startPose = sampleRouteAt(state.routeTable, 0);
   if (s < hookDur + glideDur) {
     const g = easeInOutCubic((s - hookDur) / Math.max(0.1, glideDur));
@@ -616,18 +621,20 @@ function renderFrame(sec) {
       pitch: state.camera.driveTilt * g,
       bearing: lerpAngle(0, startPose.bear, g)
     });
-    setRoadTrackVisibility(true, []);
+    setRoadTrackVisibility(false);
+    drawNeonLaser(ctx, map, state.routeTable.coords, 1, '#00f0ff');
     const sPt = map.project([state.start.lng, state.start.lat]);
     drawRadarPin(ctx, sPt.x, sPt.y, 20 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s);
     lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
     return;
   }
 
-  // PHASE 3: SMOOTH HEADING-ALIGNED ROAD DRIVE WITH 3D .GLB VEHICLE + HIGHWAY STOP BOARDS
+  // PHASE 3: SMOOTH HEADING-ALIGNED DRIVE (ROAD / RAILWAY TRACK / FLIGHT SKY ARC)
   const driveSec = Math.max(0, s - hookDur - glideDur);
   const frac = Math.min(1, driveSec / Math.max(0.1, state.trip.durationSec));
   const isEnd = driveSec >= state.trip.durationSec;
   const pose = sampleRouteAt(state.routeTable, frac);
+  const aheadPose = sampleRouteAt(state.routeTable, Math.min(1, frac + 0.008));
 
   if (isEnd) {
     const endK = easeInOutCubic(Math.min(1, (driveSec - state.trip.durationSec) / 1.2));
@@ -648,7 +655,16 @@ function renderFrame(sec) {
   }
 
   const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
-  setRoadTrackVisibility(true, doneCoords);
+  if (state.routeMode === 'road') {
+    setRoadTrackVisibility(true, doneCoords);
+  } else {
+    setRoadTrackVisibility(false);
+    if (state.routeMode === 'train') {
+      drawRealisticRailwayTrack(ctx, map, state.routeTable.coords, w, h);
+    } else if (state.routeMode === 'flight') {
+      drawNeonLaser(ctx, map, state.routeTable.coords, frac, '#38bdf8');
+    }
+  }
 
   // Active GeoJSON Zone Highlight
   for (const slot of JAUNPUR_CONFIG.layerSlots) {
@@ -665,22 +681,25 @@ function renderFrame(sec) {
   // Highway Stop Signboards & Promo Billboards
   state.stops.forEach((st) => {
     const p = map.project([st.lng, st.lat]);
-    if (p.x < -30 || p.x > w + 30 || p.y < 55 || p.y > h + 20) return;
+    if (p.x < -30 || p.x > w + 30 || p.y < 60 || p.y > h + 20) return;
     if (st.isPromo) drawPromoBillboard(ctx, p.x, p.y, st.name, accent);
     else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, pose.km >= (st.km || 0));
   });
 
-  // Start & End Radar Pins
+  // End Radar Pin
   const ePt = map.project([state.end.lng, state.end.lat]);
   drawRadarPin(ctx, ePt.x, ePt.y, 18 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.15 : 0.85, s, state.end.bigText);
 
-  // Draw Custom 3D .GLB Moving Vehicle (or crisp fallback car)
+  // Draw Moving Vehicle DEAD-CENTER on road/track/air!
   if (!isEnd) {
     const vp = map.project([pose.lng, pose.lat]);
+    const vpAhead = map.project([aheadPose.lng, aheadPose.lat]);
+    const screenAng = Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2;
     const drawSize = Math.round(92 * state.vehicle.size);
+
     if (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb()) {
       const snap = glbEngine.renderMainSnapshot({
-        angRad: 0,
+        angRad: screenAng,
         sec: s,
         tiltDeg: state.camera.driveTilt,
         rotOffset: state.vehicle.rotOffset,
@@ -691,14 +710,37 @@ function renderFrame(sec) {
       });
       if (snap) ctx.drawImage(snap, vp.x - drawSize / 2, vp.y - drawSize / 2, drawSize, drawSize);
     } else if (state.vehicle.customType === 'image' && state.vehicle.customImg) {
-      ctx.drawImage(state.vehicle.customImg, vp.x - drawSize / 2, vp.y - drawSize / 2, drawSize, drawSize);
+      ctx.save();
+      ctx.translate(vp.x, vp.y);
+      ctx.rotate(screenAng);
+      ctx.drawImage(state.vehicle.customImg, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+      ctx.restore();
+    } else if (state.routeMode === 'train') {
+      // Multi-Coach Articulated Train curving along railway track!
+      const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
+      const spacingFrac = Math.min(0.014, 0.34 / Math.max(5, state.routeTable.totalKm));
+      for (let c = coaches - 1; c >= 0; c--) {
+        const cf = Math.max(0, frac - c * spacingFrac);
+        const cp = sampleRouteAt(state.routeTable, cf);
+        const cpA = sampleRouteAt(state.routeTable, Math.min(1, cf + 0.004));
+        const p1 = map.project([cp.lng, cp.lat]);
+        const p2 = map.project([cpA.lng, cpA.lat]);
+        const cAng = Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2;
+        drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.9, c === 0);
+      }
+    } else if (state.routeMode === 'flight') {
+      drawAirplane(ctx, vp.x, vp.y, screenAng, state.vehicle.size, Math.sin(frac * Math.PI));
     } else {
-      draw2DCarFallback(ctx, vp.x, vp.y, state.vehicle.size, accent);
+      drawSleekSUV(ctx, vp.x, vp.y, screenAng, state.vehicle.size, state.camera.driveTilt);
     }
+
     if (state.activeZoneName) drawActiveZoneBadge(ctx, w, state.activeZoneName, accent);
+    if (playing && state.camera.soundOn && !exporting) {
+      try { soundEngine.updateLive(1.0, false, state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car'); } catch {}
+    }
   }
 
-  drawLiveHud(ctx, w, pose.km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, frac, accent);
+  drawLiveHud(ctx, w, pose.km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, frac, state.routeMode, accent);
   lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
 
   if (isEnd) {
@@ -722,7 +764,7 @@ $('btn-play').addEventListener('click', () => {
   if (playing) { stopPlayback(); return; }
   if (curSec >= getTotalSec() - 0.1) curSec = 0;
   playing = true; lastFrameTs = performance.now(); $('btn-play').textContent = '❚❚ Pause';
-  if (state.camera.soundOn) soundEngine.startEngine(state.routeMode === 'train' ? 'train' : 'car');
+  try { soundEngine.setEnabled(state.camera.soundOn); } catch {}
   rafId = requestAnimationFrame(loop);
 });
 $('btn-replay').addEventListener('click', () => { curSec = 0; stopPlayback(); $('btn-play').click(); });
@@ -803,8 +845,16 @@ $('btn-export-mp4').addEventListener('click', async () => {
 // Real-time bindings (every change updates preview instantly!)
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('[data-mode]').forEach((x) => x.classList.remove('active'));
-  b.classList.add('active'); state.routeMode = b.dataset.mode; rebuildRoute();
+  b.classList.add('active');
+  state.routeMode = b.dataset.mode;
+  $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
+  rebuildRoute();
 }));
+$('inp-train-coaches')?.addEventListener('input', (e) => {
+  state.trainCoaches = Number(e.target.value) || 5;
+  $('val-train-coaches').textContent = String(state.trainCoaches);
+  renderFrame(curSec);
+});
 $('btn-pick-start').addEventListener('click', () => { pickTarget = 'start'; $('pick-banner').textContent = '🟢 Start जगह क्लिक करें'; $('pick-banner').classList.remove('hidden'); });
 $('btn-pick-end').addEventListener('click', () => { pickTarget = 'end'; $('pick-banner').textContent = '🔴 End जगह क्लिक करें'; $('pick-banner').classList.remove('hidden'); });
 $('btn-add-stop').addEventListener('click', () => { pickTarget = 'stop'; $('pick-banner').textContent = '🚩 Stop Board लगाने के लिए क्लिक करें'; $('pick-banner').classList.remove('hidden'); });
