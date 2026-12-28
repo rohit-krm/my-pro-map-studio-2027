@@ -1,10 +1,8 @@
 import { JAUNPUR_CONFIG } from './config.js';
-import { JAUNPUR_AC_GEOJSON, JAUNPUR_OUTER_BORDER_GEOJSON, AC_HINDI_MAP, AC_PALETTE } from './jaunpurData.js';
 import { vaultSet, vaultGet, vaultDel } from './vault.js';
 import { createGlbEngine } from './glbEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
 import { createSoundEngine } from './soundEngine.js';
-import { normalizeGeoJson, applyGeoLayerToMap, findActivePolygonFeature } from './geoLayerEngine.js';
 import {
   fetchRouteCoords,
   buildRouteTable,
@@ -21,16 +19,20 @@ import {
 import {
   drawRadarPin,
   drawNeonLaser,
+  drawMiniHookVehicle,
+  drawDirectionalSunlight,
+  drawLiveClock,
+  draw3DRoadsideShop,
   drawHookTitle,
   drawHighwayStopBoard,
   drawPromoBillboard,
-  drawDraggableCircleLogo,
   drawLiveHud,
-  drawActiveZoneBadge,
+  drawCustomOverlays,
   drawMinimalEnding,
   drawSleekSUV,
   drawTrainCoach,
   drawAirplane,
+  parseTimeToMinutes,
   easeOutBack,
   easeInOutCubic
 } from './canvasRenderer.js';
@@ -97,8 +99,8 @@ const state = {
     soundOn: true,
     bgmMode: 'auto'
   },
-  timeOfDay: 'day',
-  jaunpurBorderEnabled: true,
+  clock: { enabled: true, startTime: '06:30', style: 'both', sunlightOn: true, xPct: 83, yPct: 24 },
+  shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
   brand: {
@@ -147,7 +149,9 @@ let wheelSteer = 0;
 let lastLogoRect = null;
 let lastHudRect = null;
 let lastOverlayRects = [];
-let draggingLogo = false;
+let lastClockRect = null;
+let draggingClock = false;
+let pickShopIndex = -1;
 let draggingHud = false;
 let draggingOverlayId = null;
 let isDirty = false;
@@ -176,8 +180,53 @@ function toast(msg, ms = 2400) {
 }
 
 function getHookDur() { return state.hook.enabled ? state.hook.durSec : 0; }
+
+function parseStartClockMinutes(str) {
+  const parts = String(str || '06:30').split(':');
+  const hh = parseInt(parts[0], 10) || 6;
+  const mm = parseInt(parts[1], 10) || 30;
+  return hh * 60 + mm;
+}
+
+// Compute effective timeline including 3D Sponsor Shop Orbit pauses!
+function getSponsorOrbitTotalSec() {
+  return (state.shops || []).reduce((acc, sh) => acc + (sh.enabled !== false && sh.orbitZoom ? (sh.orbitSec || 3.2) : 0), 0);
+}
+
+function resolveDriveWithSponsorOrbits(rawDriveSec) {
+  const activeShops = (state.shops || [])
+    .filter((sh) => sh.enabled !== false && sh.orbitZoom && Number.isFinite(sh.km))
+    .sort((a, b) => a.km - b.km);
+  const baseDur = Math.max(0.1, state.trip.durationSec);
+  const totalKm = state.routeTable ? state.routeTable.totalKm : 1;
+
+  let elapsed = rawDriveSec;
+  let pausedBefore = 0;
+
+  for (const sh of activeShops) {
+    const shopFrac = Math.max(0.02, Math.min(0.98, sh.km / Math.max(0.01, totalKm)));
+    const arriveTime = shopFrac * baseDur + pausedBefore;
+    const pauseDur = Math.max(1.5, Math.min(6.0, sh.orbitSec || 3.2));
+    if (elapsed >= arriveTime && elapsed <= arriveTime + pauseDur) {
+      return {
+        driveT: shopFrac * baseDur,
+        orbitShop: sh,
+        orbitProg: (elapsed - arriveTime) / pauseDur
+      };
+    }
+    if (elapsed > arriveTime + pauseDur) {
+      pausedBefore += pauseDur;
+    }
+  }
+  return {
+    driveT: Math.max(0, elapsed - pausedBefore),
+    orbitShop: null,
+    orbitProg: 0
+  };
+}
+
 function getTotalSec() {
-  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + state.trip.durationSec + state.trip.endHoldSec;
+  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + state.trip.durationSec + getSponsorOrbitTotalSec() + state.trip.endHoldSec;
 }
 function fmtSec(s) { return `${Math.max(0, Number(s) || 0).toFixed(1)}s`; }
 
@@ -340,7 +389,6 @@ function syncInputs() {
   if ($('sel-bgm-mode')) $('sel-bgm-mode').value = state.camera.bgmMode || 'auto';
   if ($('inp-start-pzoom')) { $('inp-start-pzoom').value = state.start.photoZoom || 1.0; $('val-start-pzoom').textContent = `${(state.start.photoZoom || 1.0).toFixed(1)}x`; }
   if ($('inp-end-pzoom')) { $('inp-end-pzoom').value = state.end.photoZoom || 1.0; $('val-end-pzoom').textContent = `${(state.end.photoZoom || 1.0).toFixed(1)}x`; }
-  if ($('chk-jaunpur-border')) $('chk-jaunpur-border').checked = state.jaunpurBorderEnabled !== false;
   if ($('chk-hook-custom-color')) $('chk-hook-custom-color').checked = Boolean(state.hook.customColorOn);
   if ($('inp-hook-color')) $('inp-hook-color').value = state.hook.customColor || '#facc15';
   if ($('chk-hud-on')) $('chk-hud-on').checked = state.hud.enabled !== false;
@@ -351,22 +399,15 @@ function syncInputs() {
   if ($('chk-hud-time')) $('chk-hud-time').checked = Boolean(state.hud.showTime);
   if ($('chk-hud-cost')) $('chk-hud-cost').checked = Boolean(state.hud.showCost);
   if ($('chk-hud-bg')) $('chk-hud-bg').checked = state.hud.showBg !== false;
+  if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
+  if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
+  if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
+  renderShopsList();
   renderOverlaysList();
 
   $('inp-map-style').value = state.mapStyle;
-  $('inp-builtin-ac').checked = state.builtinAcEnabled;
-  $('inp-ac-badge-on').checked = state.acBadgeEnabled;
-  $('inp-ac-map-labels').checked = state.acMapLabelsEnabled;
-  $('inp-layer-color-mode').value = state.layerColorMode;
-  $('inp-layer-opacity').value = state.layerOpacity;
-  $('val-layer-opacity').textContent = `${Math.round(state.layerOpacity * 100)}%`;
 
-  $('inp-brand-name').value = state.brand.display_name || '';
-  $('inp-logo-mode').value = state.brand.mode || 'logo_text';
-  $('inp-logo-size').value = state.brand.size || 44;
-  $('val-logo-size').textContent = `${state.brand.size || 44}px`;
-  $('inp-logo-opacity').value = state.brand.opacity ?? 0.92;
-  $('val-logo-opacity').textContent = `${Math.round((state.brand.opacity ?? 0.92) * 100)}%`;
 }
 
 // ==============================================================================
@@ -464,34 +505,6 @@ function ensureTrackLayers() {
       type: 'Feature',
       geometry: { type: 'LineString', coordinates: state.routeTable.coords }
     });
-  }
-  if (!map.getSource('ms-jaunpur-border-src')) {
-    map.addSource('ms-jaunpur-border-src', { type: 'geojson', data: JAUNPUR_OUTER_BORDER_GEOJSON });
-  }
-  if (!map.getLayer('ms-jaunpur-border-line')) {
-    map.addLayer({
-      id: 'ms-jaunpur-border-line',
-      type: 'line',
-      source: 'ms-jaunpur-border-src',
-      layout: {
-        visibility: state.jaunpurBorderEnabled ? 'visible' : 'none',
-        'line-join': 'round',
-        'line-cap': 'round'
-      },
-      paint: {
-        'line-color': '#000000',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 12, 2.2, 16, 3.0],
-        'line-opacity': 0.92
-      }
-    });
-  }
-}
-
-function updateJaunpurBorderVisibility() {
-  if (!map || !map.isStyleLoaded()) return;
-  if (!map.getLayer('ms-jaunpur-border-line')) ensureTrackLayers();
-  if (map.getLayer('ms-jaunpur-border-line')) {
-    map.setLayoutProperty('ms-jaunpur-border-line', 'visibility', state.jaunpurBorderEnabled ? 'visible' : 'none');
   }
 }
 
@@ -622,14 +635,49 @@ $('btn-pick-lock').addEventListener('click', () => {
     state.end.lat = lat; state.end.lng = lng;
     syncInputs(); rebuildRoute();
     toast('✓ End Pin Locked!');
-  } else if (target === 'stop' || target === 'promo') {
-    const isPromo = target === 'promo';
-    const nm = window.prompt(isPromo ? '📢 Promo Banner Text:' : '🚩 Highway Stop Name:', isPromo ? '🔥 SPECIAL OFFER' : 'बाज़ार स्टॉप');
-    if (nm && nm.trim()) {
-      const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, lat, lng) : 0;
-      state.stops.push({ id: `st_${Date.now()}`, name: nm.trim(), lat, lng, km, isPromo, enabled: true, color: state.stops.length % 2 === 0 ? 'green' : 'yellow' });
+  } else if (target === 'shop') {
+    const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, lat, lng) : 0;
+    if (pickShopIndex >= 0 && state.shops[pickShopIndex]) {
+      state.shops[pickShopIndex].lat = lat;
+      state.shops[pickShopIndex].lng = lng;
+      state.shops[pickShopIndex].km = km;
+      pickShopIndex = -1;
+      toast('✓ 3D Sponsor Shop moved!');
+    } else {
+      state.shops.push({
+        id: `shop_${Date.now()}`,
+        name: 'शर्मा स्वीट्स, जौनपुर',
+        offer: '20% OFF • स्पेशल ऑफर',
+        lat, lng, km,
+        color: '#facc15',
+        orbitZoom: true,
+        orbitSec: 3.2,
+        enabled: true
+      });
+      toast('✓ 3D Sponsor Shop pinned!');
+    }
+    markDirty();
+    renderShopsList();
+    renderFrame(curSec, true, 0.033);
+  } else if (target === 'stop') {
+    const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, lat, lng) : 0;
+    if (pickStopIndex >= 0 && state.stops[pickStopIndex]) {
+      state.stops[pickStopIndex].lat = lat;
+      state.stops[pickStopIndex].lng = lng;
+      state.stops[pickStopIndex].km = km;
+      pickStopIndex = -1;
+      toast('✓ Stop position updated!');
+      markDirty();
       renderStopsList();
       renderFrame(curSec, true, 0.033);
+    } else {
+      const nm = window.prompt('🚩 Highway Stop Name:', 'बाज़ार स्टॉप');
+      if (nm && nm.trim()) {
+        state.stops.push({ id: `st_${Date.now()}`, name: nm.trim(), lat, lng, km, isPromo: false, enabled: true, color: state.stops.length % 2 === 0 ? 'green' : 'yellow' });
+        markDirty();
+        renderStopsList();
+        renderFrame(curSec, true, 0.033);
+      }
     }
   }
 });
@@ -827,22 +875,6 @@ function loadBrandLogoImg() {
   im.onload = () => { state.brandLogoImg = im; renderFrame(curSec, true, 0.033); };
   im.src = state.brand.logo_url;
 }
-$('inp-brand-logo').addEventListener('change', (e) => {
-  const f = e.target.files?.[0]; if (!f) return;
-  const rd = new FileReader();
-  rd.onload = () => { state.brand.logo_url = String(rd.result || ''); loadBrandLogoImg(); toast('✓ Circle Logo Loaded!'); };
-  rd.readAsDataURL(f);
-});
-$('btn-save-brand').addEventListener('click', async () => {
-  await vaultSet('jaunpur_brand_preset', state.brand);
-  if (state.supabaseReady) {
-    await fetch('/api/profile', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-      body: JSON.stringify({ channel: 'jaunpur', display_name: state.brand.display_name, logo_url: state.brand.logo_url, accent: state.brand.accent, watermark: '' })
-    });
-  }
-  toast('💾 Brand Preset Saved!');
-});
 
 const previewFrame = $('preview-frame');
 previewFrame.addEventListener('pointerdown', (e) => {
@@ -859,11 +891,11 @@ previewFrame.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  // 2. Circle Logo
-  if (lastLogoRect && state.brand.mode !== 'none' &&
-      mx >= lastLogoRect.x - 8 && mx <= lastLogoRect.x + lastLogoRect.w + 8 &&
-      my >= lastLogoRect.y - 8 && my <= lastLogoRect.y + lastLogoRect.h + 8) {
-    draggingLogo = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+  // 2. Live Analog/Digital Clock
+  if (lastClockRect && state.clock.enabled !== false &&
+      mx >= lastClockRect.x - 8 && mx <= lastClockRect.x + lastClockRect.w + 8 &&
+      my >= lastClockRect.y - 8 && my <= lastClockRect.y + lastClockRect.h + 8) {
+    draggingClock = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
     return;
   }
   // 3. Top Route Progress HUD
@@ -874,16 +906,16 @@ previewFrame.addEventListener('pointerdown', (e) => {
   }
 }, true);
 previewFrame.addEventListener('pointermove', (e) => {
-  if (!draggingLogo && !draggingHud && !draggingOverlayId) return;
+  if (!draggingClock && !draggingHud && !draggingOverlayId) return;
   const r = previewFrame.getBoundingClientRect();
   const xPct = Math.max(5, Math.min(95, ((e.clientX - r.left) / r.width) * 100));
   const yPct = Math.max(2, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
   if (draggingOverlayId) {
     const ov = state.overlays.find((o) => o.id === draggingOverlayId);
     if (ov) { ov.xPct = xPct; ov.yPct = yPct; markDirty(); renderFrame(curSec, true, 0.033); }
-  } else if (draggingLogo) {
-    state.brand.xPct = xPct;
-    state.brand.yPct = yPct;
+  } else if (draggingClock) {
+    state.clock.xPct = xPct;
+    state.clock.yPct = yPct;
     markDirty();
     renderFrame(curSec, true, 0.033);
   } else if (draggingHud) {
@@ -893,32 +925,10 @@ previewFrame.addEventListener('pointermove', (e) => {
   }
 });
 previewFrame.addEventListener('pointerup', () => {
-  draggingLogo = false; draggingHud = false; draggingOverlayId = null;
+  draggingClock = false; draggingHud = false; draggingOverlayId = null;
 });
 
-function renderLayerManager() {
-  const wrap = $('geo-slots-list'); wrap.innerHTML = '';
-  JAUNPUR_CONFIG.layerSlots.forEach((slot) => {
-    const loaded = Boolean(state.layers[slot.key]);
-    const row = document.createElement('div');
-    row.className = `geo-slot${loaded ? ' is-loaded' : ''}`;
-    row.innerHTML = `<div><div class="geo-slot-title">${slot.label}</div><div class="geo-slot-sub">${loaded ? `✓ Loaded (${state.layers[slot.key].features?.length || 0})` : slot.desc}</div></div>
-      <div class="geo-slot-btns"><label class="btn-mini">📂<input type="file" accept=".json,.geojson" class="hidden" /></label>${loaded ? '<button type="button" class="btn-mini btn-del">✕</button>' : ''}</div>`;
-    row.querySelector('input').addEventListener('change', async (e) => {
-      const f = e.target.files?.[0]; if (!f) return;
-      try {
-        const norm = normalizeGeoJson(JSON.parse(await f.text()));
-        state.layers[slot.key] = norm;
-        await vaultSet(`geo_jaunpur_${slot.key}`, norm);
-        applyGeoLayerToMap(map, slot, norm, { colorMode: state.layerColorMode, opacity: state.layerOpacity });
-        renderLayerManager(); toast(`✓ ${slot.label} saved!`);
-      } catch (err) { toast(`GeoJSON error: ${err.message}`); }
-    });
-    const del = row.querySelector('.btn-del');
-    if (del) del.addEventListener('click', async () => { delete state.layers[slot.key]; await vaultDel(`geo_jaunpur_${slot.key}`); applyGeoLayerToMap(map, slot, null); renderLayerManager(); });
-    wrap.appendChild(row);
-  });
-}
+function renderLayerManager() {}
 async function restoreGeoLayers() {
   for (const slot of JAUNPUR_CONFIG.layerSlots) {
     const s = await vaultGet(`geo_jaunpur_${slot.key}`);
@@ -985,20 +995,7 @@ function getDynamicTurnZoom(km) {
   return target;
 }
 
-function drawAcMapLabels(ctx, w, h) {
-  if (!state.builtinAcEnabled || !state.acMapLabelsEnabled || !state.acLabelCentroids.length) return;
-  ctx.save();
-  ctx.font = '800 12px "Noto Sans Devanagari", "Inter", sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const c of state.acLabelCentroids) {
-    const p = map.project([c.lng, c.lat]);
-    if (p.x < 10 || p.x > w - 10 || p.y < 70 || p.y > h - 30) continue;
-    ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 8;
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fillText(c.name, p.x, p.y);
-  }
-  ctx.restore();
-}
+function drawAcMapLabels() {}
 
 function renderFrame(sec, instant = false, dtHint = 0.033) {
   const cv = $('overlay-canvas');
@@ -1049,7 +1046,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     const sPt = map.project([state.start.lng, state.start.lat]);
     const ePt = map.project([state.end.lng, state.end.lat]);
 
-    drawNightAtmosphere(ctx, w, h, state.timeOfDay === 'night');
+    const startClockMins = parseStartClockMinutes(state.clock.startTime);
+    if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, '#00f0ff', w, h);
     if (tip && traceProg > 0.02 && traceProg < 0.99) {
       drawMiniHookVehicle(ctx, tip, state.routeMode);
@@ -1066,9 +1064,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         boxStyle: state.hook.boxStyle, yPct: state.hook.yPct, alpha: Math.min(1, s / 0.25)
       });
     }
-    lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
-    lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
-    return;
+    lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
+  lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
+      return;
   }
 
   // PHASE 2: SMOOTH 0.9s GLIDE INTO 62% FORWARD-VIEW DRIVING CAMERA
@@ -1095,35 +1093,58 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility(state.routeMode === 'train' ? 'train' : 'none', []);
     if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, '#00f0ff', w, h);
     const sPt = map.project([state.start.lng, state.start.lat]);
-    drawNightAtmosphere(ctx, w, h, state.timeOfDay === 'night');
+    const startClockMins = parseStartClockMinutes(state.clock.startTime);
+    if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w, { photoZoom: state.start.photoZoom });
-    lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
-    lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
-    return;
+    lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
+  lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
+      return;
   }
 
-  // PHASE 3: EXACT OLD-APP BUTTER-SMOOTH DRIVING ENGINE!
-  const driveSec = Math.max(0, s - hookDur - glideDur);
-  const timeFrac = Math.min(1, driveSec / Math.max(0.1, state.trip.durationSec));
-  const isEnd = driveSec >= state.trip.durationSec;
+  // PHASE 3: BUTTER-SMOOTH DRIVING ENGINE + 3D SPONSOR SHOP 360° ORBIT SPOTLIGHT!
+  const rawDriveSec = Math.max(0, s - hookDur - glideDur);
+  const totalDriveWithOrbits = state.trip.durationSec + getSponsorOrbitTotalSec();
+  const isEnd = rawDriveSec >= totalDriveWithOrbits;
+  const { driveT, orbitShop, orbitProg } = isEnd
+    ? { driveT: state.trip.durationSec, orbitShop: null, orbitProg: 0 }
+    : resolveDriveWithSponsorOrbits(rawDriveSec);
 
+  const timeFrac = Math.min(1, driveT / Math.max(0.1, state.trip.durationSec));
   const { distFrac, speedFactor } = mapTimeToDistAndSpeed(state.routeTable, timeFrac);
   const km = distFrac * state.routeTable.totalKm;
   const pose = sampleAtKm(state.routeTable, km);
   const aheadPose = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, km + 0.05));
-  const braking = !isEnd && speedFactor < 0.70;
+  const braking = !isEnd && (speedFactor < 0.70 || Boolean(orbitShop));
 
   const kZoom = 1 - Math.exp(-3.4 * dtHint);
   const kBear = 1 - Math.exp(-2.0 * dtHint);
 
+  let activeBearing = smoothBearing;
   if (isEnd) {
-    const endK = easeInOutCubic(Math.min(1, (driveSec - state.trip.durationSec) / 1.2));
+    const endK = easeInOutCubic(Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 1.2));
+    activeBearing = lerpAngle(smoothBearing, 0, endK);
     map.jumpTo({
       center: [pose.lng + (midLng - pose.lng) * endK, pose.lat + (midLat - pose.lat) * endK],
       zoom: smoothZoom + (fitZ - smoothZoom) * endK,
       pitch: smoothTilt * (1 - endK),
-      bearing: lerpAngle(smoothBearing, 0, endK),
+      bearing: activeBearing,
       padding: { top: Math.round(shiftDownPx * 2 * (1 - endK)), bottom: 0, left: 0, right: 0 }
+    });
+  } else if (orbitShop) {
+    // Cinematic 360° Orbit Zoom around the 3D Sponsor Shop!
+    const bell = Math.sin(orbitProg * Math.PI); // 0 -> 1 -> 0 smooth zoom-in & out
+    const orbitZoom = Math.min(17.8, state.camera.driveZoom + bell * 2.1);
+    const orbitPitch = Math.min(62, state.camera.driveTilt + bell * 12);
+    const orbitSweep = (orbitProg * 140 - 70) * bell; // Smooth sweeping orbit around the storefront
+    activeBearing = smoothBearing + orbitSweep;
+    const cLng = pose.lng + (orbitShop.lng - pose.lng) * bell * 0.85;
+    const cLat = pose.lat + (orbitShop.lat - pose.lat) * bell * 0.85;
+    map.jumpTo({
+      center: [cLng, cLat],
+      zoom: orbitZoom,
+      pitch: orbitPitch,
+      bearing: activeBearing,
+      padding: { top: Math.round(shiftDownPx * 2 * (1 - bell * 0.65)), bottom: 0, left: 0, right: 0 }
     });
   } else {
     const targetZ = getDynamicTurnZoom(km);
@@ -1133,6 +1154,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
 
     const kfCam = sampleCameraKeyframe(s, smoothZoom, smoothTilt, smoothBearing);
+    activeBearing = kfCam.bear;
     map.jumpTo({
       center: [pose.lng, pose.lat],
       zoom: kfCam.zoom,
@@ -1144,8 +1166,14 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
   doneCoords.push([pose.lng, pose.lat]);
-  const isNight = state.timeOfDay === 'night';
-  drawNightAtmosphere(ctx, w, h, isNight);
+  // Live Clock & North/South-Aware Directional Sunlight!
+  const startClockMins = parseStartClockMinutes(state.clock.startTime);
+  const tripRealMins = parseTimeToMinutes(state.trip.timeLabel) || 60;
+  const currentClockMins = startClockMins + tripRealMins * distFrac;
+  const solar = state.clock.sunlightOn
+    ? drawDirectionalSunlight(ctx, w, h, currentClockMins / 60, activeBearing)
+    : { isNight: false };
+  const isNight = Boolean(solar.isNight);
 
   if (state.routeMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
@@ -1158,30 +1186,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   drawAcMapLabels(ctx, w, h);
 
-  // Active GeoJSON Zone Highlight
-  let foundZone = false;
-  if (state.builtinAcEnabled && state.builtinAcGeo) {
-    const f = findActivePolygonFeature(pose.lng, pose.lat, state.builtinAcGeo);
-    if (f) {
-      foundZone = true;
-      if (state.activeZoneName !== f.properties._msName) {
-        state.activeZoneName = f.properties._msName;
-        applyGeoLayerToMap(map, BUILTIN_AC_SLOT, state.builtinAcGeo, { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId: f.properties._msId });
-      }
-    }
-  }
-  if (!foundZone) {
-    for (const slot of JAUNPUR_CONFIG.layerSlots) {
-      if (slot.kind === 'polygon' && state.layers[slot.key]) {
-        const f = findActivePolygonFeature(pose.lng, pose.lat, state.layers[slot.key]);
-        if (f && state.activeZoneName !== f.properties._msName) {
-          state.activeZoneName = f.properties._msName;
-          applyGeoLayerToMap(map, slot, state.layers[slot.key], { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId: f.properties._msId });
-        }
-        if (f) break;
-      }
-    }
-  }
 
   // Stops & Promo Billboards: Appear immediately on entering viewport; COMPLETELY HIDDEN on Final Review!
   if (state.stopsVisible && !isEnd) {
@@ -1192,6 +1196,17 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const topFade = Math.min(1, Math.max(0.18, (p.y - 12) / 52));
       if (st.isPromo) drawPromoBillboard(ctx, p.x, p.y, st.name, accent, topFade);
       else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, km >= (st.km || 0), topFade);
+    });
+  }
+
+  // 3D Roadside Sponsor Shops (hidden on Final Review!)
+  if (!isEnd && Array.isArray(state.shops)) {
+    state.shops.forEach((sh) => {
+      if (sh.enabled === false) return;
+      const p = map.project([sh.lng, sh.lat]);
+      if (p.x < -70 || p.x > w + 70 || p.y < 10 || p.y > h + 70) return;
+      const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
+      draw3DRoadsideShop(ctx, p.x, p.y, sh, { scale: 1.0, isNight, isSpotlight: isSpot, sec: s });
     });
   }
 
@@ -1263,7 +1278,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, smoothTilt, braking, wheelSteer, isNight);
     }
 
-    if (state.acBadgeEnabled && state.activeZoneName) drawActiveZoneBadge(ctx, w, state.activeZoneName);
     if (playing && state.camera.soundOn && !exporting) {
       try {
         soundEngine.updateLive(
@@ -1275,11 +1289,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   }
 
   lastHudRect = drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, distFrac, state.routeMode, state.hud);
+  lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
-  lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
 
   if (isEnd) {
-    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, state.trip.cta, Math.min(1, (driveSec - state.trip.durationSec) / 0.5));
+    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5));
   }
 }
 
@@ -1484,7 +1498,6 @@ $('inp-train-coaches')?.addEventListener('input', (e) => { state.trainCoaches = 
 $('btn-pick-start').addEventListener('click', () => enterPickMode('start'));
 $('btn-pick-end').addEventListener('click', () => enterPickMode('end'));
 $('btn-add-stop').addEventListener('click', () => enterPickMode('stop'));
-$('btn-add-promo').addEventListener('click', () => enterPickMode('promo'));
 
 $('inp-hook-on').addEventListener('change', (e) => { state.hook.enabled = e.target.checked; renderKeyframes(); renderFrame(curSec, true, 0.033); });
 $('inp-hook-style').addEventListener('change', (e) => { state.hook.style = e.target.value; renderFrame(curSec, true, 0.033); });
@@ -1532,20 +1545,7 @@ $('inp-map-style').addEventListener('change', (e) => {
   state.mapStyle = e.target.value;
   if (map) map.setStyle(buildMapStyleSpec(state.mapStyle));
 });
-$('inp-builtin-ac').addEventListener('change', (e) => {
-  state.builtinAcEnabled = e.target.checked;
-  if (!state.builtinAcEnabled) state.activeZoneName = '';
-  reapplyAllGeoLayers(); renderFrame(curSec, true, 0.033);
-});
-$('inp-ac-badge-on').addEventListener('change', (e) => { state.acBadgeEnabled = e.target.checked; renderFrame(curSec, true, 0.033); });
-$('inp-ac-map-labels').addEventListener('change', (e) => { state.acMapLabelsEnabled = e.target.checked; renderFrame(curSec, true, 0.033); });
-$('inp-layer-color-mode').addEventListener('change', (e) => { state.layerColorMode = e.target.value; reapplyAllGeoLayers(); });
-$('inp-layer-opacity').addEventListener('input', (e) => { state.layerOpacity = Number(e.target.value); $('val-layer-opacity').textContent = `${Math.round(state.layerOpacity * 100)}%`; reapplyAllGeoLayers(); });
 
-$('inp-brand-name').addEventListener('input', (e) => { state.brand.display_name = e.target.value; renderFrame(curSec, true, 0.033); });
-$('inp-logo-mode').addEventListener('change', (e) => { state.brand.mode = e.target.value; renderFrame(curSec, true, 0.033); });
-$('inp-logo-size').addEventListener('input', (e) => { state.brand.size = Number(e.target.value); $('val-logo-size').textContent = `${state.brand.size}px`; renderFrame(curSec, true, 0.033); });
-$('inp-logo-opacity').addEventListener('input', (e) => { state.brand.opacity = Number(e.target.value); $('val-logo-opacity').textContent = `${Math.round(state.brand.opacity * 100)}%`; renderFrame(curSec, true, 0.033); });
 
 document.querySelectorAll('[data-ltab]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1614,7 +1614,12 @@ function renderOverlaysList() {
     div.querySelector('[data-act="del"]').addEventListener('click', () => {
       state.overlays.splice(idx, 1);
       markDirty();
-      renderOverlaysList();
+      if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
+  if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
+  if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
+  renderShopsList();
+  renderOverlaysList();
       renderFrame(curSec, true, 0.033);
     });
     div.querySelectorAll('[data-k]').forEach((inp) => {
@@ -1652,6 +1657,11 @@ $('btn-add-ov-counter')?.addEventListener('click', () => {
     showBg: true
   });
   markDirty();
+  if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
+  if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
+  if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
+  renderShopsList();
   renderOverlaysList();
   renderFrame(curSec, true, 0.033);
   toast('✓ Counter added! Drag on preview to position.');
@@ -1673,6 +1683,11 @@ $('btn-add-ov-text')?.addEventListener('click', () => {
     showBg: true
   });
   markDirty();
+  if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
+  if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
+  if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
+  renderShopsList();
   renderOverlaysList();
   renderFrame(curSec, true, 0.033);
   toast('✓ Text overlay added! Drag on preview to position.');
@@ -1726,23 +1741,6 @@ $('sel-bgm-mode')?.addEventListener('change', (e) => {
   markDirty();
 });
 
-document.querySelectorAll('[data-timeofday]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-timeofday]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    state.timeOfDay = btn.dataset.timeofday;
-    markDirty();
-    renderFrame(curSec, true, 0.033);
-    toast(state.timeOfDay === 'night' ? '🌙 Night Mode + Headlights ON!' : '☀️ Day Mode ON!');
-  });
-});
-
-$('chk-jaunpur-border')?.addEventListener('change', (e) => {
-  state.jaunpurBorderEnabled = e.target.checked;
-  updateJaunpurBorderVisibility();
-  markDirty();
-  renderFrame(curSec, true, 0.033);
-});
 
 $('chk-hud-on')?.addEventListener('change', (e) => { state.hud.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-title')?.addEventListener('change', (e) => { state.hud.showTitle = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
@@ -1757,3 +1755,72 @@ $('inp-hud-title-size')?.addEventListener('input', (e) => {
 $('chk-hud-time')?.addEventListener('change', (e) => { state.hud.showTime = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-cost')?.addEventListener('change', (e) => { state.hud.showCost = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-bg')?.addEventListener('change', (e) => { state.hud.showBg = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+
+
+// ==============================================================================
+// V7: DEDICATED 🏪 PROMO (3D SPONSOR SHOP) + LIVE CLOCK & SUNLIGHT LISTENERS
+// ==============================================================================
+function renderShopsList() {
+  const el = $('shops-list');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!state.shops || !state.shops.length) {
+    el.innerHTML = '<div class="hint" style="opacity:0.75;padding:6px">Abhi koi Sponsor Shop pin nahi hai. Upar se 🏪 + Pin 3D Sponsor Shop dabayein!</div>';
+    return;
+  }
+  state.shops.forEach((sh, idx) => {
+    const div = document.createElement('div');
+    div.className = 'stop-card';
+    div.innerHTML = `
+      <div class="stop-head">
+        <label class="row" style="font-size:11px;gap:5px"><input type="checkbox" ${sh.enabled !== false ? 'checked' : ''} data-k="enabled" /> 🏪 3D Shop (${(sh.km || 0).toFixed(1)} km)</label>
+        <div style="display:flex;gap:4px">
+          <button class="btn-xs" data-act="move" title="Move 3D Shop on Map">📍 Move</button>
+          <button class="btn-xs btn-danger" data-act="del">✕</button>
+        </div>
+      </div>
+      <input type="text" data-k="name" value="${sh.name || ''}" placeholder="Shop / Sponsor Name..." style="margin-top:4px" />
+      <input type="text" data-k="offer" value="${sh.offer || ''}" placeholder="Offer / Tagline (e.g. 20% OFF)" style="margin-top:4px" />
+      <div class="row-between" style="margin-top:6px">
+        <label class="row" style="gap:4px"><input type="checkbox" ${sh.orbitZoom !== false ? 'checked' : ''} data-k="orbitZoom" /><span class="hint">🎥 360° Orbit Zoom</span></label>
+        <input type="color" data-k="color" value="${sh.color || '#facc15'}" style="width:26px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
+      </div>
+      <label class="slider-lbl" style="margin-top:4px">Orbit Pause <strong>${(sh.orbitSec || 3.2).toFixed(1)}s</strong><input type="range" data-k="orbitSec" min="1.5" max="6.0" step="0.5" value="${sh.orbitSec || 3.2}" /></label>
+    `;
+    div.querySelector('[data-act="move"]').addEventListener('click', () => {
+      pickShopIndex = idx;
+      enterPickMode('shop');
+    });
+    div.querySelector('[data-act="del"]').addEventListener('click', () => {
+      state.shops.splice(idx, 1);
+      markDirty();
+      renderShopsList();
+      renderFrame(curSec, true, 0.033);
+    });
+    div.querySelectorAll('[data-k]').forEach((inp) => {
+      const k = inp.dataset.k;
+      const evt = inp.type === 'checkbox' ? 'change' : 'input';
+      inp.addEventListener(evt, (e) => {
+        if (inp.type === 'checkbox') sh[k] = e.target.checked;
+        else if (inp.type === 'range') {
+          sh[k] = parseFloat(e.target.value) || 3.2;
+          const lbl = inp.parentElement.querySelector('strong');
+          if (lbl) lbl.textContent = `${sh[k].toFixed(1)}s`;
+        } else sh[k] = e.target.value;
+        markDirty();
+        renderFrame(curSec, true, 0.033);
+      });
+    });
+    el.appendChild(div);
+  });
+}
+
+$('btn-add-shop')?.addEventListener('click', () => {
+  pickShopIndex = -1;
+  enterPickMode('shop');
+});
+
+$('chk-clock-on')?.addEventListener('change', (e) => { state.clock.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-clock-start')?.addEventListener('input', (e) => { state.clock.startTime = e.target.value || '06:30'; markDirty(); renderFrame(curSec, true, 0.033); });
+$('sel-clock-style')?.addEventListener('change', (e) => { state.clock.style = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-sunlight-on')?.addEventListener('change', (e) => { state.clock.sunlightOn = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });

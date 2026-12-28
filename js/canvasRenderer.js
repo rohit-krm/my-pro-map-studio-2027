@@ -1088,3 +1088,321 @@ export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaT
   ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, by + 53);
   ctx.restore();
 }
+
+
+// ==============================================================================
+// 10. REAL-TIME DIRECTIONAL SUNLIGHT ENGINE (North/South Bearing-Aware!)
+//     - Computes sun direction (East at Sunrise -> Overhead -> West at Sunset -> Colorful Night)
+//     - Returns { isNight, darkness, warmth } so vehicles & shops auto-light at dusk/night
+// ==============================================================================
+export function computeSolarState(hourFloat) {
+  const h = ((hourFloat % 24) + 24) % 24;
+  // Sunrise: 5.5 -> 9.0 (East = 90 deg)
+  // Midday:  9.0 -> 16.0 (Overhead)
+  // Sunset: 16.0 -> 19.0 (West = 270 deg)
+  // Night:  19.0 -> 5.5 (Darkness + colorful lights + headlights)
+  let darkness = 0;
+  let warmth = 0;
+  let sunAzimuthDeg = 90; // 90 = East, 270 = West
+  let rayAlpha = 0;
+
+  if (h >= 5.5 && h < 9.0) {
+    const t = (h - 5.5) / 3.5; // 0 at 5:30am -> 1 at 9:00am
+    darkness = Math.max(0, (1 - t * 2.2) * 0.45);
+    warmth = Math.sin(t * Math.PI) * 0.85;
+    sunAzimuthDeg = 90; // East
+    rayAlpha = Math.sin(t * Math.PI) * 0.42;
+  } else if (h >= 9.0 && h < 16.0) {
+    darkness = 0;
+    warmth = 0.08;
+    sunAzimuthDeg = 90 + ((h - 9.0) / 7.0) * 180; // East -> South -> West
+    rayAlpha = 0.12;
+  } else if (h >= 16.0 && h < 19.25) {
+    const t = (h - 16.0) / 3.25; // 0 at 4:00pm -> 1 at 7:15pm
+    warmth = Math.sin(Math.min(1, t * 1.15) * Math.PI) * 0.95;
+    darkness = t > 0.55 ? ((t - 0.55) / 0.45) * 0.54 : 0;
+    sunAzimuthDeg = 270; // West
+    rayAlpha = Math.sin(t * Math.PI) * 0.48;
+  } else {
+    // Full Night (7:15 PM to 5:30 AM)
+    darkness = 0.54;
+    warmth = 0;
+    rayAlpha = 0;
+  }
+  return { hour: h, darkness, warmth, sunAzimuthDeg, rayAlpha, isNight: darkness >= 0.28 };
+}
+
+export function drawDirectionalSunlight(ctx, w, h, hourFloat, mapBearingDeg = 0) {
+  const solar = computeSolarState(hourFloat);
+
+  // 1. Directional Sunbeams from true East (morning) or West (evening) relative to camera bearing!
+  if (solar.rayAlpha > 0.02) {
+    // Screen angle: mapBearingDeg = 0 means North is UP (-90deg in canvas).
+    // Azimuth clockwise from North -> screen angle = (sunAzimuthDeg - mapBearingDeg - 90) deg
+    const screenRad = ((solar.sunAzimuthDeg - mapBearingDeg - 90) * Math.PI) / 180;
+    const sunX = w * 0.5 + Math.cos(screenRad) * (Math.max(w, h) * 0.65);
+    const sunY = h * 0.5 + Math.sin(screenRad) * (Math.max(w, h) * 0.65);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const g = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, Math.max(w, h) * 1.05);
+    if (solar.warmth > 0.35) {
+      g.addColorStop(0, `rgba(255, 220, 120, ${solar.rayAlpha * 1.15})`);
+      g.addColorStop(0.4, `rgba(251, 146, 60, ${solar.rayAlpha * 0.65})`);
+      g.addColorStop(1, 'rgba(251, 146, 60, 0)');
+    } else {
+      g.addColorStop(0, `rgba(255, 252, 230, ${solar.rayAlpha})`);
+      g.addColorStop(1, 'rgba(255, 252, 230, 0)');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // 2. Evening / Night atmospheric grading
+  if (solar.darkness > 0.01) {
+    ctx.save();
+    ctx.fillStyle = `rgba(5, 13, 36, ${solar.darkness})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+  return solar;
+}
+
+// ==============================================================================
+// 11. LIVE MOVING-NEEDLE ANALOG CLOCK + DIGITAL hh:mm AM/PM WIDGET (Draggable!)
+// ==============================================================================
+export function formatClockAmPm(totalMinutes) {
+  const mDay = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(mDay / 60);
+  const mins = mDay % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : (h24 % 12);
+  return `${String(h12).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${ampm}`;
+}
+
+export function drawLiveClock(ctx, w, h, totalMinutes, clockCfg = {}) {
+  if (!clockCfg || clockCfg.enabled === false) return null;
+  const style = clockCfg.style || 'both'; // 'both' | 'analog' | 'digital'
+  const cx = Math.max(44, Math.min(w - 44, ((clockCfg.xPct ?? 84) / 100) * w));
+  const cy = Math.max(44, Math.min(h - 44, ((clockCfg.yPct ?? 20) / 100) * h));
+  const mDay = ((totalMinutes % 1440) + 1440) % 1440;
+  const h24 = mDay / 60;
+  const mins = mDay % 60;
+  const digitalStr = formatClockAmPm(totalMinutes);
+  const isNight = h24 >= 19 || h24 < 5.75;
+  const isGolden = (h24 >= 5.75 && h24 < 8.5) || (h24 >= 16.5 && h24 < 19);
+  const rimCol = isNight ? '#38bdf8' : (isGolden ? '#fb923c' : '#facc15');
+
+  ctx.save();
+  let hitX = cx - 36, hitY = cy - 36, hitW = 72, hitH = 72;
+
+  if (style === 'both' || style === 'analog') {
+    const r = 28;
+    // Dial background
+    ctx.shadowColor = 'rgba(0,0,0,0.65)';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = 'rgba(7, 13, 28, 0.88)';
+    ctx.strokeStyle = rimCol;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // 12 hour ticks
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+      const major = i % 3 === 0;
+      const r1 = r - (major ? 7 : 4.5);
+      const r2 = r - 2;
+      ctx.strokeStyle = major ? '#f8fafc' : 'rgba(148,163,184,0.65)';
+      ctx.lineWidth = major ? 1.8 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+      ctx.stroke();
+    }
+
+    // Hour Needle (smoothly sweeps with minutes!)
+    const hAng = (((h24 % 12) / 12) * Math.PI * 2) - Math.PI / 2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(hAng) * (r * 0.52), cy + Math.sin(hAng) * (r * 0.52));
+    ctx.stroke();
+
+    // Minute Needle (smoothly sweeps!)
+    const mAng = ((mins / 60) * Math.PI * 2) - Math.PI / 2;
+    ctx.strokeStyle = rimCol;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(mAng) * (r * 0.76), cy + Math.sin(mAng) * (r * 0.76));
+    ctx.stroke();
+
+    // Center hub
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    hitX = cx - r - 6; hitY = cy - r - 6; hitW = (r + 6) * 2; hitH = (r + 6) * 2;
+  }
+
+  if (style === 'both' || style === 'digital') {
+    const dy = style === 'both' ? cy + 38 : cy;
+    ctx.font = '900 12px "Inter", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(digitalStr).width;
+    const bw = tw + 18, bh = 22;
+    ctx.fillStyle = 'rgba(7, 13, 28, 0.88)';
+    ctx.strokeStyle = rimCol;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(cx - bw / 2, dy - bh / 2, bw, bh, 999);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(digitalStr, cx, dy + 0.5);
+
+    if (style === 'digital') {
+      hitX = cx - bw / 2; hitY = dy - bh / 2; hitW = bw; hitH = bh;
+    } else {
+      hitH += 26;
+    }
+  }
+
+  ctx.restore();
+  return { x: hitX, y: hitY, w: hitW, h: hitH };
+}
+
+// ==============================================================================
+// 12. 3D ROADSIDE SPONSOR SHOP + GLOWING STOREFRONT SIGNBOARD (Promo Spotlight!)
+// ==============================================================================
+export function draw3DRoadsideShop(ctx, x, y, shop, { scale = 1, isNight = false, isSpotlight = false, sec = 0 } = {}) {
+  if (!shop || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const col = shop.color || '#facc15';
+  const s = scale * (isSpotlight ? 1.38 : 1.0);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+
+  // 1. Spotlight / Evening colorful ground glow
+  if (isSpotlight || isNight) {
+    const pulse = 1 + Math.sin(sec * 5) * 0.08;
+    const g = ctx.createRadialGradient(0, -8, 4, 0, -8, 52 * pulse);
+    g.addColorStop(0, col);
+    g.addColorStop(0.45, isNight ? 'rgba(250,204,21,0.32)' : 'rgba(250,204,21,0.22)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.globalAlpha = isSpotlight ? 0.85 : 0.55;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(0, -4, 48 * pulse, 24 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 2. Ground Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.beginPath();
+  ctx.ellipse(3, 3, 28, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3. 3D Isometric Shop Building (Front Wall + Right Side Wall + Roof)
+  // Front wall
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.rect(-20, -24, 30, 24);
+  ctx.fill();
+  ctx.stroke();
+
+  // Right 3D extruded wall (darker shaded)
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.moveTo(10, -24);
+  ctx.lineTo(22, -31);
+  ctx.lineTo(22, -7);
+  ctx.lineTo(10, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Slanted 3D Roof Slab
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.moveTo(-22, -24);
+  ctx.lineTo(-10, -32);
+  ctx.lineTo(24, -32);
+  ctx.lineTo(12, -24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 4. Striped Shop Awning (Dukaan Canopy!)
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i % 2 === 0 ? col : '#ffffff';
+    ctx.fillRect(-20 + i * 6, -24, 6, 7);
+  }
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(-20, -24, 30, 7);
+
+  // 5. Warm Lit Shopfront Window & Doorway
+  ctx.fillStyle = isNight || isSpotlight ? '#fef08a' : '#38bdf8';
+  ctx.fillRect(-16, -14, 12, 9);
+  ctx.strokeStyle = '#0f172a';
+  ctx.strokeRect(-16, -14, 12, 9);
+
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(-1, -14, 8, 14);
+
+  // 6. Glowing Rooftop Shop Signboard with Sponsor Name & Offer!
+  const title = shop.name || 'Sponsor Shop';
+  const offer = shop.offer || '';
+  ctx.font = '900 12px "Noto Sans Devanagari", "Inter", sans-serif';
+  const tw = ctx.measureText(title).width;
+  const bw = Math.max(82, tw + 24);
+  const bh = offer ? 38 : 24;
+  const by = -38 - bh;
+
+  // Signboard poles
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-10, -30); ctx.lineTo(-10, by + bh);
+  ctx.moveTo(10, -30); ctx.lineTo(10, by + bh);
+  ctx.stroke();
+
+  ctx.shadowColor = col;
+  ctx.shadowBlur = isSpotlight ? 18 : 10;
+  ctx.fillStyle = 'rgba(7, 13, 28, 0.94)';
+  ctx.strokeStyle = col;
+  ctx.lineWidth = isSpotlight ? 2.4 : 1.8;
+  ctx.beginPath();
+  ctx.roundRect(-bw / 2, by, bw, bh, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 0, by + (offer ? 13 : bh / 2 + 1));
+
+  if (offer) {
+    ctx.font = '800 10px "Noto Sans Devanagari", "Inter", sans-serif';
+    ctx.fillStyle = col;
+    ctx.fillText(offer, 0, by + 28);
+  }
+
+  ctx.restore();
+}
