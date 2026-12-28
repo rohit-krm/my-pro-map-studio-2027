@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v8</title>
+  <title>Jaunpur Ki Life — Pro Studio v9</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v8</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v9</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
@@ -74,6 +74,10 @@
                 <button id="btn-clear-start" type="button" class="btn-clear-x" title="Clear">✕</button>
                 <div id="dd-start" class="search-dd hidden"></div>
               </div>
+              <div class="row-between" style="margin-top:6px;">
+                <span class="hint">🕐 Start Time</span>
+                <input id="inp-start-time" type="time" value="06:30" style="width:110px;padding:3px 6px;" />
+              </div>
               <div id="panel-edit-start" class="edit-drawer hidden">
                 <input id="inp-start-label" type="text" placeholder="Video Display Name" />
                 <input id="inp-start-coords" type="text" placeholder="Google Lat, Lng (e.g. 25.74944, 82.68494)" />
@@ -107,19 +111,28 @@
               </div>
             </div>
 
+            <!-- MULTI-LEG JOURNEY (PER-LEG FARE ₹ AUTO-SUM) -->
+            <div class="card">
+              <div class="row-between">
+                <label class="lbl">🔗 Extra Legs (Auto ₹ Sum)</label>
+                <button id="btn-add-leg" type="button" class="btn-xs" style="background:#0284c7;color:#fff;">+ Add Leg</button>
+              </div>
+              <div id="legs-list" class="stops-list" style="margin-top:6px;"></div>
+            </div>
+
             <!-- TIME, COST & DURATION -->
             <div class="card">
-              <label class="lbl">⏱ Time, ₹ Cost &amp; Ending CTA</label>
+              <label class="lbl">⏱ Trip &amp; Speed</label>
               <div class="row">
                 <input id="inp-time-label" type="text" placeholder="1h 15m" />
                 <input id="inp-cost" type="number" placeholder="₹ Cost" />
               </div>
               <div class="row-between" style="margin-top:4px;padding:6px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;">
-                <span class="hint">📏 Auto Route Distance</span>
+                <span class="hint">📏 Distance</span>
                 <strong id="val-route-dist" style="color:#38bdf8;font-size:12px;">-- km</strong>
               </div>
-              <label class="slider-lbl">⚡ Vehicle Speed <strong id="val-veh-speed">120 km/h</strong><input id="inp-veh-speed" type="range" min="15" max="600" step="5" value="120" /></label>
-              <label class="slider-lbl">⏱️ Drive Duration (up to 5m) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
+              <label class="slider-lbl">⚡ Speed <strong id="val-veh-speed">120 km/h</strong><input id="inp-veh-speed" type="range" min="15" max="600" step="5" value="120" /></label>
+              <label class="slider-lbl">⏱️ Duration <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
               <input id="inp-cta" type="text" placeholder="Ending 1-line CTA..." />
             </div>
           </div>
@@ -336,11 +349,11 @@
           <div id="rp-clock" class="rtab-pane hidden">
             <div class="card card-gold">
               <div class="row-between">
-                <label class="lbl">🕰️ Live Clock &amp; Real Sunlight</label>
+                <label class="lbl">🕰️ Clock &amp; Sun</label>
                 <input id="chk-clock-on" type="checkbox" checked />
               </div>
               <div class="row-between" style="margin:6px 0">
-                <span class="hint">Journey Start Time</span>
+                <span class="hint">Start Time</span>
                 <input id="inp-clock-start" type="time" value="06:30" style="width:120px;" />
               </div>
               <select id="sel-clock-style">
@@ -348,11 +361,20 @@
                 <option value="analog">🕰️ Analog Clock Only</option>
                 <option value="digital">⌚ Digital Only (hh:mm AM/PM)</option>
               </select>
-              <label class="row-between" style="margin-top:6px"><span class="hint">☀️ Auto Sunlight &amp; Dusk</span><input id="chk-sunlight-on" type="checkbox" checked /></label>
+              <label class="slider-lbl" style="margin-top:6px">Clock Size <strong id="val-clock-size">1.0x</strong><input id="inp-clock-size" type="range" min="0.5" max="1.8" step="0.1" value="1.0" /></label>
+              <label class="row-between" style="margin-top:4px"><span class="hint">☀️ Auto Sunlight</span><input id="chk-sunlight-on" type="checkbox" checked /></label>
             </div>
 
             <div class="card">
-              <label class="lbl">📊 Top Route Bar &amp; Title (Draggable)</label>
+              <label class="lbl">🧩 Draggable Live Chips</label>
+              <div class="row-between" style="margin-top:4px">
+                <label class="row" style="gap:5px"><input id="chk-chip-cost" type="checkbox" checked /><span class="hint">💰 Live Cost (₹)</span></label>
+                <label class="row" style="gap:5px"><input id="chk-chip-km" type="checkbox" checked /><span class="hint">📍 Live KM</span></label>
+              </div>
+            </div>
+
+            <div class="card">
+              <label class="lbl">📊 Top Route Bar</label>
               <label class="row-between"><span class="hint">Show Route Bar</span><input id="chk-hud-on" type="checkbox" checked /></label>
               <label class="row-between"><span class="hint">Show Title</span><input id="chk-hud-title" type="checkbox" checked /></label>
               <input id="inp-hud-title" type="text" placeholder="e.g. जौनपुर शाही पुल → मुंगरा बादशाहपुर" style="margin-top:4px" />
@@ -369,7 +391,7 @@
             </div>
 
             <div class="card">
-              <label class="lbl">🛰️ Satellite Base Map</label>
+              <label class="lbl">🛰️ Base Map</label>
               <select id="inp-map-style">
                 <option value="esri_hd" selected>🛰️ Esri Ultra-HD (Sharpest)</option>
                 <option value="clean_sat">🌍 Google Satellite Clean</option>
@@ -378,7 +400,7 @@
             </div>
 
             <div class="card">
-              <label class="lbl">☁️ Save / Load Route (Supabase)</label>
+              <label class="lbl">☁️ Cloud Save</label>
               <input id="inp-save-name" type="text" placeholder="Route name..." />
               <button id="btn-save-route" type="button" class="btn-secondary">💾 Save Current Route</button>
               <div id="saved-routes-list" class="stops-list"></div>

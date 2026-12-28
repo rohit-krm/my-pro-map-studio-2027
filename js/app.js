@@ -22,6 +22,7 @@ import {
   drawMiniHookVehicle,
   drawDirectionalSunlight,
   drawLiveClock,
+  drawStatChip,
   draw3DRoadsideShop,
   drawHookTitle,
   drawHighwayStopBoard,
@@ -97,7 +98,10 @@ const state = {
     soundOn: true,
     bgmMode: 'auto'
   },
-  clock: { enabled: true, startTime: '06:30', style: 'both', sunlightOn: true, xPct: 83, yPct: 24 },
+  clock: { enabled: true, startTime: '06:30', style: 'both', scale: 1.0, sunlightOn: true, xPct: 83, yPct: 24 },
+  costChip: { enabled: true, xPct: 20, yPct: 20, fontSize: 15 },
+  kmChip: { enabled: true, xPct: 20, yPct: 27, fontSize: 15 },
+  legs: [],
   shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
@@ -148,7 +152,12 @@ let lastLogoRect = null;
 let lastHudRect = null;
 let lastOverlayRects = [];
 let lastClockRect = null;
+let lastCostRect = null;
+let lastKmRect = null;
 let draggingClock = false;
+let draggingCost = false;
+let draggingKm = false;
+let pickLegIndex = -1;
 let pickShopIndex = -1;
 let draggingHud = false;
 let draggingOverlayId = null;
@@ -368,6 +377,11 @@ function syncInputs() {
   if ($('chk-hud-bg')) $('chk-hud-bg').checked = state.hud.showBg !== false;
   if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
   if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
+  if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
+  if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  renderLegsList();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -488,9 +502,66 @@ function setTrackModeVisibility(modeToShow, doneCoords = []) {
   }
 }
 
+function setRouteReadyUI(ready) {
+  const ids = ['btn-play', 'btn-export-mp4', 'btn-add-stop', 'btn-add-shop', 'btn-ai-stops'];
+  ids.forEach((id) => { const el = $(id); if (el) el.disabled = !ready; });
+}
+
+function getCumulativeLegMetrics(km, distFrac) {
+  const segs = state.legSegments;
+  if (!Array.isArray(segs) || !segs.length) {
+    const tc = Number(state.trip.cost) || 0;
+    return { liveCost: tc * distFrac, totalCost: tc, activeMode: state.routeMode };
+  }
+  const totalCost = segs[segs.length - 1].costEnd;
+  for (const seg of segs) {
+    if (km <= seg.kmEnd + 0.001) {
+      const span = Math.max(0.001, seg.kmEnd - seg.kmStart);
+      const f = Math.max(0, Math.min(1, (km - seg.kmStart) / span));
+      return {
+        liveCost: seg.costStart + (seg.costEnd - seg.costStart) * f,
+        totalCost,
+        activeMode: seg.mode || state.routeMode
+      };
+    }
+  }
+  return { liveCost: totalCost, totalCost, activeMode: segs[segs.length - 1].mode || state.routeMode };
+}
+
 async function rebuildRoute() {
-  const coords = await fetchRouteCoords(state.start, state.end, state.routeMode);
+  setRouteReadyUI(false);
+  const segs = [];
+  let allCoords = [];
+  let kmCursor = 0;
+  let costCursor = 0;
+
+  // Leg 1: Start -> End
+  const leg1Coords = await fetchRouteCoords(state.start, state.end, state.routeMode);
+  const leg1Tbl = buildRouteTable(leg1Coords);
+  const leg1Cost = Number(state.trip.cost) || 0;
+  segs.push({ kmStart: 0, kmEnd: leg1Tbl.totalKm, costStart: 0, costEnd: leg1Cost, mode: state.routeMode });
+  allCoords = allCoords.concat(leg1Coords);
+  kmCursor = leg1Tbl.totalKm;
+  costCursor = leg1Cost;
+
+  // Extra Legs (2, 3, ...): Each sums its own cost cumulatively on top of previous legs!
+  let prevPt = { lat: state.end.lat, lng: state.end.lng };
+  for (const lg of (state.legs || [])) {
+    if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
+    const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
+    const lt = buildRouteTable(lc);
+    const lCost = Number(lg.cost) || 0;
+    segs.push({ kmStart: kmCursor, kmEnd: kmCursor + lt.totalKm, costStart: costCursor, costEnd: costCursor + lCost, mode: lg.mode || 'road' });
+    allCoords = allCoords.concat(lc.slice(1));
+    kmCursor += lt.totalKm;
+    costCursor += lCost;
+    prevPt = { lat: lg.lat, lng: lg.lng };
+  }
+
+  state.legSegments = segs;
+  const coords = allCoords;
   state.routeTable = buildRouteTable(coords);
+  setRouteReadyUI(true);
   refreshSpeedProfile();
   if (state.hook.autoFit) {
     state.hook.overviewZoom = computeFitZoom(state.start, state.end, logicalW, logicalH);
@@ -600,6 +671,17 @@ $('btn-pick-lock').addEventListener('click', () => {
     state.end.lat = lat; state.end.lng = lng;
     syncInputs(); rebuildRoute();
     toast('✓ End Pin Locked!');
+  } else if (target === 'leg') {
+    if (pickLegIndex >= 0 && state.legs[pickLegIndex]) {
+      state.legs[pickLegIndex].lat = lat;
+      state.legs[pickLegIndex].lng = lng;
+      pickLegIndex = -1;
+    } else {
+      state.legs.push({ id: `leg_${Date.now()}`, name: `Leg ${state.legs.length + 2} Stop`, lat, lng, mode: 'road', cost: 100 });
+    }
+    markDirty();
+    renderLegsList();
+    rebuildRoute();
   } else if (target === 'shop') {
     const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, lat, lng) : 0;
     if (pickShopIndex >= 0 && state.shops[pickShopIndex]) {
@@ -840,6 +922,20 @@ previewFrame.addEventListener('pointerdown', (e) => {
     draggingClock = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
     return;
   }
+  // 2b. Live 💰 Cost Chip
+  if (lastCostRect && state.costChip.enabled !== false &&
+      mx >= lastCostRect.x - 8 && mx <= lastCostRect.x + lastCostRect.w + 8 &&
+      my >= lastCostRect.y - 8 && my <= lastCostRect.y + lastCostRect.h + 8) {
+    draggingCost = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+    return;
+  }
+  // 2c. Live 📍 KM Chip
+  if (lastKmRect && state.kmChip.enabled !== false &&
+      mx >= lastKmRect.x - 8 && mx <= lastKmRect.x + lastKmRect.w + 8 &&
+      my >= lastKmRect.y - 8 && my <= lastKmRect.y + lastKmRect.h + 8) {
+    draggingKm = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+    return;
+  }
   // 3. Top Route Progress HUD
   if (lastHudRect && state.hud.enabled !== false &&
       mx >= lastHudRect.x && mx <= lastHudRect.x + lastHudRect.w &&
@@ -848,7 +944,7 @@ previewFrame.addEventListener('pointerdown', (e) => {
   }
 }, true);
 previewFrame.addEventListener('pointermove', (e) => {
-  if (!draggingClock && !draggingHud && !draggingOverlayId) return;
+  if (!draggingClock && !draggingCost && !draggingKm && !draggingHud && !draggingOverlayId) return;
   const r = previewFrame.getBoundingClientRect();
   const xPct = Math.max(5, Math.min(95, ((e.clientX - r.left) / r.width) * 100));
   const yPct = Math.max(2, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
@@ -858,6 +954,12 @@ previewFrame.addEventListener('pointermove', (e) => {
   } else if (draggingClock) {
     state.clock.xPct = xPct;
     state.clock.yPct = yPct;
+  } else if (draggingCost) {
+    state.costChip.xPct = xPct;
+    state.costChip.yPct = yPct;
+  } else if (draggingKm) {
+    state.kmChip.xPct = xPct;
+    state.kmChip.yPct = yPct;
     markDirty();
     renderFrame(curSec, true, 0.033);
   } else if (draggingHud) {
@@ -867,7 +969,7 @@ previewFrame.addEventListener('pointermove', (e) => {
   }
 });
 previewFrame.addEventListener('pointerup', () => {
-  draggingClock = false; draggingHud = false; draggingOverlayId = null;
+  draggingClock = false; draggingCost = false; draggingKm = false; draggingHud = false; draggingOverlayId = null;
 });
 function renderStopsList() {
   const wrap = $('stops-list'); wrap.innerHTML = '';
@@ -966,7 +1068,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     const sPt = map.project([state.start.lng, state.start.lat]);
     const ePt = map.project([state.end.lng, state.end.lat]);
 
-    const startClockMins = parseStartClockMinutes(state.clock.startTime);
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, '#00f0ff', w, h);
     if (tip && traceProg > 0.02 && traceProg < 0.99) {
@@ -984,7 +1085,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         boxStyle: state.hook.boxStyle, yPct: state.hook.yPct, alpha: Math.min(1, s / 0.25)
       });
     }
-    lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
+    lastClockRect = drawLiveClock(ctx, w, h, startClockMins, state.clock);
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
       return;
   }
@@ -1013,10 +1114,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility(state.routeMode === 'train' ? 'train' : 'none', []);
     if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, '#00f0ff', w, h);
     const sPt = map.project([state.start.lng, state.start.lat]);
-    const startClockMins = parseStartClockMinutes(state.clock.startTime);
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w, { photoZoom: state.start.photoZoom });
-    lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
+    lastClockRect = drawLiveClock(ctx, w, h, startClockMins, state.clock);
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
       return;
   }
@@ -1087,8 +1187,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
   doneCoords.push([pose.lng, pose.lat]);
   // Live Clock & North/South-Aware Directional Sunlight!
-  const startClockMins = parseStartClockMinutes(state.clock.startTime);
-  const tripRealMins = parseTimeToMinutes(state.trip.timeLabel) || 60;
   const currentClockMins = startClockMins + tripRealMins * distFrac;
   const solar = state.clock.sunlightOn
     ? drawDirectionalSunlight(ctx, w, h, currentClockMins / 60, activeBearing)
@@ -1204,12 +1302,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
   }
 
-  lastHudRect = drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, distFrac, state.routeMode, state.hud);
+  const legState = getCumulativeLegMetrics(km, distFrac);
+  lastHudRect = drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud);
   lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
+  lastCostRect = drawStatChip(ctx, w, h, '💰', `₹${Math.round(legState.liveCost)}`, state.costChip, '#facc15');
+  lastKmRect = drawStatChip(ctx, w, h, '📍', `${Math.round(km)} / ${Math.round(state.routeTable.totalKm)} km`, state.kmChip, '#38bdf8');
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
 
   if (isEnd) {
-    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5));
+    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5));
   }
 }
 
@@ -1532,6 +1633,11 @@ function renderOverlaysList() {
       markDirty();
       if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
   if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
+  if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
+  if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  renderLegsList();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -1575,6 +1681,11 @@ $('btn-add-ov-counter')?.addEventListener('click', () => {
   markDirty();
   if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
   if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
+  if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
+  if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  renderLegsList();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -1601,6 +1712,11 @@ $('btn-add-ov-text')?.addEventListener('click', () => {
   markDirty();
   if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled !== false;
   if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime || '06:30';
+  if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
+  if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
+  if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  renderLegsList();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -1740,3 +1856,82 @@ $('chk-clock-on')?.addEventListener('change', (e) => { state.clock.enabled = e.t
 $('inp-clock-start')?.addEventListener('input', (e) => { state.clock.startTime = e.target.value || '06:30'; markDirty(); renderFrame(curSec, true, 0.033); });
 $('sel-clock-style')?.addEventListener('change', (e) => { state.clock.style = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-sunlight-on')?.addEventListener('change', (e) => { state.clock.sunlightOn = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+
+
+// ==============================================================================
+// V9: MULTI-LEG JOURNEY (CUMULATIVE ₹ COST), CLOCK SIZE, START TIME & DRAGGABLE CHIPS
+// ==============================================================================
+function renderLegsList() {
+  const el = $('legs-list');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!state.legs || !state.legs.length) return;
+  state.legs.forEach((lg, idx) => {
+    const div = document.createElement('div');
+    div.className = 'stop-card';
+    div.innerHTML = `
+      <div class="stop-head">
+        <span style="font-size:11px;font-weight:700;color:#38bdf8;">Leg ${idx + 2}</span>
+        <div style="display:flex;gap:4px">
+          <button class="btn-xs" data-act="pin" title="Pin Leg Destination on Map">📌 Map</button>
+          <button class="btn-xs btn-danger" data-act="del">✕</button>
+        </div>
+      </div>
+      <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Destination..." style="margin-top:4px" />
+      <div class="row" style="margin-top:4px;gap:4px">
+        <select data-k="mode" style="flex:1">
+          <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Road</option>
+          <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
+          <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
+        </select>
+        <input type="number" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹ Fare" style="width:76px;" />
+      </div>
+    `;
+    div.querySelector('[data-act="pin"]').addEventListener('click', () => {
+      pickLegIndex = idx;
+      enterPickMode('leg');
+    });
+    div.querySelector('[data-act="del"]').addEventListener('click', () => {
+      state.legs.splice(idx, 1);
+      markDirty();
+      renderLegsList();
+      rebuildRoute();
+    });
+    div.querySelectorAll('[data-k]').forEach((inp) => {
+      const k = inp.dataset.k;
+      const evt = inp.tagName === 'SELECT' ? 'change' : 'input';
+      inp.addEventListener(evt, (e) => {
+        lg[k] = k === 'cost' ? (parseFloat(e.target.value) || 0) : e.target.value;
+        markDirty();
+        if (k === 'mode') rebuildRoute();
+        else renderFrame(curSec, true, 0.033);
+      });
+    });
+    el.appendChild(div);
+  });
+}
+
+$('btn-add-leg')?.addEventListener('click', () => {
+  pickLegIndex = -1;
+  enterPickMode('leg');
+});
+
+$('inp-start-time')?.addEventListener('input', (e) => {
+  state.clock.startTime = e.target.value || '06:30';
+  if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-clock-start')?.addEventListener('input', (e) => {
+  if ($('inp-start-time')) $('inp-start-time').value = e.target.value || '06:30';
+});
+
+$('inp-clock-size')?.addEventListener('input', (e) => {
+  state.clock.scale = parseFloat(e.target.value) || 1.0;
+  $('val-clock-size').textContent = `${state.clock.scale.toFixed(1)}x`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('chk-chip-cost')?.addEventListener('change', (e) => { state.costChip.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-chip-km')?.addEventListener('change', (e) => { state.kmChip.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });

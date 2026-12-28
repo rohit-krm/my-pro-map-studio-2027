@@ -54,27 +54,28 @@ export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale
   ctx.save();
   ctx.translate(x, y);
 
-  // 1. Animated Surveillance / Radar Rings on the ground around the pin tip
+  // 1. Sharp High-Frequency Surveillance / Radar Ripples on the ground around pin tip
   if (showSurveillance) {
     ctx.save();
-    ctx.scale(1, 0.52); // 3D perspective ground ellipse
-    for (let i = 0; i < 3; i++) {
-      const phase = ((sec * 0.9) + i / 3) % 1;
-      const waveR = r * 0.45 + phase * (r * 1.9 + 16);
+    ctx.scale(1, 0.52);
+    for (let i = 0; i < 4; i++) {
+      const phase = ((sec * 1.45) + i / 4) % 1;
+      const waveR = r * 0.35 + phase * (r * 2.15 + 20);
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
       ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(1.2, 2.8 * (1 - phase));
-      ctx.globalAlpha = (1 - phase) * 0.72;
+      ctx.lineWidth = Math.max(1.6, 3.4 * (1 - phase));
+      ctx.globalAlpha = Math.pow(1 - phase, 0.85) * 0.92;
       ctx.beginPath();
       ctx.arc(0, 0, waveR, 0, Math.PI * 2);
       ctx.stroke();
     }
-    // Rotating radar sweep arc
-    const sweepAng = (sec * 2.4) % (Math.PI * 2);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.2;
-    ctx.globalAlpha = 0.65;
+    const sweepAng = (sec * 3.4) % (Math.PI * 2);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.4;
+    ctx.globalAlpha = 0.82;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.95, sweepAng, sweepAng + Math.PI * 0.55);
+    ctx.arc(0, 0, r * 0.92, sweepAng, sweepAng + Math.PI * 0.5);
     ctx.stroke();
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -162,38 +163,41 @@ export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale
     ctx.fill();
   }
 
-  // 4. Locked Name Label positioned CLEANLY ABOVE the Pin Head (never overlaps pin!)
+  // 4. Clean 3D Floating Shadow Label BELOW the Pin Tip (NO Black Box!)
   if (label) {
     const fSize = boldCreative
-      ? Math.max(14, Math.min(18, Math.round(w * 0.044)))
-      : Math.max(12, Math.min(15, Math.round(w * 0.038)));
+      ? Math.max(15, Math.min(20, Math.round(w * 0.048)))
+      : Math.max(13, Math.min(16, Math.round(w * 0.040)));
     ctx.font = `900 ${fSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.textBaseline = 'top';
     const tw = ctx.measureText(label).width;
-    const bw = tw + (boldCreative ? 26 : 20);
-    const bh = boldCreative ? 30 : 25;
-    const ly = headY - r - (bh / 2) - 8; // Always clear ABOVE the teardrop head!
+    const ly = 10; // Directly below pin tip (never covers pin or photo!)
 
-    // Gentle clamp ONLY if the pin itself is near left/right edges (max 24px shift so it stays locked to pin)
     let offsetX = 0;
-    if (x - bw / 2 < 8) offsetX = Math.min(36, 8 - (x - bw / 2));
-    else if (x + bw / 2 > w - 8) offsetX = Math.max(-36, (w - 8) - (x + bw / 2));
+    if (x - tw / 2 < 10) offsetX = Math.min(34, 10 - (x - tw / 2));
+    else if (x + tw / 2 > w - 10) offsetX = Math.max(-34, (w - 10) - (x + tw / 2));
 
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.72)';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = boldCreative ? 'rgba(6, 11, 22, 0.94)' : 'rgba(7, 11, 20, 0.88)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = boldCreative ? 2.4 : 1.6;
-    ctx.beginPath();
-    ctx.roundRect(offsetX - bw / 2, ly - bh / 2, bw, bh, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    // 3D Extruded Depth Shadow
+    ctx.fillStyle = 'rgba(2, 6, 18, 0.85)';
+    ctx.fillText(label, offsetX + 1.5, ly + 3);
+    ctx.fillText(label, offsetX + 0.8, ly + 1.8);
 
+    // Crisp Dark Outline + Soft Ambient Glow
+    ctx.lineWidth = boldCreative ? 5.2 : 4.2;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(3, 7, 18, 0.95)';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 10;
+    ctx.strokeText(label, offsetX, ly);
+
+    // Bright High-Contrast Foreground Fill
+    ctx.shadowColor = boldCreative ? color : 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = boldCreative ? 10 : 4;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, offsetX, ly + 1);
+    ctx.fillText(label, offsetX, ly);
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -1183,9 +1187,11 @@ export function formatClockAmPm(totalMinutes) {
 
 export function drawLiveClock(ctx, w, h, totalMinutes, clockCfg = {}) {
   if (!clockCfg || clockCfg.enabled === false) return null;
-  const style = clockCfg.style || 'both'; // 'both' | 'analog' | 'digital'
-  const cx = Math.max(44, Math.min(w - 44, ((clockCfg.xPct ?? 84) / 100) * w));
-  const cy = Math.max(44, Math.min(h - 44, ((clockCfg.yPct ?? 20) / 100) * h));
+  const style = clockCfg.style || 'both';
+  const sc = Math.max(0.5, Math.min(1.8, Number(clockCfg.scale) || 1.0));
+  const margin = Math.round(36 * sc);
+  const cx = Math.max(margin, Math.min(w - margin, ((clockCfg.xPct ?? 84) / 100) * w));
+  const cy = Math.max(margin, Math.min(h - margin, ((clockCfg.yPct ?? 20) / 100) * h));
   const mDay = ((totalMinutes % 1440) + 1440) % 1440;
   const h24 = mDay / 60;
   const mins = mDay % 60;
@@ -1198,7 +1204,7 @@ export function drawLiveClock(ctx, w, h, totalMinutes, clockCfg = {}) {
   let hitX = cx - 36, hitY = cy - 36, hitW = 72, hitH = 72;
 
   if (style === 'both' || style === 'analog') {
-    const r = 28;
+    const r = Math.round(28 * sc);
     // Dial background
     ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 12;
@@ -1254,12 +1260,13 @@ export function drawLiveClock(ctx, w, h, totalMinutes, clockCfg = {}) {
   }
 
   if (style === 'both' || style === 'digital') {
-    const dy = style === 'both' ? cy + 38 : cy;
-    ctx.font = '900 12px "Inter", sans-serif';
+    const dy = style === 'both' ? cy + Math.round(38 * sc) : cy;
+    const fz = Math.max(9, Math.round(12 * sc));
+    ctx.font = `900 ${fz}px "Inter", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const tw = ctx.measureText(digitalStr).width;
-    const bw = tw + 18, bh = 22;
+    const bw = tw + Math.round(16 * sc), bh = Math.round(21 * sc);
     ctx.fillStyle = 'rgba(7, 13, 28, 0.88)';
     ctx.strokeStyle = rimCol;
     ctx.lineWidth = 1.4;
@@ -1405,4 +1412,39 @@ export function draw3DRoadsideShop(ctx, x, y, shop, { scale = 1, isNight = false
   }
 
   ctx.restore();
+}
+
+
+// ==============================================================================
+// 13. DRAGGABLE LIVE STAT CHIPS (💰 Cost & 📍 KM — Drag Anywhere on Preview!)
+// ==============================================================================
+export function drawStatChip(ctx, w, h, emoji, valueText, cfg = {}, accent = '#facc15') {
+  if (!cfg || cfg.enabled === false) return null;
+  const label = `${emoji} ${valueText}`;
+  const fz = Math.max(12, Math.min(26, Number(cfg.fontSize) || 15));
+  const cx = Math.max(46, Math.min(w - 46, ((cfg.xPct ?? 20) / 100) * w));
+  const cy = Math.max(24, Math.min(h - 24, ((cfg.yPct ?? 20) / 100) * h));
+
+  ctx.save();
+  ctx.font = `900 ${fz}px "Inter", "Noto Sans Devanagari", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(label).width;
+  const bw = tw + 22, bh = fz + 14;
+
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = 'rgba(7, 13, 28, 0.86)';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, 999);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, cx, cy + 0.5);
+  ctx.restore();
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
 }
