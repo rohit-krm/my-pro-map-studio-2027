@@ -25,19 +25,20 @@ export function parseGoogleCoords(str) {
   return { lat, lng };
 }
 
+// 4-pass Chaikin corner-cutting for ultra-smooth highway & rail curves (zero sharp jerks)
 export function smoothRoadCoords(raw) {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
   const resampled = [raw[0]];
   let last = raw[0];
   for (let i = 1; i < raw.length - 1; i++) {
-    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= 0.05) {
+    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= 0.045) {
       resampled.push(raw[i]);
       last = raw[i];
     }
   }
   resampled.push(raw[raw.length - 1]);
   let pts = resampled;
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     const next = [pts[0]];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
@@ -46,11 +47,12 @@ export function smoothRoadCoords(raw) {
     }
     next.push(pts[pts.length - 1]);
     pts = next;
+    if (pts.length > 4200) break;
   }
   return pts;
 }
 
-export function buildFlightArc(start, end, steps = 80) {
+export function buildFlightArc(start, end, steps = 90) {
   const pts = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -70,7 +72,7 @@ export async function fetchRouteCoords(start, end, mode = 'road') {
     const coords = j?.routes?.[0]?.geometry?.coordinates;
     if (Array.isArray(coords) && coords.length >= 2) return smoothRoadCoords(coords);
   } catch {}
-  return buildFlightArc(start, end, 50);
+  return buildFlightArc(start, end, 60);
 }
 
 export function buildRouteTable(coords) {
@@ -95,11 +97,25 @@ export function sampleRouteAt(table, frac) {
   const t = Math.max(0, Math.min(1, (targetKm - cumKm[i]) / segLen));
   const lng = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t;
   const lat = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t;
-  // Smooth look-ahead bearing over ~6 points so turns feel cinematic & never jerky
-  const aheadIdx = Math.min(coords.length - 1, i + 6);
-  const smoothBear = bearingDeg(coords[i][0], coords[i][1], coords[aheadIdx][0], coords[aheadIdx][1]);
-  const localBear = lerpAngle(bearings[i], bearings[Math.min(bearings.length - 1, i + 1)], t);
-  return { lng, lat, bear: lerpAngle(localBear, smoothBear, 0.55), km: targetKm, idx: i };
+
+  // Immediate tangent bearing for vehicle (ZERO early turning!)
+  const vehBear = lerpAngle(bearings[i], bearings[Math.min(bearings.length - 1, i + 1)], t);
+  // Wider look-ahead bearing for silky camera damping
+  const camAheadIdx = Math.min(coords.length - 1, i + 14);
+  const camBear = bearingDeg(coords[i][0], coords[i][1], coords[camAheadIdx][0], coords[camAheadIdx][1]);
+
+  return { lng, lat, vehBear, camBear, bear: camBear, km: targetKm, idx: i };
+}
+
+export function computeFitZoom(start, end) {
+  const km = haversineKm(start.lat, start.lng, end.lat, end.lng);
+  if (km < 3) return 13.0;
+  if (km < 10) return 11.4;
+  if (km < 25) return 10.3;
+  if (km < 60) return 9.3;
+  if (km < 120) return 8.4;
+  if (km < 300) return 7.4;
+  return 6.2;
 }
 
 export function findNearestKmOnRoute(table, lat, lng) {

@@ -33,7 +33,7 @@ export function formatMinutesLive(mins) {
 }
 
 export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale = 1, sec = 0, bigText = '') {
-  if (scale <= 0.02) return;
+  if (scale <= 0.02 || !Number.isFinite(x) || !Number.isFinite(y)) return;
   const r = baseRadius * scale;
   ctx.save();
   ctx.translate(x, y);
@@ -108,99 +108,158 @@ export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale
   ctx.restore();
 }
 
-export function drawNeonLaser(ctx, map, coords, progress = 1, glowColor = '#00f0ff') {
+export function drawNeonLaser(ctx, map, coords, progress = 1, glowColor = '#00f0ff', w = 420, h = 750) {
   if (!coords || coords.length < 2 || progress <= 0.002) return;
   const endIdx = Math.max(1, Math.floor((coords.length - 1) * Math.min(1, progress)));
-  const pts = [];
-  for (let i = 0; i <= endIdx; i++) pts.push(map.project(coords[i]));
+  const stride = Math.max(1, Math.floor(endIdx / 260));
+  const segs = [];
+  let cur = [];
+  let lastPt = null;
+  const marginX = w * 0.9, marginY = h * 0.9;
+  const maxJump = Math.max(w, h) * 0.75;
+
+  for (let i = 0; i <= endIdx; i += stride) {
+    const p = map.project(coords[i]);
+    const valid = Number.isFinite(p.x) && Number.isFinite(p.y) &&
+      p.x >= -marginX && p.x <= w + marginX && p.y >= -marginY && p.y <= h + marginY;
+    if (!valid || (lastPt && Math.hypot(p.x - lastPt.x, p.y - lastPt.y) > maxJump)) {
+      if (cur.length >= 2) segs.push(cur);
+      cur = valid ? [p] : [];
+    } else {
+      cur.push(p);
+    }
+    lastPt = valid ? p : null;
+  }
+  const tipExact = map.project(coords[endIdx]);
+  if (Number.isFinite(tipExact.x) && Number.isFinite(tipExact.y) &&
+      tipExact.x >= -marginX && tipExact.x <= w + marginX && tipExact.y >= -marginY && tipExact.y <= h + marginY) {
+    if (!lastPt || Math.hypot(tipExact.x - lastPt.x, tipExact.y - lastPt.y) <= maxJump) cur.push(tipExact);
+  }
+  if (cur.length >= 2) segs.push(cur);
+  if (!segs.length) return;
+
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.strokeStyle = glowColor;
-  ctx.lineWidth = 11;
-  ctx.globalAlpha = 0.32;
-  ctx.beginPath();
-  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-  ctx.stroke();
-  ctx.globalAlpha = 0.95;
-  ctx.lineWidth = 4.8;
-  ctx.stroke();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#ffffff';
-  ctx.stroke();
-  const tip = pts[pts.length - 1];
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = glowColor;
-  ctx.shadowBlur = 18;
-  ctx.beginPath();
-  ctx.arc(tip.x, tip.y, 5.5, 0, Math.PI * 2);
-  ctx.fill();
+  const strokeSegs = () => {
+    ctx.beginPath();
+    for (const seg of segs) {
+      seg.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    }
+    ctx.stroke();
+  };
+  ctx.strokeStyle = glowColor; ctx.lineWidth = 11; ctx.globalAlpha = 0.30; strokeSegs();
+  ctx.globalAlpha = 0.95; ctx.lineWidth = 4.8; strokeSegs();
+  ctx.lineWidth = 2; ctx.strokeStyle = '#ffffff'; strokeSegs();
+
+  if (Number.isFinite(tipExact.x) && Number.isFinite(tipExact.y) &&
+      tipExact.x >= -20 && tipExact.x <= w + 20 && tipExact.y >= -20 && tipExact.y <= h + 20) {
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.arc(tipExact.x, tipExact.y, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
-// Realistic Railway Track (Ballast + Wooden Sleepers + Twin Steel Rails)
-export function drawRealisticRailwayTrack(ctx, map, coords, w, h) {
+// FRUSTUM-SAFE Realistic Railway Track (ZERO diagonal ghost lines on 3D tilted camera!)
+export function drawRealisticRailwayTrack(ctx, map, coords, w, h, curIdx = 0) {
   if (!coords || coords.length < 2) return;
-  const stride = Math.max(1, Math.floor(coords.length / 220));
-  const pts = [];
-  for (let i = 0; i < coords.length; i += stride) {
+  const startI = Math.max(0, curIdx - 80);
+  const endI = Math.min(coords.length - 1, curIdx + 240);
+  const span = endI - startI;
+  if (span < 1) return;
+
+  const stride = Math.max(1, Math.floor(span / 180));
+  const marginX = w * 0.55, marginY = h * 0.55;
+  const maxJump = w * 0.65;
+
+  const segments = [];
+  let curSeg = [];
+  let prevP = null;
+
+  for (let i = startI; i <= endI; i += stride) {
     const p = map.project(coords[i]);
-    if (Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push(p);
+    const inBounds = Number.isFinite(p.x) && Number.isFinite(p.y) &&
+      p.x >= -marginX && p.x <= w + marginX &&
+      p.y >= -marginY && p.y <= h + marginY;
+
+    if (!inBounds) {
+      if (curSeg.length >= 2) segments.push(curSeg);
+      curSeg = [];
+      prevP = null;
+      continue;
+    }
+    if (prevP && Math.hypot(p.x - prevP.x, p.y - prevP.y) > maxJump) {
+      if (curSeg.length >= 2) segments.push(curSeg);
+      curSeg = [p];
+    } else {
+      curSeg.push(p);
+    }
+    prevP = p;
   }
-  if (pts.length < 2) return;
+  if (curSeg.length >= 2) segments.push(curSeg);
+  if (!segments.length) return;
 
   ctx.save();
   ctx.lineCap = 'butt';
   ctx.lineJoin = 'round';
 
   // 1. Crushed stone ballast
-  ctx.strokeStyle = 'rgba(51, 65, 85, 0.82)';
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.84)';
   ctx.lineWidth = 14;
   ctx.beginPath();
-  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  for (const pts of segments) {
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  }
   ctx.stroke();
 
   // 2. Wooden cross-sleepers
   ctx.strokeStyle = '#78350f';
   ctx.lineWidth = 2.4;
   ctx.beginPath();
-  let carry = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    if ((a.x < -30 && b.x < -30) || (a.x > w + 30 && b.x > w + 30) || (a.y < -30 && b.y < -30) || (a.y > h + 30 && b.y > h + 30)) continue;
-    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-    if (segLen < 0.5 || segLen > w) continue;
-    const nx = -(b.y - a.y) / segLen, ny = (b.x - a.x) / segLen;
-    for (let d = carry; d < segLen; d += 7) {
-      const t = d / segLen;
-      const sx = a.x + (b.x - a.x) * t, sy = a.y + (b.y - a.y) * t;
-      ctx.moveTo(sx - nx * 6.5, sy - ny * 6.5);
-      ctx.lineTo(sx + nx * 6.5, sy + ny * 6.5);
+  for (const pts of segments) {
+    let carry = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if ((a.x < -25 && b.x < -25) || (a.x > w + 25 && b.x > w + 25) || (a.y < -25 && b.y < -25) || (a.y > h + 25 && b.y > h + 25)) continue;
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen < 0.5 || segLen > maxJump) continue;
+      const nx = -(b.y - a.y) / segLen, ny = (b.x - a.x) / segLen;
+      for (let d = carry; d < segLen; d += 7) {
+        const t = d / segLen;
+        const sx = a.x + (b.x - a.x) * t, sy = a.y + (b.y - a.y) * t;
+        ctx.moveTo(sx - nx * 6.5, sy - ny * 6.5);
+        ctx.lineTo(sx + nx * 6.5, sy + ny * 6.5);
+      }
+      carry = (7 - ((segLen - carry) % 7)) % 7;
     }
-    carry = (7 - ((segLen - carry) % 7)) % 7;
   }
   ctx.stroke();
 
-  // 3. Twin metallic steel rails
+  // 3. Twin metallic steel rails (per continuous segment only)
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1.8;
   for (const side of [-3.4, 3.4]) {
     ctx.beginPath();
-    let started = false;
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
-      const dx = next.x - prev.x, dy = next.y - prev.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const rx = p.x - (dy / len) * side, ry = p.y + (dx / len) * side;
-      if (!started) { ctx.moveTo(rx, ry); started = true; } else ctx.lineTo(rx, ry);
+    for (const pts of segments) {
+      let started = false;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
+        const dx = next.x - prev.x, dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const rx = p.x - (dy / len) * side, ry = p.y + (dx / len) * side;
+        if (!started) { ctx.moveTo(rx, ry); started = true; } else ctx.lineTo(rx, ry);
+      }
     }
     ctx.stroke();
   }
   ctx.restore();
 }
 
-// Sleek Old-App White Shaded SUV
 export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50) {
   const tiltRatio = Math.max(0, Math.min(1, tiltDeg / 70));
   const squashY = 1 - tiltRatio * 0.2;
@@ -223,7 +282,6 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50) {
   ctx.restore();
 }
 
-// Sleek Train Locomotive + Multi-Coach Articulated Dabbe!
 export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false) {
   ctx.save();
   ctx.translate(x, y);
@@ -238,7 +296,6 @@ export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false) {
   ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.roundRect(-9, -20, 18, 40, isEngine ? 7 : 4); ctx.fill(); ctx.stroke();
 
-  // Orange Indian Railways / Vande Bharat accent roof stripe
   ctx.fillStyle = isEngine ? '#f97316' : '#fb923c';
   ctx.beginPath(); ctx.roundRect(-6, -15, 12, 30, 3); ctx.fill();
 
@@ -251,7 +308,6 @@ export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false) {
   ctx.restore();
 }
 
-// Sleek Airplane with Shadow for Flight Mode (By Air Curve, NO Road)
 export function drawAirplane(ctx, x, y, angRad, scale = 1, altFrac = 0.5) {
   const climb = 0.9 + altFrac * 0.45;
   ctx.save();
@@ -259,7 +315,6 @@ export function drawAirplane(ctx, x, y, angRad, scale = 1, altFrac = 0.5) {
   ctx.rotate(angRad);
   ctx.scale(scale * climb, scale * climb);
 
-  // Ground shadow offset by altitude
   ctx.save();
   ctx.translate(10 + altFrac * 18, 12 + altFrac * 20);
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -270,7 +325,6 @@ export function drawAirplane(ctx, x, y, angRad, scale = 1, altFrac = 0.5) {
   ctx.lineTo(-4, -4); ctx.closePath(); ctx.fill();
   ctx.restore();
 
-  // Metallic white jet body
   ctx.fillStyle = '#f8fafc';
   ctx.strokeStyle = '#334155';
   ctx.lineWidth = 1.2;
@@ -422,7 +476,7 @@ export function drawDraggableCircleLogo(ctx, w, h, brand, logoImg) {
   return hitRect;
 }
 
-// LIVE RUNNING HUD: KM + LIVE RUNNING TIME + LIVE COST + MOVING VEHICLE ICON ON BAR!
+// LIVE RUNNING HUD: KM + LIVE RUNNING TIME + LIVE COST + RIGHT-FACING VEHICLE ICON!
 export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac, routeMode = 'road', accent = '#f59e0b') {
   const f = Math.max(0, Math.min(1, frac));
   const disp = Math.round(kmDone), dispTotal = Math.round(totalKm);
@@ -430,6 +484,7 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   const liveTimeStr = formatMinutesLive(totalMins * f);
   const costNow = Math.round((Number(totalCost) || 0) * f);
   const vehIcon = routeMode === 'train' ? '🚆' : routeMode === 'flight' ? '✈️' : '🚗';
+  const flipRight = routeMode !== 'flight'; // 🚗 & 🚆 face left by default -> flip to face RIGHT!
 
   ctx.save();
   const bw = w - 24, x = 12, y = 12, bh = 54;
@@ -441,7 +496,6 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   ctx.fill();
   ctx.stroke();
 
-  // Top row: Live KM | Live Running Time | Live Running Cost
   ctx.font = '800 13px "Inter", "Noto Sans Devanagari", sans-serif';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left';
@@ -451,7 +505,6 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   ctx.fillStyle = '#fde047'; ctx.textAlign = 'right';
   ctx.fillText(`💰 ₹${costNow.toLocaleString()}`, x + bw - 12, y + 18);
 
-  // Bottom progress track with MOVING VEHICLE ICON!
   const tx = x + 16, tw = bw - 32, ty = y + bh - 12;
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.beginPath(); ctx.roundRect(tx, ty - 2, tw, 4, 2); ctx.fill();
@@ -459,10 +512,14 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   ctx.beginPath(); ctx.roundRect(tx, ty - 2, tw * f, 4, 2); ctx.fill();
 
   const iconX = tx + tw * f;
+  ctx.save();
+  ctx.translate(iconX, ty - 1);
+  if (flipRight) ctx.scale(-1, 1);
   ctx.font = '15px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(vehIcon, iconX, ty - 1);
+  ctx.fillText(vehIcon, 0, 0);
+  ctx.restore();
   ctx.restore();
 }
 
