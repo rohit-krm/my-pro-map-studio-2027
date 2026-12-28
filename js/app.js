@@ -45,8 +45,6 @@ const MAP_TILES = {
   hybrid_sat: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
 };
 
-const BUILTIN_AC_SLOT = { key: 'jaunpur_builtin_ac', kind: 'polygon', label: 'Jaunpur 9 AC' };
-
 const state = {
   supabaseReady: false,
   routeMode: 'road',
@@ -239,33 +237,6 @@ function refreshSpeedProfile() {
   });
 }
 
-function prepareBuiltinAcGeo() {
-  const norm = normalizeGeoJson(JAUNPUR_AC_GEOJSON);
-  if (!norm) return null;
-  const centroids = [];
-  norm.features.forEach((f) => {
-    const acNo = Number(f.properties?.AC_NO);
-    const acEn = f.properties?.AC_NAME || f.properties?._msName;
-    if (AC_PALETTE[acNo]) f.properties._msColor = AC_PALETTE[acNo];
-    const hiName = AC_HINDI_MAP[acEn] || acEn;
-    f.properties._msName = `${hiName} विधानसभा`;
-    const ring = f.geometry?.type === 'Polygon'
-      ? f.geometry.coordinates?.[0]
-      : f.geometry?.type === 'MultiPolygon'
-        ? f.geometry.coordinates?.[0]?.[0]
-        : null;
-    if (Array.isArray(ring) && ring.length) {
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const pt of ring) {
-        if (pt[0] < minX) minX = pt[0]; if (pt[0] > maxX) maxX = pt[0];
-        if (pt[1] < minY) minY = pt[1]; if (pt[1] > maxY) maxY = pt[1];
-      }
-      centroids.push({ name: hiName, lng: (minX + maxX) / 2, lat: (minY + maxY) / 2 });
-    }
-  });
-  state.acLabelCentroids = centroids;
-  return norm;
-}
 
 // ==============================================================================
 // 1. VERCEL PASSWORD GATE
@@ -320,19 +291,15 @@ async function bootStudio() {
   $('auth-gate').classList.add('hidden');
   $('studio-view').classList.remove('hidden');
   $('lbl-cloud-status').textContent = state.supabaseReady ? '☁ Supabase Connected' : '💾 Local Mode';
-  state.builtinAcGeo = prepareBuiltinAcGeo();
 
-  await restoreBrandPreset();
   await restoreSavedVehicle();
   syncInputs();
-  renderLayerManager();
   renderStopsList();
   renderKeyframes();
   initMap();
   wireSmartSearches();
-  await restoreGeoLayers();
-  await refreshSavedRoutes();
-  await rebuildRoute();
+  try { await refreshSavedRoutes(); } catch {}
+  try { await rebuildRoute(); } catch (e) { toast('Route init error: ' + e.message, 4000); }
 }
 
 function syncInputs() {
@@ -441,7 +408,6 @@ function initMap() {
   map.on('load', () => {
     resizeCanvas();
     ensureTrackLayers();
-    reapplyAllGeoLayers();
     renderFrame(curSec, true, 0.033);
   });
 
@@ -450,7 +416,6 @@ function initMap() {
     if (state.routeTable) {
       map.getSource('ms-road-full')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: state.routeTable.coords } });
     }
-    reapplyAllGeoLayers();
     if (!pickTarget) renderFrame(curSec, true, 0.033);
   });
 
@@ -852,29 +817,6 @@ $('inp-veh-glb').addEventListener('change', (e) => { const f = e.target.files?.[
 $('btn-glb-rot').addEventListener('click', () => { state.vehicle.rotOffset = (state.vehicle.rotOffset + Math.PI / 2) % (Math.PI * 2); renderFrame(curSec, true, 0.033); });
 $('btn-glb-clear').addEventListener('click', async () => { state.vehicle.customType = null; state.vehicle.customImg = null; await vaultDel('jaunpur_vehicle_file'); $('lbl-veh-status').textContent = 'Built-in Vehicle active'; renderFrame(curSec, true, 0.033); });
 
-async function restoreBrandPreset() {
-  const local = await vaultGet('jaunpur_brand_preset');
-  if (local) Object.assign(state.brand, local);
-  if (state.supabaseReady) {
-    try {
-      const r = await fetch('/api/profile?channel=jaunpur', { credentials: 'include' });
-      const d = await r.json();
-      if (d.ok && d.profiles?.[0]) {
-        const p = d.profiles[0];
-        if (p.display_name) state.brand.display_name = p.display_name;
-        if (p.logo_url) state.brand.logo_url = p.logo_url;
-        if (p.accent) state.brand.accent = p.accent;
-      }
-    } catch {}
-  }
-  loadBrandLogoImg();
-}
-function loadBrandLogoImg() {
-  if (!state.brand.logo_url) { state.brandLogoImg = null; return; }
-  const im = new Image();
-  im.onload = () => { state.brandLogoImg = im; renderFrame(curSec, true, 0.033); };
-  im.src = state.brand.logo_url;
-}
 
 const previewFrame = $('preview-frame');
 previewFrame.addEventListener('pointerdown', (e) => {
@@ -927,23 +869,6 @@ previewFrame.addEventListener('pointermove', (e) => {
 previewFrame.addEventListener('pointerup', () => {
   draggingClock = false; draggingHud = false; draggingOverlayId = null;
 });
-
-function renderLayerManager() {}
-async function restoreGeoLayers() {
-  for (const slot of JAUNPUR_CONFIG.layerSlots) {
-    const s = await vaultGet(`geo_jaunpur_${slot.key}`);
-    if (s) state.layers[slot.key] = s;
-  }
-  renderLayerManager(); reapplyAllGeoLayers();
-}
-function reapplyAllGeoLayers(activeId = null) {
-  if (!map || !map.isStyleLoaded()) return;
-  applyGeoLayerToMap(map, BUILTIN_AC_SLOT, state.builtinAcEnabled ? state.builtinAcGeo : null, { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId });
-  JAUNPUR_CONFIG.layerSlots.forEach((slot) => {
-    applyGeoLayerToMap(map, slot, state.layers[slot.key] || null, { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId });
-  });
-}
-
 function renderStopsList() {
   const wrap = $('stops-list'); wrap.innerHTML = '';
   if (!state.stops.length) {
@@ -994,9 +919,6 @@ function getDynamicTurnZoom(km) {
   }
   return target;
 }
-
-function drawAcMapLabels() {}
-
 function renderFrame(sec, instant = false, dtHint = 0.033) {
   const cv = $('overlay-canvas');
   if (!cv || !map || !state.routeTable || pickTarget) return;
@@ -1041,8 +963,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       camZ = overviewBaseZ + diveT * 2.2;
     }
     map.jumpTo({ center: camCenter, zoom: camZ, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
-    drawAcMapLabels(ctx, w, h);
-
     const sPt = map.project([state.start.lng, state.start.lat]);
     const ePt = map.project([state.end.lng, state.end.lat]);
 
@@ -1183,10 +1103,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility('none');
     drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, '#38bdf8', w, h);
   }
-
-  drawAcMapLabels(ctx, w, h);
-
-
   // Stops & Promo Billboards: Appear immediately on entering viewport; COMPLETELY HIDDEN on Final Review!
   if (state.stopsVisible && !isEnd) {
     state.stops.forEach((st) => {

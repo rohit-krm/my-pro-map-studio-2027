@@ -287,3 +287,27 @@ input[type="range"] { width: 100%; accent-color: var(--ch-accent); }
   .studio-body-3col { grid-template-columns: 1fr; }
   .preview-frame { height: 70vh; }
 }
+
+
+/* v8: Full-Width Seek Bar & Compact Clean Fit */
+.seek-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 6px;
+}
+.seek-row .scrubber-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.seek-row #scrubber {
+  width: 100%;
+  height: 7px;
+  accent-color: #f59e0b;
+  cursor: pointer;
+}
+.card {
+  padding: 9px 10px !important;
+  margin-bottom: 8px !important;
+}

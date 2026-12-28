@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v7</title>
+  <title>Jaunpur Ki Life — Pro Studio v8</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v7</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v8</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
@@ -150,7 +150,6 @@
           <div id="lp-promo" class="ltab-pane hidden">
             <div class="card card-gold">
               <label class="lbl">🏪 3D Sponsor Shop &amp; Orbit Zoom</label>
-              <p class="hint" style="margin:4px 0 8px">Road ke bagal me Sponsor ki <strong>3D Dukaan + Neon Signboard</strong> pin karein! Gaadi paas aate hi camera <strong>zoom + 360° orbit</strong> karke dukaan aur naam clearly dikhayega!</p>
               <button id="btn-add-shop" type="button" class="btn-promo" style="width:100%;">🏪 + Pin 3D Sponsor Shop on Map</button>
               <div id="shops-list" class="stops-list" style="margin-top:8px;"></div>
             </div>
@@ -160,7 +159,6 @@
           <div id="lp-overlays" class="ltab-pane hidden">
             <div class="card card-gold">
               <label class="lbl">✨ Timeline Counters &amp; Custom Text</label>
-              <p class="hint" style="margin:4px 0 8px">Koi bhi number (e.g. ₹0→₹180, km, speed) ya custom text add karein, Start/End time set karein, aur <strong>Preview par drag</strong> karke kahin bhi rakhein!</p>
               <div class="row">
                 <button id="btn-add-ov-counter" type="button" class="btn-primary" style="flex:1;">+ Counter</button>
                 <button id="btn-add-ov-text" type="button" class="btn-secondary" style="flex:1;">+ Text</button>
@@ -202,14 +200,16 @@
 
         <!-- BOTTOM TIMELINE & CAMERA KEYFRAMES DOCK -->
         <div class="bottom-timeline">
+          <div class="seek-row">
+            <div class="scrubber-wrap" style="flex:1;width:100%;">
+              <input id="scrubber" type="range" min="0" max="1000" value="0" style="width:100%;" />
+              <div id="kf-markers" class="kf-markers"></div>
+            </div>
+            <span id="timecode-badge" class="tc-badge">0.0s / 29.3s</span>
+          </div>
           <div class="timeline-row">
             <button id="btn-play" type="button" class="btn-primary btn-play-compact">▶ Play</button>
             <button id="btn-replay" type="button" class="btn-secondary btn-icon-sq" title="Replay">↻</button>
-            <span id="timecode-badge" class="tc-badge">0.0s / 29.3s</span>
-            <div class="scrubber-wrap">
-              <input id="scrubber" type="range" min="0" max="1000" value="0" />
-              <div id="kf-markers" class="kf-markers"></div>
-            </div>
             <select id="inp-export-fps" class="res-select" title="Frame Rate">
               <option value="30">30 FPS</option>
               <option value="60">60 FPS Ultra</option>
@@ -319,11 +319,11 @@
               <label class="slider-lbl">Drive Zoom <strong id="val-drive-zoom">13.8</strong><input id="inp-drive-zoom" type="range" min="1.0" max="18.0" step="0.1" value="13.8" /></label>
               <label class="slider-lbl">3D Road Tilt <strong id="val-drive-tilt">50°</strong><input id="inp-drive-tilt" type="range" min="0" max="65" step="1" value="50" /></label>
               <label class="slider-lbl">Car Screen Position <strong id="val-car-offset">62%</strong><input id="inp-car-offset" type="range" min="50" max="72" step="2" value="62" /></label>
-              <label class="row-between"><span class="hint">🐢 Slow Pickup + 🛑 Turn Braking</span><input id="inp-physics-on" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">🐢 Slow Pickup + Turn Brake</span><input id="inp-physics-on" type="checkbox" checked /></label>
               <label class="row-between"><span class="hint">🔍 Dynamic Turn Zoom</span><input id="inp-dyn-zoom" type="checkbox" checked /></label>
               <label class="row-between"><span class="hint">🔊 Vehicle / Train BGM Sound</span><input id="inp-sound-on" type="checkbox" checked /></label>
               <select id="sel-bgm-mode" style="margin-top:6px">
-                <option value="auto">Auto (Train = Chug+Horn, Car = Engine)</option>
+                <option value="auto">Auto BGM (Vehicle)</option>
                 <option value="train">🚆 Train Track Rhythm + Horn</option>
                 <option value="car">🚗 Car Highway Engine</option>
                 <option value="flight">✈️ Airplane Jet Ambience</option>
@@ -339,23 +339,22 @@
                 <label class="lbl">🕰️ Live Clock &amp; Real Sunlight</label>
                 <input id="chk-clock-on" type="checkbox" checked />
               </div>
-              <p class="hint" style="margin:4px 0 6px">Time ke hisaab se <strong>East/West Sunlight</strong>, Sunset, aur Night Lights auto chalengi! Clock ko <strong>Preview par Drag</strong> karein.</p>
               <div class="row-between" style="margin:6px 0">
                 <span class="hint">Journey Start Time</span>
                 <input id="inp-clock-start" type="time" value="06:30" style="width:120px;" />
               </div>
               <select id="sel-clock-style">
-                <option value="both" selected>🕰️ Analog Moving Needle + hh:mm AM/PM</option>
+                <option value="both" selected>🕰️ Analog + hh:mm AM/PM</option>
                 <option value="analog">🕰️ Analog Clock Only</option>
                 <option value="digital">⌚ Digital Only (hh:mm AM/PM)</option>
               </select>
-              <label class="row-between" style="margin-top:6px"><span class="hint">☀️ Auto East/West Sunlight &amp; Dusk</span><input id="chk-sunlight-on" type="checkbox" checked /></label>
+              <label class="row-between" style="margin-top:6px"><span class="hint">☀️ Auto Sunlight &amp; Dusk</span><input id="chk-sunlight-on" type="checkbox" checked /></label>
             </div>
 
             <div class="card">
               <label class="lbl">📊 Top Route Bar &amp; Title (Draggable)</label>
-              <label class="row-between"><span class="hint">Show Top Route Progress Bar</span><input id="chk-hud-on" type="checkbox" checked /></label>
-              <label class="row-between"><span class="hint">Show Title inside Bar</span><input id="chk-hud-title" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">Show Route Bar</span><input id="chk-hud-on" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">Show Title</span><input id="chk-hud-title" type="checkbox" checked /></label>
               <input id="inp-hud-title" type="text" placeholder="e.g. जौनपुर शाही पुल → मुंगरा बादशाहपुर" style="margin-top:4px" />
               <div class="row-between" style="margin-top:6px">
                 <span class="hint">Title Color</span>
@@ -372,7 +371,7 @@
             <div class="card">
               <label class="lbl">🛰️ Satellite Base Map</label>
               <select id="inp-map-style">
-                <option value="esri_hd" selected>🛰️ Esri Ultra-HD Satellite (Sharpest)</option>
+                <option value="esri_hd" selected>🛰️ Esri Ultra-HD (Sharpest)</option>
                 <option value="clean_sat">🌍 Google Satellite Clean</option>
                 <option value="hybrid_sat">🏷️ Google Hybrid (Place Names)</option>
               </select>
