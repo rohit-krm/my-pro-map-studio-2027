@@ -382,6 +382,8 @@ function syncInputs() {
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
   if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
   renderLegsList();
+  updateReadinessChecklist();
+  updateReadinessChecklist();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -503,8 +505,7 @@ function setTrackModeVisibility(modeToShow, doneCoords = []) {
 }
 
 function setRouteReadyUI(ready) {
-  const ids = ['btn-play', 'btn-export-mp4', 'btn-add-stop', 'btn-add-shop', 'btn-ai-stops'];
-  ids.forEach((id) => { const el = $(id); if (el) el.disabled = !ready; });
+  updateReadinessChecklist();
 }
 
 function getCumulativeLegMetrics(km, distFrac) {
@@ -681,6 +682,8 @@ $('btn-pick-lock').addEventListener('click', () => {
     }
     markDirty();
     renderLegsList();
+  updateReadinessChecklist();
+  updateReadinessChecklist();
     rebuildRoute();
   } else if (target === 'shop') {
     const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, lat, lng) : 0;
@@ -1039,6 +1042,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     $('scrubber').value = Math.round((s / Math.max(0.1, total)) * 1000);
   }
 
+  const startClockMins = parseStartClockMinutes(state.clock.startTime);
+  const tripRealMins = parseTimeToMinutes(state.trip.timeLabel) || 60;
   const midLng = (state.start.lng + state.end.lng) / 2;
   const midLat = (state.start.lat + state.end.lat) / 2;
   const accent = state.brand.accent || '#38bdf8';
@@ -1638,6 +1643,8 @@ function renderOverlaysList() {
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
   if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
   renderLegsList();
+  updateReadinessChecklist();
+  updateReadinessChecklist();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -1686,6 +1693,8 @@ $('btn-add-ov-counter')?.addEventListener('click', () => {
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
   if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
   renderLegsList();
+  updateReadinessChecklist();
+  updateReadinessChecklist();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -1717,6 +1726,8 @@ $('btn-add-ov-text')?.addEventListener('click', () => {
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
   if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
   renderLegsList();
+  updateReadinessChecklist();
+  updateReadinessChecklist();
   if ($('sel-clock-style')) $('sel-clock-style').value = state.clock.style || 'both';
   if ($('chk-sunlight-on')) $('chk-sunlight-on').checked = state.clock.sunlightOn !== false;
   renderShopsList();
@@ -1895,6 +1906,8 @@ function renderLegsList() {
       state.legs.splice(idx, 1);
       markDirty();
       renderLegsList();
+  updateReadinessChecklist();
+  updateReadinessChecklist();
       rebuildRoute();
     });
     div.querySelectorAll('[data-k]').forEach((inp) => {
@@ -1935,3 +1948,60 @@ $('inp-clock-size')?.addEventListener('input', (e) => {
 
 $('chk-chip-cost')?.addEventListener('change', (e) => { state.costChip.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-chip-km')?.addEventListener('change', (e) => { state.kmChip.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+
+
+// ==============================================================================
+// V10: LIVE AUTO-CHECKLIST + PLAY/EXPORT VALIDATION ALERT DIALOG
+// ==============================================================================
+function getSetupStatus() {
+  const hasStart = Boolean(state.start && Number.isFinite(state.start.lat) && Number.isFinite(state.start.lng) && String(state.start.name || '').trim());
+  const hasEnd = Boolean(state.end && Number.isFinite(state.end.lat) && Number.isFinite(state.end.lng) && String(state.end.name || '').trim());
+  const hasRoute = Boolean(state.routeTable && state.routeTable.coords && state.routeTable.coords.length >= 2);
+  const hasTime = Boolean(state.clock && state.clock.startTime && Number(state.trip.durationSec) >= 5);
+  return { hasStart, hasEnd, hasRoute, hasTime };
+}
+
+function updateReadinessChecklist() {
+  const st = getSetupStatus();
+  const setChk = (id, ok) => {
+    const el = $(id);
+    if (!el) return;
+    el.classList.toggle('done', ok);
+    const cb = el.querySelector('input');
+    if (cb) cb.checked = ok;
+  };
+  setChk('chk-step-start', st.hasStart);
+  setChk('chk-step-end', st.hasEnd);
+  setChk('chk-step-route', st.hasRoute);
+  setChk('chk-step-time', st.hasTime);
+}
+
+function showSetupAlertDialog(missingItems) {
+  const modal = $('setup-alert-modal');
+  const list = $('setup-alert-list');
+  if (!modal || !list) {
+    toast(missingItems.join(' • '), 3500);
+    return;
+  }
+  list.innerHTML = missingItems.map((m) => `<li>⚠️ ${m}</li>`).join('');
+  modal.classList.remove('hidden');
+}
+
+function validateBeforePlayOrExport() {
+  const st = getSetupStatus();
+  updateReadinessChecklist();
+  const missing = [];
+  if (!st.hasStart) missing.push('Start Location set karein (Search ya 📌 Map se lock karein)');
+  if (!st.hasEnd) missing.push('End Location set karein (Search ya 📌 Map se lock karein)');
+  if (!st.hasRoute) missing.push('Route abhi build nahi hua — Start aur End select karein');
+  if (!st.hasTime) missing.push('Start Time aur Duration (min 5s) set karein');
+  if (missing.length) {
+    showSetupAlertDialog(missing);
+    return false;
+  }
+  return true;
+}
+
+$('btn-close-alert')?.addEventListener('click', () => {
+  $('setup-alert-modal')?.classList.add('hidden');
+});

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v9</title>
+  <title>Jaunpur Ki Life — Pro Studio v10</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,13 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v9</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v10</span>
+      </div>
+      <div class="readiness-bar" title="Auto-Checklist">
+        <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
+        <label id="chk-step-end" class="ready-pill"><input type="checkbox" disabled /> End</label>
+        <label id="chk-step-route" class="ready-pill"><input type="checkbox" disabled /> Route</label>
+        <label id="chk-step-time" class="ready-pill"><input type="checkbox" disabled /> Time</label>
       </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
@@ -115,7 +121,7 @@
             <div class="card">
               <div class="row-between">
                 <label class="lbl">🔗 Extra Legs (Auto ₹ Sum)</label>
-                <button id="btn-add-leg" type="button" class="btn-xs" style="background:#0284c7;color:#fff;">+ Add Leg</button>
+                <button id="btn-add-leg" type="button" class="btn-xs" class="btn-mini btn-accent-mini">+ Add Leg</button>
               </div>
               <div id="legs-list" class="stops-list" style="margin-top:6px;"></div>
             </div>
@@ -410,6 +416,15 @@
       </aside>
     </div>
   </section>
+
+    <div id="setup-alert-modal" class="alert-modal-overlay hidden">
+    <div class="alert-modal-card">
+      <div class="alert-modal-head">⚡ Setup Complete Karein</div>
+      <p class="alert-modal-sub">Play ya Export karne se pehle ye cheezein set karein:</p>
+      <ul id="setup-alert-list" class="alert-modal-list"></ul>
+      <button id="btn-close-alert" type="button" class="btn-primary" style="width:100%;margin-top:10px;">OK, Fix Now</button>
+    </div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
 
