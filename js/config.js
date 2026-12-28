@@ -28,3 +28,9 @@ export const HOOK_GRADIENTS = {
   emerald: ['#bbf7d0', '#22c55e', '#06b6d4'],
   pure_white: ['#ffffff', '#e2e8f0', '#94a3b8']
 };
+
+export const POLYGON_PALETTE = [
+  '#38bdf8', '#f59e0b', '#22c55e', '#a855f7',
+  '#fb7185', '#14b8a6', '#eab308', '#6366f1',
+  '#f97316', '#ec4899', '#84cc16', '#06b6d4'
+];
