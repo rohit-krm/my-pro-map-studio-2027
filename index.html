@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MapStudio Pro v5 — Multi-Channel Route Studio</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- 1. PASSWORD GATE -->
+  <section id="auth-gate" class="fullscreen-gate">
+    <div class="gate-card">
+      <div class="gate-logo">🗺️</div>
+      <h1>MapStudio <span class="pro">PRO v5</span></h1>
+      <p>Private Creator Studio — ek baar passcode daalein, aapke browser me 90 din tak safely save rahega.</p>
+      <form id="auth-form">
+        <input id="auth-password" type="password" placeholder="Enter Studio Passcode..." required autofocus />
+        <button id="auth-submit" type="submit" class="btn-primary">Unlock Studio →</button>
+      </form>
+      <div id="auth-err" class="auth-err hidden"></div>
+    </div>
+  </section>
+
+  <!-- 2. BIG BOLD 4-CHANNEL LAUNCHER -->
+  <section id="launcher-view" class="fullscreen-gate hidden">
+    <div class="launcher-inner">
+      <div class="launcher-head">
+        <h1>Kaun sa Channel Banana Hai?</h1>
+        <p>Jo select karenge, agli baar link kholte hi seedhe wahi studio khulega.</p>
+      </div>
+      <div id="launcher-grid" class="launcher-grid"></div>
+    </div>
+  </section>
+
+  <!-- 3. DEDICATED CHANNEL STUDIO -->
+  <section id="studio-view" class="studio-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span id="active-ch-badge" class="ch-active-badge">🟠 Jaunpur Ki Life</span>
+        <button id="btn-switch-channel" type="button" class="btn-ghost">⇄ Switch Channel</button>
+      </div>
+      <div class="topbar-right">
+        <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
+        <button id="btn-logout" type="button" class="btn-ghost">🔒 Lock</button>
+      </div>
+    </header>
+
+    <div class="studio-body">
+      <aside class="sidebar">
+        <nav class="tab-bar tab-bar-5">
+          <button class="tab-btn active" data-tab="route">📍 Route</button>
+          <button class="tab-btn" data-tab="layers">🗺️ Layers</button>
+          <button class="tab-btn" data-tab="stops">🚩 Stops</button>
+          <button class="tab-btn" data-tab="brand">🎨 Brand</button>
+          <button class="tab-btn" data-tab="save">💾 Save</button>
+        </nav>
+
+        <div class="tab-scroll">
+          <!-- TAB 1: MULTI-LEG ROUTE + 3-SEC NEON HOOK -->
+          <div id="pane-route" class="tab-pane">
+            <div class="card">
+              <div class="row-between">
+                <label class="lbl">🚀 Journey Legs (Car → Train → Flight)</label>
+                <button id="btn-add-leg" type="button" class="btn-mini">+ Leg</button>
+              </div>
+              <div id="legs-list" class="stops-list"></div>
+              <button id="btn-build-route" type="button" class="btn-secondary">↻ Rebuild Route Path</button>
+            </div>
+
+            <div class="card">
+              <label class="lbl">Start / End Pin Media (For Hook)</label>
+              <div class="row">
+                <label class="btn-upload-inline" style="flex:1;">🖼️ Start Pin <input id="inp-start-media" type="file" accept="image/*,video/*" class="hidden" /></label>
+                <label class="btn-upload-inline" style="flex:1;">🖼️ End Pin <input id="inp-end-media" type="file" accept="image/*,video/*" class="hidden" /></label>
+              </div>
+              <input id="inp-end-bigtext" type="text" placeholder="End pin big text (optional, e.g. NYC)" />
+            </div>
+
+            <div class="card card-gold">
+              <div class="row-between">
+                <label class="lbl">⚡ 3-Sec Neon Overview Hook</label>
+                <input id="inp-hook-on" type="checkbox" checked />
+              </div>
+              <input id="inp-hook-title" type="text" placeholder="Hook Title..." />
+              <select id="inp-hook-grad">
+                <option value="royal_gold">Royal Gold</option>
+                <option value="cyan_gold">Cyan + Gold</option>
+                <option value="sunset_fire">Sunset Fire</option>
+                <option value="emerald">Emerald</option>
+                <option value="pure_white">Clean White</option>
+              </select>
+              <label class="slider-lbl">Dest Hook Zoom <strong id="val-hook-zoom">13.5</strong><input id="inp-hook-zoom" type="range" min="6" max="17" step="0.2" value="13.5" /></label>
+              <label class="slider-lbl">Hook Duration <strong id="val-hook-dur">3.2s</strong><input id="inp-hook-dur" type="range" min="1.8" max="5" step="0.2" value="3.2" /></label>
+            </div>
+
+            <div class="card">
+              <label class="lbl">🎥 Google Earth Camera Keyframes</label>
+              <div class="row">
+                <select id="inp-kf-target" style="flex:1;"><option value="vehicle">Focus: Vehicle</option></select>
+                <select id="inp-kf-angle" style="width:118px;">
+                  <option value="driving">Driving 3D</option>
+                  <option value="orbit">Drone Orbit</option>
+                  <option value="topdown">Top-Down</option>
+                  <option value="zoomin">Zoom-In</option>
+                </select>
+              </div>
+              <button id="btn-add-kf" type="button" class="btn-mini">+ Add Keyframe at Current Time</button>
+              <div id="kf-list" class="stops-list"></div>
+            </div>
+          </div>
+
+          <!-- TAB 2: GEOJSON LAYER MANAGER -->
+          <div id="pane-layers" class="tab-pane hidden">
+            <div class="card">
+              <label class="lbl">Area Color Mode</label>
+              <select id="inp-layer-color-mode">
+                <option value="pastel">Soft Pastel (All Visible)</option>
+                <option value="active">Neon Active-Only (Pro Glow)</option>
+                <option value="bold">Bold Political Colors</option>
+              </select>
+              <label class="slider-lbl">Fill Opacity <strong id="val-layer-opacity">22%</strong><input id="inp-layer-opacity" type="range" min="0.05" max="0.6" step="0.02" value="0.22" /></label>
+            </div>
+            <div id="geo-slots-list" class="geo-slots-list"></div>
+          </div>
+
+          <!-- TAB 3: STOPS, TRAIN-BY-NAME AI & PROMO BANNERS -->
+          <div id="pane-stops" class="tab-pane hidden">
+            <div class="card card-gold">
+              <label class="lbl">🤖 AI Stops / Train-by-Name (Vercel Gemini)</label>
+              <div class="row">
+                <select id="inp-ai-mode" style="width:96px;">
+                  <option value="train">🚆 Train</option>
+                  <option value="road">🚗 Route</option>
+                </select>
+                <input id="inp-ai-query" type="text" placeholder="e.g. Shramjeevi Express" />
+              </div>
+              <button id="btn-ai-stops" type="button" class="btn-primary">✨ Auto-Fetch Stops</button>
+            </div>
+            <div class="card">
+              <div class="row">
+                <button id="btn-add-stop" type="button" class="btn-secondary" style="flex:1;">🚩 + Pin Stop</button>
+                <button id="btn-add-promo" type="button" class="btn-promo" style="flex:1;">📢 + Promo Banner</button>
+              </div>
+            </div>
+            <div id="stops-list" class="stops-list"></div>
+          </div>
+
+          <!-- TAB 4: CHANNEL BRANDING (LOGO, NAME, WATERMARK, ACCENT) -->
+          <div id="pane-brand" class="tab-pane hidden">
+            <div class="card">
+              <label class="lbl">Channel Branding (Auto-Saved)</label>
+              <input id="inp-brand-name" type="text" placeholder="Channel Display Name (e.g. Jaunpur Ki Life)" />
+              <input id="inp-brand-watermark" type="text" placeholder="Watermark (e.g. @jaunpurkilife)" />
+              <div class="row-between">
+                <span class="hint">Brand Accent Color</span>
+                <input id="inp-brand-accent" type="color" value="#f59e0b" />
+              </div>
+              <label class="btn-upload-inline">🖼️ Upload Channel Logo (PNG/JPG) <input id="inp-brand-logo" type="file" accept="image/*" class="hidden" /></label>
+              <button id="btn-save-brand" type="button" class="btn-primary">💾 Save Channel Branding</button>
+            </div>
+            <div class="card">
+              <label class="lbl">Ending 1-Line CTA</label>
+              <input id="inp-cta" type="text" placeholder="अगला रूट कौन सा? 👇 कमेंट करें" />
+              <label class="slider-lbl">Total Trip Duration <strong id="val-trip-dur">20s</strong><input id="inp-trip-dur" type="range" min="10" max="60" step="1" value="20" /></label>
+            </div>
+          </div>
+
+          <!-- TAB 5: SUPABASE SAVE & LOAD -->
+          <div id="pane-save" class="tab-pane hidden">
+            <div class="card">
+              <label class="lbl">Save Route to Cloud / Local</label>
+              <input id="inp-save-name" type="text" placeholder="Route name..." />
+              <button id="btn-save-route" type="button" class="btn-primary">💾 Save Route</button>
+            </div>
+            <div class="card">
+              <label class="lbl">Saved Routes</label>
+              <div id="saved-routes-list" class="stops-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="transport-dock">
+          <div class="row">
+            <button id="btn-play" type="button" class="btn-primary" style="flex:1;">▶ Play</button>
+            <button id="btn-replay" type="button" class="btn-secondary">↻</button>
+            <span id="timecode-badge" class="tc-badge">0.0s / 26.2s</span>
+          </div>
+          <input id="scrubber" type="range" min="0" max="1000" value="0" />
+          <button id="btn-export-mp4" type="button" class="btn-export">⬇ Export MP4 (9:16)</button>
+        </div>
+      </aside>
+
+      <main class="stage">
+        <div id="pick-banner" class="pick-banner hidden">📍 मैप पर क्लिक करें</div>
+        <div id="preview-frame" class="preview-frame">
+          <div id="map"></div>
+          <canvas id="overlay-canvas"></canvas>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
