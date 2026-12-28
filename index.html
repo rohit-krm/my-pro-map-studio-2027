@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v10</title>
+  <title>Jaunpur Ki Life — Pro Studio v11</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v10</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v11</span>
       </div>
       <div class="readiness-bar" title="Auto-Checklist">
         <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
@@ -271,16 +271,21 @@
                 <input id="inp-hook-on" type="checkbox" checked />
               </div>
               <select id="inp-hook-style">
-                <option value="neon_overview">⚡ Full Overview + Neon + Mini Vehicle (Recommended)</option>
-                <option value="neon_pan">🎥 Start → Track Neon → End Pan</option>
-                <option value="fast_dive">🚀 Fast Dive into Start</option>
+                <option value="cinematic_tilt" selected>🔥 3D Tilt + Neon + Mini Vehicle</option>
+                <option value="pulse_laser">⚡ Radar Pulse + Fast Laser</option>
+                <option value="neon_pan">🎥 Neon Track Pan</option>
+                <option value="fast_dive">🚀 Rocket Dive into Start</option>
               </select>
+              <div class="row-between" style="margin:6px 0 4px">
+                <span class="hint">⚡ Neon Beam Color</span>
+                <input type="color" id="inp-neon-color" value="#00f0ff" style="width:32px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
+              </div>
               <div class="row-between">
                 <span class="hint">🔍 Auto-Fit Start &amp; End Zoom</span>
                 <input id="inp-hook-autofit" type="checkbox" checked />
               </div>
               <label class="slider-lbl">Hook Zoom <strong id="val-hook-zoom">9.8</strong><input id="inp-hook-zoom" type="range" min="6.0" max="14.5" step="0.1" value="9.8" /></label>
-              <label class="slider-lbl">Hook Duration <strong id="val-hook-dur">3.8s</strong><input id="inp-hook-dur" type="range" min="1.8" max="7" step="0.2" value="3.8" /></label>
+              <label class="slider-lbl">Hook Duration <strong id="val-hook-dur">2.6s</strong><input id="inp-hook-dur" type="range" min="1.8" max="7" step="0.2" value="2.6" /></label>
             </div>
 
             <div class="card">
@@ -372,11 +377,26 @@
             </div>
 
             <div class="card">
-              <label class="lbl">🧩 Draggable Live Chips</label>
-              <div class="row-between" style="margin-top:4px">
-                <label class="row" style="gap:5px"><input id="chk-chip-cost" type="checkbox" checked /><span class="hint">💰 Live Cost (₹)</span></label>
-                <label class="row" style="gap:5px"><input id="chk-chip-km" type="checkbox" checked /><span class="hint">📍 Live KM</span></label>
+              <label class="lbl">🧩 Draggable Cost &amp; KM Chips</label>
+              <!-- 💰 Cost Chip Controls -->
+              <div class="row-between" style="margin-top:6px">
+                <label class="row" style="gap:5px"><input id="chk-chip-cost" type="checkbox" checked /><span class="hint">💰 Cost (₹)</span></label>
+                <div class="row" style="gap:6px;align-items:center">
+                  <label class="row" style="gap:3px"><input id="chk-cost-bg" type="checkbox" checked /><span class="hint">BG</span></label>
+                  <input type="color" id="inp-cost-color" value="#facc15" style="width:24px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
+                </div>
               </div>
+              <label class="slider-lbl">Cost Size <strong id="val-cost-size">16px</strong><input id="inp-cost-size" type="range" min="10" max="28" step="1" value="16" /></label>
+
+              <!-- 📍 KM Chip Controls (Off by default to avoid duplicate KM with Top Bar) -->
+              <div class="row-between" style="margin-top:8px;padding-top:6px;border-top:1px solid #1e2d48;">
+                <label class="row" style="gap:5px"><input id="chk-chip-km" type="checkbox" /><span class="hint">📍 KM Chip</span></label>
+                <div class="row" style="gap:6px;align-items:center">
+                  <label class="row" style="gap:3px"><input id="chk-km-bg" type="checkbox" checked /><span class="hint">BG</span></label>
+                  <input type="color" id="inp-km-color" value="#38bdf8" style="width:24px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
+                </div>
+              </div>
+              <label class="slider-lbl">KM Size <strong id="val-km-size">16px</strong><input id="inp-km-size" type="range" min="10" max="28" step="1" value="16" /></label>
             </div>
 
             <div class="card">

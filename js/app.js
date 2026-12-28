@@ -54,18 +54,19 @@ const state = {
   end: { ...JAUNPUR_CONFIG.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 },
   hook: {
     enabled: true,
-    style: 'neon_overview',
+    style: 'cinematic_tilt',
+    neonColor: '#00f0ff',
     titleOn: true,
     title: JAUNPUR_CONFIG.defaultHook,
     boxStyle: 'clean_float',
     grad: 'blue_gold',
     customColorOn: false,
     customColor: '#facc15',
-    fontSize: 24,
-    yPct: 7,
+    fontSize: 30,
+    yPct: 8,
     autoFit: true,
     overviewZoom: 9.8,
-    durSec: 3.8
+    durSec: 2.6
   },
   hud: {
     enabled: true,
@@ -82,7 +83,7 @@ const state = {
   trip: {
     durationSec: 22,
     speedKmh: 120,
-    glideSec: 0.9,
+    glideSec: 0.55,
     endHoldSec: 3.0,
     timeLabel: '1h 15m',
     cost: 180,
@@ -99,8 +100,8 @@ const state = {
     bgmMode: 'auto'
   },
   clock: { enabled: true, startTime: '06:30', style: 'both', scale: 1.0, sunlightOn: true, xPct: 83, yPct: 24 },
-  costChip: { enabled: true, xPct: 20, yPct: 20, fontSize: 15 },
-  kmChip: { enabled: true, xPct: 20, yPct: 27, fontSize: 15 },
+  costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
+  kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
   shops: [],
   keyframes: [],
@@ -380,7 +381,14 @@ function syncInputs() {
   if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
   if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
-  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = Boolean(state.kmChip.enabled);
+  if ($('inp-neon-color')) $('inp-neon-color').value = state.hook.neonColor || '#00f0ff';
+  if ($('inp-cost-size')) { $('inp-cost-size').value = state.costChip.fontSize || 16; $('val-cost-size').textContent = `${state.costChip.fontSize || 16}px`; }
+  if ($('inp-cost-color')) $('inp-cost-color').value = state.costChip.color || '#facc15';
+  if ($('chk-cost-bg')) $('chk-cost-bg').checked = state.costChip.showBg !== false;
+  if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
+  if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
+  if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -1050,49 +1058,74 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const fitZ = computeFitZoom(state.start, state.end, w, h);
   const overviewBaseZ = state.hook.autoFit ? fitZ : state.hook.overviewZoom;
 
-  // PHASE 1: CINEMATIC OPENING HOOK (START -> TRACK NEON -> END PIN)
+  // PHASE 1: 4 CREATIVE CINEMATIC OPENING HOOKS (Big Bold Pop Title, ZERO Clock Overlap!)
+  const neonCol = state.hook.neonColor || '#00f0ff';
   if (s < hookDur) {
     setTrackModeVisibility('none');
     const kAll = s / Math.max(0.1, hookDur);
-    const traceStart = hookDur * 0.16, traceEnd = hookDur * 0.78;
+    const traceStart = hookDur * 0.10, traceEnd = hookDur * 0.72;
     const traceProg = s <= traceStart ? 0 : Math.min(1, (s - traceStart) / (traceEnd - traceStart));
     const endPop = s < traceEnd ? 0 : easeOutBack(Math.min(1, (s - traceEnd) / Math.max(0.1, hookDur - traceEnd)));
 
     let camCenter = [midLng, midLat];
     let camZ = overviewBaseZ;
-    if (state.hook.style === 'neon_pan') {
+    let camPitch = 0;
+    let camBear = 0;
+
+    if (state.hook.style === 'cinematic_tilt') {
+      // Pattern 1: Dramatic 3D Tilt + Push-in Zoom + Neon + Mini Vehicle
+      const e = easeInOutCubic(kAll);
+      camZ = overviewBaseZ + e * 0.45;
+      camPitch = e * 28;
+      camBear = e * 8;
+    } else if (state.hook.style === 'pulse_laser') {
+      // Pattern 2: High-Energy Radar Pulse + Fast Laser Strike
+      camZ = overviewBaseZ + Math.sin(kAll * Math.PI) * 0.35;
+      camPitch = 14;
+    } else if (state.hook.style === 'neon_pan') {
+      // Pattern 3: Neon Track Pan
       const tipPose = sampleRouteAt(state.routeTable, easeInOutCubic(traceProg));
       camCenter = [tipPose.lng, tipPose.lat];
-      camZ = Math.min(11.4, Math.max(overviewBaseZ + 0.6, fitZ + 0.7));
+      camZ = Math.min(11.6, Math.max(overviewBaseZ + 0.6, fitZ + 0.7));
+      camPitch = 18;
     } else if (state.hook.style === 'fast_dive') {
+      // Pattern 4: Rocket Dive straight into Start Pin
       const diveT = easeInOutCubic(kAll);
       camCenter = [midLng + (state.start.lng - midLng) * diveT, midLat + (state.start.lat - midLat) * diveT];
-      camZ = overviewBaseZ + diveT * 2.2;
+      camZ = overviewBaseZ + diveT * 2.4;
+      camPitch = diveT * 36;
     }
-    map.jumpTo({ center: camCenter, zoom: camZ, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+
+    map.jumpTo({ center: camCenter, zoom: camZ, pitch: camPitch, bearing: camBear, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     const sPt = map.project([state.start.lng, state.start.lat]);
     const ePt = map.project([state.end.lng, state.end.lat]);
 
-    if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
-    const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, '#00f0ff', w, h);
-    if (tip && traceProg > 0.02 && traceProg < 0.99) {
+    if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
+    const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, neonCol, w, h);
+    if (tip && traceProg > 0.02 && traceProg < 0.99 && state.hook.style !== 'pulse_laser') {
       drawMiniHookVehicle(ctx, tip, state.routeMode);
     }
-    drawRadarPin(ctx, sPt.x, sPt.y, 20 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, easeOutBack(Math.min(1, s / 0.25)), s, '', w, { photoZoom: state.start.photoZoom });
+    const startPop = easeOutBack(Math.min(1, s / 0.22));
+    drawRadarPin(ctx, sPt.x, sPt.y, 21 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, startPop, s, '', w, { photoZoom: state.start.photoZoom });
     if (endPop > 0.01) {
-      drawRadarPin(ctx, ePt.x, ePt.y, 22 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, endPop, s, state.end.bigText, w, { photoZoom: state.end.photoZoom });
+      drawRadarPin(ctx, ePt.x, ePt.y, 23 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, endPop, s, state.end.bigText, w, { photoZoom: state.end.photoZoom });
     }
     if (state.hook.titleOn) {
+      const titlePop = easeOutBack(Math.min(1, s / 0.35));
       drawHookTitle(ctx, w, h, state.hook.title, {
         gradKey: state.hook.grad,
         customColor: state.hook.customColorOn ? state.hook.customColor : '',
         fontSize: state.hook.fontSize,
-        boxStyle: state.hook.boxStyle, yPct: state.hook.yPct, alpha: Math.min(1, s / 0.25)
+        boxStyle: state.hook.boxStyle,
+        yPct: state.hook.yPct,
+        alpha: Math.min(1, s / 0.2),
+        popScale: 0.72 + titlePop * 0.28
       });
     }
-    lastClockRect = drawLiveClock(ctx, w, h, startClockMins, state.clock);
-  lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
-      return;
+    // Clock, Cost & KM Chips intentionally hidden during Hook for 100% clean, zero-overlap opening!
+    lastClockRect = null; lastCostRect = null; lastKmRect = null;
+    lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
+    return;
   }
 
   // PHASE 2: SMOOTH 0.9s GLIDE INTO 62% FORWARD-VIEW DRIVING CAMERA
@@ -1117,7 +1150,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     smoothZoom = state.camera.driveZoom;
     smoothTilt = state.camera.driveTilt;
     setTrackModeVisibility(state.routeMode === 'train' ? 'train' : 'none', []);
-    if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, '#00f0ff', w, h);
+    if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, neonCol, w, h);
     const sPt = map.project([state.start.lng, state.start.lat]);
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w, { photoZoom: state.start.photoZoom });
@@ -1204,7 +1237,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility('train', doneCoords);
   } else {
     setTrackModeVisibility('none');
-    drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, '#38bdf8', w, h);
+    drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, neonCol, w, h);
   }
   // Stops & Promo Billboards: Appear immediately on entering viewport; COMPLETELY HIDDEN on Final Review!
   if (state.stopsVisible && !isEnd) {
@@ -1242,7 +1275,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   }
 
   // Vehicle with Exact Old-App Exponential Steering Smoothing (1 - exp(-7.5 * dt))
-  if (!isEnd) {
+  if (!isEnd && distFrac < 0.992) {
+    const arrivalAlpha = distFrac > 0.955 ? Math.max(0, 1 - (distFrac - 0.955) / 0.037) : 1;
+    ctx.save(); ctx.globalAlpha = arrivalAlpha;
     const vp = map.project([pose.lng, pose.lat]);
     const vpAhead = map.project([aheadPose.lng, aheadPose.lat]);
     const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
@@ -1305,13 +1340,19 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         );
       } catch {}
     }
+    ctx.restore();
   }
 
   const legState = getCumulativeLegMetrics(km, distFrac);
   lastHudRect = drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud);
-  lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
-  lastCostRect = drawStatChip(ctx, w, h, '💰', `₹${Math.round(legState.liveCost)}`, state.costChip, '#facc15');
-  lastKmRect = drawStatChip(ctx, w, h, '📍', `${Math.round(km)} / ${Math.round(state.routeTable.totalKm)} km`, state.kmChip, '#38bdf8');
+  if (!isEnd) {
+    lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
+    lastCostRect = drawStatChip(ctx, w, h, '💰', `₹${Math.round(legState.liveCost)}`, state.costChip, '#facc15');
+    lastKmRect = drawStatChip(ctx, w, h, '📍', `${Math.round(km)} / ${Math.round(state.routeTable.totalKm)} km`, state.kmChip, '#38bdf8');
+  } else {
+    // Final Review: Hide floating Clock/Cost/KM chips so Start & End 3D pins shine with ZERO overlap!
+    lastClockRect = null; lastCostRect = null; lastKmRect = null;
+  }
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
 
   if (isEnd) {
@@ -1641,7 +1682,14 @@ function renderOverlaysList() {
   if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
   if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
-  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = Boolean(state.kmChip.enabled);
+  if ($('inp-neon-color')) $('inp-neon-color').value = state.hook.neonColor || '#00f0ff';
+  if ($('inp-cost-size')) { $('inp-cost-size').value = state.costChip.fontSize || 16; $('val-cost-size').textContent = `${state.costChip.fontSize || 16}px`; }
+  if ($('inp-cost-color')) $('inp-cost-color').value = state.costChip.color || '#facc15';
+  if ($('chk-cost-bg')) $('chk-cost-bg').checked = state.costChip.showBg !== false;
+  if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
+  if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
+  if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -1691,7 +1739,14 @@ $('btn-add-ov-counter')?.addEventListener('click', () => {
   if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
   if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
-  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = Boolean(state.kmChip.enabled);
+  if ($('inp-neon-color')) $('inp-neon-color').value = state.hook.neonColor || '#00f0ff';
+  if ($('inp-cost-size')) { $('inp-cost-size').value = state.costChip.fontSize || 16; $('val-cost-size').textContent = `${state.costChip.fontSize || 16}px`; }
+  if ($('inp-cost-color')) $('inp-cost-color').value = state.costChip.color || '#facc15';
+  if ($('chk-cost-bg')) $('chk-cost-bg').checked = state.costChip.showBg !== false;
+  if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
+  if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
+  if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -1724,7 +1779,14 @@ $('btn-add-ov-text')?.addEventListener('click', () => {
   if ($('inp-start-time')) $('inp-start-time').value = state.clock.startTime || '06:30';
   if ($('inp-clock-size')) { $('inp-clock-size').value = state.clock.scale || 1.0; $('val-clock-size').textContent = `${(state.clock.scale || 1.0).toFixed(1)}x`; }
   if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled !== false;
-  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled !== false;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = Boolean(state.kmChip.enabled);
+  if ($('inp-neon-color')) $('inp-neon-color').value = state.hook.neonColor || '#00f0ff';
+  if ($('inp-cost-size')) { $('inp-cost-size').value = state.costChip.fontSize || 16; $('val-cost-size').textContent = `${state.costChip.fontSize || 16}px`; }
+  if ($('inp-cost-color')) $('inp-cost-color').value = state.costChip.color || '#facc15';
+  if ($('chk-cost-bg')) $('chk-cost-bg').checked = state.costChip.showBg !== false;
+  if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
+  if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
+  if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -2004,4 +2066,48 @@ function validateBeforePlayOrExport() {
 
 $('btn-close-alert')?.addEventListener('click', () => {
   $('setup-alert-modal')?.classList.add('hidden');
+});
+
+
+// ==============================================================================
+// V11: NEON COLOR PICKER + COST & KM RESIZE, COLOR & BG PILL LISTENERS
+// ==============================================================================
+$('inp-neon-color')?.addEventListener('input', (e) => {
+  state.hook.neonColor = e.target.value || '#00f0ff';
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('inp-cost-size')?.addEventListener('input', (e) => {
+  state.costChip.fontSize = parseInt(e.target.value, 10) || 16;
+  $('val-cost-size').textContent = `${state.costChip.fontSize}px`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-cost-color')?.addEventListener('input', (e) => {
+  state.costChip.color = e.target.value;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-cost-bg')?.addEventListener('change', (e) => {
+  state.costChip.showBg = e.target.checked;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('inp-km-size')?.addEventListener('input', (e) => {
+  state.kmChip.fontSize = parseInt(e.target.value, 10) || 16;
+  $('val-km-size').textContent = `${state.kmChip.fontSize}px`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-km-color')?.addEventListener('input', (e) => {
+  state.kmChip.color = e.target.value;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-km-bg')?.addEventListener('change', (e) => {
+  state.kmChip.showBg = e.target.checked;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
 });

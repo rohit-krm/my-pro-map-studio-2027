@@ -597,15 +597,16 @@ export function drawAirplane(ctx, x, y, angRad, scale = 1, altFrac = 0.5) {
 export function drawHookTitle(ctx, w, h, title, {
   gradKey = 'blue_gold',
   customColor = '',
-  fontSize = 24,
+  fontSize = 30,
   boxStyle = 'clean',
   yPct = 10,
-  alpha = 1
+  alpha = 1,
+  popScale = 1
 } = {}) {
   if (!title || alpha <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
-  const fSize = Math.max(14, Math.min(44, Math.round((fontSize / 24) * (w * 0.062))));
+  const fSize = Math.max(15, Math.min(48, Math.round((fontSize / 24) * (w * 0.068) * Math.max(0.5, Math.min(1.25, popScale)))));
   ctx.font = `900 ${fSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1418,10 +1419,12 @@ export function draw3DRoadsideShop(ctx, x, y, shop, { scale = 1, isNight = false
 // ==============================================================================
 // 13. DRAGGABLE LIVE STAT CHIPS (💰 Cost & 📍 KM — Drag Anywhere on Preview!)
 // ==============================================================================
-export function drawStatChip(ctx, w, h, emoji, valueText, cfg = {}, accent = '#facc15') {
+export function drawStatChip(ctx, w, h, emoji, valueText, cfg = {}, fallbackAccent = '#facc15') {
   if (!cfg || cfg.enabled === false) return null;
   const label = `${emoji} ${valueText}`;
-  const fz = Math.max(12, Math.min(26, Number(cfg.fontSize) || 15));
+  const accent = cfg.color || fallbackAccent;
+  const fz = Math.max(10, Math.min(28, Number(cfg.fontSize) || 16));
+  const showBg = cfg.showBg !== false;
   const cx = Math.max(46, Math.min(w - 46, ((cfg.xPct ?? 20) / 100) * w));
   const cy = Math.max(24, Math.min(h - 24, ((cfg.yPct ?? 20) / 100) * h));
 
@@ -1432,19 +1435,31 @@ export function drawStatChip(ctx, w, h, emoji, valueText, cfg = {}, accent = '#f
   const tw = ctx.measureText(label).width;
   const bw = tw + 22, bh = fz + 14;
 
-  ctx.shadowColor = 'rgba(0,0,0,0.65)';
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = 'rgba(7, 13, 28, 0.86)';
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, 999);
-  ctx.fill();
-  ctx.stroke();
-  ctx.shadowBlur = 0;
+  if (showBg) {
+    ctx.shadowColor = 'rgba(0,0,0,0.68)';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = 'rgba(7, 13, 28, 0.88)';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, 999);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, cx, cy + 0.5);
+  } else {
+    // Crisp 3D Floating Shadow Text (No Box!)
+    ctx.lineWidth = Math.max(3.5, fz * 0.22);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(2, 6, 18, 0.94)';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 10;
+    ctx.strokeText(label, cx, cy + 0.5);
+    ctx.fillStyle = accent;
+    ctx.fillText(label, cx, cy + 0.5);
+  }
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(label, cx, cy + 0.5);
   ctx.restore();
   return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
 }
