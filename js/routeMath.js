@@ -1,5 +1,6 @@
-const toRad = (d) => (d * Math.PI) / 180;
-const toDeg = (r) => (r * 180) / Math.PI;
+// Pure Geographic, Curve Smoothing & Old-App Driving Physics Engine
+export const toRad = (d) => (d * Math.PI) / 180;
+export const toDeg = (r) => (r * 180) / Math.PI;
 
 export function haversineKm(lat1, lng1, lat2, lng2) {
   const R = 6371;
@@ -11,6 +12,10 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
 export function bearingDeg(lng1, lat1, lng2, lat2) {
   const p1 = toRad(lat1), p2 = toRad(lat2), l = toRad(lng2 - lng1);
   return (toDeg(Math.atan2(Math.sin(l) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(l))) + 360) % 360;
+}
+
+export function angleDiff(a, b) {
+  return Math.abs(((b - a + 540) % 360) - 180);
 }
 
 export function lerpAngle(a, b, t) {
@@ -25,19 +30,20 @@ export function parseGoogleCoords(str) {
   return { lat, lng };
 }
 
+// Exact Old-App 65m Resample + 3-Pass Chaikin Corner-Cutting (silky sweeping turns, zero sharp cuts)
 export function smoothRoadCoords(raw) {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
   const resampled = [raw[0]];
   let last = raw[0];
   for (let i = 1; i < raw.length - 1; i++) {
-    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= 0.045) {
+    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= 0.065) {
       resampled.push(raw[i]);
       last = raw[i];
     }
   }
   resampled.push(raw[raw.length - 1]);
   let pts = resampled;
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
     const next = [pts[0]];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
@@ -51,20 +57,22 @@ export function smoothRoadCoords(raw) {
   return pts;
 }
 
-export function buildFlightArc(start, end, steps = 90) {
+export function buildFlightArc(start, end, steps = 110) {
   const pts = [];
+  const dLat = end.lat - start.lat, dLng = end.lng - start.lng;
+  const dist = Math.hypot(dLat, dLng) || 0.01;
+  const perpLng = -dLat / dist, perpLat = dLng / dist;
+  const arcAmp = Math.min(dist * 0.14, 3.5);
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const lng = start.lng + (end.lng - start.lng) * t;
-    const lat = start.lat + (end.lat - start.lat) * t;
-    const bulge = Math.sin(t * Math.PI) * Math.min(1.5, haversineKm(start.lat, start.lng, end.lat, end.lng) * 0.0012);
-    pts.push([lng, lat + bulge]);
+    const arch = Math.sin(t * Math.PI) * arcAmp;
+    pts.push([start.lng + dLng * t + perpLng * arch, start.lat + dLat * t + perpLat * arch]);
   }
   return pts;
 }
 
 export async function fetchRouteCoords(start, end, mode = 'road') {
-  if (mode === 'flight' || mode === 'heli') return buildFlightArc(start, end, 90);
+  if (mode === 'flight' || mode === 'heli') return buildFlightArc(start, end, 110);
   try {
     const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`);
     const j = await r.json();
@@ -83,33 +91,119 @@ export function buildRouteTable(coords) {
     i < coords.length - 1 ? bearingDeg(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) : 0
   );
   bearings[coords.length - 1] = bearings[coords.length - 2] || 0;
-  return { coords, cumKm, bearings, totalKm: Math.max(0.05, cumKm[cumKm.length - 1]) };
+  const totalKm = Math.max(0.05, cumKm[cumKm.length - 1]);
+
+  // Detect turns >= 24 deg for automatic realistic turn-braking & dynamic zoom!
+  const turns = [];
+  const step = Math.max(1, Math.floor(coords.length / 200));
+  for (let i = step; i < coords.length - step; i += step) {
+    const b1 = bearingDeg(coords[i - step][0], coords[i - step][1], coords[i][0], coords[i][1]);
+    const b2 = bearingDeg(coords[i][0], coords[i][1], coords[i + step][0], coords[i + step][1]);
+    const diff = angleDiff(b1, b2);
+    if (diff >= 24) turns.push({ km: cumKm[i], sev: Math.min(1, (diff - 24) / 60) });
+  }
+  return { coords, cumKm, bearings, totalKm, turns, speedProfile: null };
+}
+
+// Exact Old-App Physics Speed Curve (Slow Pickup + Turn Braking + Smooth Arrival)
+export function buildSpeedCurve(table, durationSec = 22, { slowStart = true, pickupSec = 1.5, turnSlow = true } = {}) {
+  const N = 320;
+  const weights = new Float64Array(N + 1);
+  const pickupFrac = slowStart ? Math.min(0.24, pickupSec / Math.max(1, durationSec)) : 0;
+
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    let spd = 1.0;
+
+    if (pickupFrac > 0.01 && u < pickupFrac) {
+      const p = u / pickupFrac;
+      spd *= 0.22 + 0.78 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+    }
+    if (turnSlow && u > 0.92) {
+      const p = (1 - u) / 0.08;
+      spd *= 0.14 + 0.86 * Math.sin(p * (Math.PI / 2));
+    }
+    if (turnSlow && table && table.turns.length) {
+      const approxKm = u * table.totalKm;
+      for (const t of table.turns) {
+        const d = approxKm - t.km;
+        if (d >= -0.65 && d <= 0) {
+          const p = 1 - Math.abs(d) / 0.65;
+          spd *= Math.max(0.42, 1 - Math.sin(p * Math.PI * 0.5) * (0.24 + 0.28 * t.sev));
+          break;
+        } else if (d > 0 && d <= 0.22) {
+          const p = d / 0.22;
+          spd *= Math.max(0.42, 1 - (1 - p) * (0.24 + 0.28 * t.sev));
+          break;
+        }
+      }
+    }
+    weights[i] = Math.max(0.08, spd);
+  }
+
+  const cum = new Float64Array(N + 1);
+  cum[0] = 0;
+  for (let i = 1; i <= N; i++) cum[i] = cum[i - 1] + (weights[i - 1] + weights[i]) * 0.5;
+  const sum = cum[N] || 1;
+  for (let i = 0; i <= N; i++) cum[i] /= sum;
+  return { cum, weights };
+}
+
+export function mapTimeToDistAndSpeed(table, u) {
+  if (!table || !table.speedProfile) return { distFrac: Math.min(1, Math.max(0, u)), speedFactor: 1.0 };
+  const { cum, weights } = table.speedProfile;
+  const n = cum.length - 1;
+  const clamped = Math.min(1, Math.max(0, u));
+  const f = clamped * n;
+  const lo = Math.floor(f);
+  const hi = Math.min(n, lo + 1);
+  const t = f - lo;
+  return {
+    distFrac: cum[lo] + (cum[hi] - cum[lo]) * t,
+    speedFactor: weights[lo] + (weights[hi] - weights[lo]) * t
+  };
+}
+
+export function sampleAtKm(table, km) {
+  const { coords, cumKm, bearings, totalKm } = table;
+  if (km <= 0) return { lng: coords[0][0], lat: coords[0][1], bearing: bearings[0], km: 0, idx: 0 };
+  if (km >= totalKm) {
+    const n = coords.length - 1;
+    return { lng: coords[n][0], lat: coords[n][1], bearing: bearings[n], km: totalKm, idx: n };
+  }
+  let lo = 0, hi = cumKm.length - 1;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (cumKm[mid] <= km) lo = mid; else hi = mid;
+  }
+  const t = (km - cumKm[lo]) / Math.max(1e-8, cumKm[hi] - cumKm[lo]);
+  return {
+    lng: coords[lo][0] + (coords[hi][0] - coords[lo][0]) * t,
+    lat: coords[lo][1] + (coords[hi][1] - coords[lo][1]) * t,
+    bearing: lerpAngle(bearings[lo], bearings[hi], t),
+    km,
+    idx: lo
+  };
 }
 
 export function sampleRouteAt(table, frac) {
   const f = Math.max(0, Math.min(1, frac));
-  const targetKm = f * table.totalKm;
-  const { coords, cumKm, bearings } = table;
-  let i = 0;
-  while (i < cumKm.length - 2 && cumKm[i + 1] < targetKm) i++;
-  const segLen = Math.max(1e-6, cumKm[i + 1] - cumKm[i]);
-  const t = Math.max(0, Math.min(1, (targetKm - cumKm[i]) / segLen));
-  const lng = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t;
-  const lat = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t;
-
-  const vehBear = lerpAngle(bearings[i], bearings[Math.min(bearings.length - 1, i + 1)], t);
-  const camAheadIdx = Math.min(coords.length - 1, i + 14);
-  const camBear = bearingDeg(coords[i][0], coords[i][1], coords[camAheadIdx][0], coords[camAheadIdx][1]);
-
-  return { lng, lat, vehBear, camBear, bear: camBear, km: targetKm, idx: i };
+  return sampleAtKm(table, f * table.totalKm);
 }
 
-// True 9:16 portrait bounding-box zoom so BOTH Start & End pins fit comfortably inside frame!
+// Exact Old-App Look-Ahead Bearing (0.24 - 0.65 km ahead for butter-smooth camera flow)
+export function getLookAheadBearing(table, km) {
+  const lookKm = Math.min(0.65, Math.max(0.24, table.totalKm * 0.035));
+  const pNow = sampleAtKm(table, km);
+  const pFar = sampleAtKm(table, Math.min(table.totalKm, km + lookKm));
+  if (haversineKm(pNow.lat, pNow.lng, pFar.lat, pFar.lng) < 0.01) return pNow.bearing;
+  return bearingDeg(pNow.lng, pNow.lat, pFar.lng, pFar.lat);
+}
+
 export function computeFitZoom(start, end, viewportW = 340, viewportH = 600) {
   const dLng = Math.max(0.015, Math.abs(start.lng - end.lng));
   const dLat = Math.max(0.015, Math.abs(start.lat - end.lat));
   const midLatRad = toRad((start.lat + end.lat) / 2);
-  // MapLibre 512px world tile size at zoom 0 -> usable width with generous 45% padding for pin labels
   const zLng = Math.log2((viewportW * 0.56 * 360) / (dLng * 512));
   const zLat = Math.log2((viewportH * 0.52 * 360 * Math.cos(midLatRad)) / (dLat * 512));
   return Math.max(5.5, Math.min(13.2, Number(Math.min(zLng, zLat).toFixed(1))));

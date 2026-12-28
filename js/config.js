@@ -22,6 +22,8 @@ export const JAUNPUR_CONFIG = {
 };
 
 export const HOOK_GRADIENTS = {
+  electric_blue: ['#e0f2fe', '#38bdf8', '#2563eb'],
+  blue_gold: ['#38bdf8', '#fde047', '#f59e0b'],
   royal_gold: ['#fef08a', '#facc15', '#ea580c'],
   cyan_gold: ['#67e8f9', '#38bdf8', '#facc15'],
   sunset_fire: ['#fde047', '#fb923c', '#f43f5e'],

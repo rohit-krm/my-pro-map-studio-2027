@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Fusion Studio v4</title>
+  <title>Jaunpur Ki Life — Pro Fusion Studio v5</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -13,7 +13,7 @@
   <section id="auth-gate" class="fullscreen-gate">
     <div class="gate-card">
       <div class="gate-logo">🟠</div>
-      <h1>Jaunpur Ki Life <span class="pro">PRO v4</span></h1>
+      <h1>Jaunpur Ki Life <span class="pro">PRO v5</span></h1>
       <p>Private Creator Studio — ek baar passcode daalein, 90 din tak auto-login save rahega.</p>
       <form id="auth-form">
         <input id="auth-password" type="password" placeholder="Enter Studio Passcode..." required autofocus />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Fusion Studio v4</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Fusion Studio v5</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
@@ -161,6 +161,7 @@
               </div>
               <div class="pick-actions">
                 <span id="pick-coords-live" class="pick-coords-pill">25.74944, 82.68494</span>
+                <button id="btn-pick-labels" type="button" class="btn-secondary" title="Toggle Google Place Names while pinning">🏷️ Names: OFF</button>
                 <button id="btn-pick-lock" type="button" class="btn-primary">✅ Lock Pin Here</button>
                 <button id="btn-pick-cancel" type="button" class="btn-secondary">✕ Cancel</button>
               </div>
@@ -178,6 +179,10 @@
               <input id="scrubber" type="range" min="0" max="1000" value="0" />
               <div id="kf-markers" class="kf-markers"></div>
             </div>
+            <select id="inp-export-fps" class="res-select" title="Frame Rate">
+              <option value="30">30 FPS</option>
+              <option value="60">60 FPS Ultra</option>
+            </select>
             <select id="inp-export-res" class="res-select" title="Export Quality">
               <option value="1080">1080p Full HD</option>
               <option value="720">720p Fast</option>
@@ -242,7 +247,9 @@
               </select>
               <select id="inp-hook-grad">
                 <option value="pure_white">Clean Crisp White</option>
-                <option value="royal_gold" selected>Royal Gold</option>
+                <option value="blue_gold" selected>💎 Blue + Gold Luxury</option>
+                <option value="electric_blue">💙 Electric Bluish Glow</option>
+                <option value="royal_gold">✨ Royal Gold</option>
                 <option value="cyan_gold">Cyan + Gold</option>
                 <option value="sunset_fire">Sunset Fire</option>
                 <option value="emerald">Emerald</option>
@@ -274,6 +281,9 @@
               </select>
               <label class="slider-lbl">Drive Zoom <strong id="val-drive-zoom">13.8</strong><input id="inp-drive-zoom" type="range" min="10" max="16.5" step="0.1" value="13.8" /></label>
               <label class="slider-lbl">3D Road Tilt <strong id="val-drive-tilt">50°</strong><input id="inp-drive-tilt" type="range" min="0" max="65" step="1" value="50" /></label>
+              <label class="slider-lbl">Car Screen Position <strong id="val-car-offset">62%</strong><input id="inp-car-offset" type="range" min="50" max="72" step="2" value="62" /></label>
+              <label class="row-between"><span class="hint">🐢 Slow Pickup + 🛑 Turn Braking</span><input id="inp-physics-on" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">🔍 Dynamic Turn Zoom</span><input id="inp-dyn-zoom" type="checkbox" checked /></label>
               <label class="row-between"><span class="hint">🔊 Engine Sound</span><input id="inp-sound-on" type="checkbox" checked /></label>
             </div>
           </div>
@@ -283,8 +293,9 @@
             <div class="card card-gold">
               <label class="lbl">🛰️ Satellite Base Map</label>
               <select id="inp-map-style">
-                <option value="clean_sat">🛰️ Clean Satellite (Zero Clutter Text)</option>
-                <option value="hybrid_sat">🗺️ Satellite + Google Labels</option>
+                <option value="esri_hd" selected>🛰️ Esri Ultra-HD Satellite (Old App Crisp Look)</option>
+                <option value="clean_sat">🛰️ Google Clean Satellite (No Labels)</option>
+                <option value="hybrid_sat">🗺️ Google Satellite + Place Names</option>
               </select>
             </div>
 

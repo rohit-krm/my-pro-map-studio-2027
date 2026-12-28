@@ -8,7 +8,11 @@ import { normalizeGeoJson, applyGeoLayerToMap, findActivePolygonFeature } from '
 import {
   fetchRouteCoords,
   buildRouteTable,
+  buildSpeedCurve,
+  mapTimeToDistAndSpeed,
+  sampleAtKm,
   sampleRouteAt,
+  getLookAheadBearing,
   computeFitZoom,
   findNearestKmOnRoute,
   parseGoogleCoords,
@@ -34,6 +38,7 @@ import {
 const $ = (id) => document.getElementById(id);
 
 const MAP_TILES = {
+  esri_hd: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   clean_sat: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
   hybrid_sat: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
 };
@@ -48,11 +53,11 @@ const state = {
   end: { ...JAUNPUR_CONFIG.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '' },
   hook: {
     enabled: true,
-    style: 'neon_pan', // 'neon_pan' | 'neon_overview' | 'fast_dive'
+    style: 'neon_pan',
     titleOn: true,
     title: JAUNPUR_CONFIG.defaultHook,
-    boxStyle: 'clean_float', // 'clean_float' | 'frosted_glass' | 'minimal_pill'
-    grad: 'royal_gold',
+    boxStyle: 'clean_float',
+    grad: 'blue_gold',
     fontSize: 24,
     yPct: 7,
     autoFit: true,
@@ -69,8 +74,11 @@ const state = {
   },
   camera: {
     mode: 'smooth_follow',
-    driveZoom: 13.8,
+    driveZoom: 14.2,
     driveTilt: 50,
+    carOffsetPct: 62,
+    physicsOn: true,
+    dynamicZoom: true,
     soundOn: true
   },
   keyframes: [],
@@ -78,15 +86,16 @@ const state = {
   brand: {
     display_name: 'Jaunpur Ki Life',
     logo_url: '',
-    mode: 'logo_text', // 'none' | 'logo_only' | 'logo_text' | 'text_only'
+    mode: 'logo_text',
     size: 44,
     opacity: 0.92,
     xPct: 24,
     yPct: 88,
-    accent: '#f59e0b'
+    accent: '#38bdf8'
   },
   brandLogoImg: null,
-  mapStyle: 'clean_sat',
+  mapStyle: 'esri_hd', // Old App's ultra-crisp Esri World Imagery!
+  pickShowLabels: false,
   builtinAcEnabled: true,
   acBadgeEnabled: false,
   acMapLabelsEnabled: false,
@@ -109,7 +118,14 @@ let cancelExportFlag = false;
 let rafId = null;
 let curSec = 0;
 let lastFrameTs = 0;
-let smoothBear = 0;
+
+// Exact Old-App Exponential Smoothing State
+let smoothBearing = 0;
+let smoothAngle = 0;
+let smoothZoom = state.camera.driveZoom;
+let smoothTilt = state.camera.driveTilt;
+let wheelSteer = 0;
+
 let lastLogoRect = null;
 let draggingLogo = false;
 let logicalW = 360;
@@ -133,6 +149,15 @@ function getTotalSec() {
 }
 function fmtSec(s) { return `${Math.max(0, Number(s) || 0).toFixed(1)}s`; }
 
+function refreshSpeedProfile() {
+  if (!state.routeTable) return;
+  state.routeTable.speedProfile = buildSpeedCurve(state.routeTable, state.trip.durationSec, {
+    slowStart: state.camera.physicsOn,
+    pickupSec: 1.5,
+    turnSlow: state.camera.physicsOn
+  });
+}
+
 function prepareBuiltinAcGeo() {
   const norm = normalizeGeoJson(JAUNPUR_AC_GEOJSON);
   if (!norm) return null;
@@ -143,8 +168,6 @@ function prepareBuiltinAcGeo() {
     if (AC_PALETTE[acNo]) f.properties._msColor = AC_PALETTE[acNo];
     const hiName = AC_HINDI_MAP[acEn] || acEn;
     f.properties._msName = `${hiName} विधानसभा`;
-
-    // Compute simple bbox centroid for optional Hindi map label
     const ring = f.geometry?.type === 'Polygon'
       ? f.geometry.coordinates?.[0]
       : f.geometry?.type === 'MultiPolygon'
@@ -210,7 +233,7 @@ $('btn-logout').addEventListener('click', async () => {
 });
 
 // ==============================================================================
-// 2. BOOT PRO FUSION STUDIO v4
+// 2. BOOT PRO FUSION STUDIO v5
 // ==============================================================================
 async function bootStudio() {
   $('auth-gate').classList.add('hidden');
@@ -277,6 +300,10 @@ function syncInputs() {
   $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1);
   $('inp-drive-tilt').value = state.camera.driveTilt;
   $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`;
+  $('inp-car-offset').value = state.camera.carOffsetPct;
+  $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`;
+  $('inp-physics-on').checked = state.camera.physicsOn;
+  $('inp-dyn-zoom').checked = state.camera.dynamicZoom;
   $('inp-sound-on').checked = state.camera.soundOn;
 
   $('inp-map-style').value = state.mapStyle;
@@ -296,22 +323,26 @@ function syncInputs() {
 }
 
 // ==============================================================================
-// 3. MAP + NATIVE MAPLIBRE FULL ROAD & FULL RAILWAY TRACK LAYERS
+// 3. CRISP ESRI HD / GOOGLE HYBRID MAP + FULL WEBGL ROAD & RAILWAY LAYERS
 // ==============================================================================
 function buildMapStyleSpec(styleKey) {
-  const tileUrl = MAP_TILES[styleKey] || MAP_TILES.clean_sat;
+  const tileUrl = MAP_TILES[styleKey] || MAP_TILES.esri_hd;
   return {
     version: 8,
     sources: {
-      sat: { type: 'raster', tiles: [tileUrl], tileSize: 256, maxzoom: 20 }
+      sat: { type: 'raster', tiles: [tileUrl], tileSize: 256, maxzoom: styleKey === 'esri_hd' ? 17 : 20 }
     },
-    layers: [{ id: 'sat-layer', type: 'raster', source: 'sat' }]
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#0b1410' } },
+      { id: 'sat-layer', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 0 } }
+    ]
   };
 }
 
 function initMap() {
   map = new maplibregl.Map({
     container: 'map',
+    maxPitch: 75,
     style: buildMapStyleSpec(state.mapStyle),
     center: JAUNPUR_CONFIG.defaultCenter,
     zoom: state.hook.overviewZoom,
@@ -323,7 +354,7 @@ function initMap() {
     resizeCanvas();
     ensureTrackLayers();
     reapplyAllGeoLayers();
-    renderFrame(curSec);
+    renderFrame(curSec, true, 0.033);
   });
 
   map.on('style.load', () => {
@@ -332,7 +363,7 @@ function initMap() {
       map.getSource('ms-road-full')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: state.routeTable.coords } });
     }
     reapplyAllGeoLayers();
-    renderFrame(curSec);
+    if (!pickTarget) renderFrame(curSec, true, 0.033);
   });
 
   map.on('move', () => {
@@ -342,7 +373,7 @@ function initMap() {
     }
   });
 
-  window.addEventListener('resize', () => { resizeCanvas(); if (!pickTarget) renderFrame(curSec); });
+  window.addEventListener('resize', () => { if (!exporting) { resizeCanvas(); if (!pickTarget) renderFrame(curSec, true, 0.033); } });
 }
 
 function ensureTrackLayers() {
@@ -351,21 +382,21 @@ function ensureTrackLayers() {
   if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: empty });
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
 
-  // ROAD LAYERS
+  // EXACT OLD-APP CRISP HIGHWAY LAYERS
   if (!map.getLayer('ms-road-casing')) {
-    map.addLayer({ id: 'ms-road-casing', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 11, 'line-opacity': 0.9 } });
+    map.addLayer({ id: 'ms-road-casing', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f8fafc', 'line-width': 13, 'line-opacity': 0.9 } });
   }
   if (!map.getLayer('ms-road-asphalt')) {
-    map.addLayer({ id: 'ms-road-asphalt', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': 8 } });
+    map.addLayer({ id: 'ms-road-asphalt', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e293b', 'line-width': 9.5 } });
   }
   if (!map.getLayer('ms-road-dash')) {
-    map.addLayer({ id: 'ms-road-dash', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [2.2, 2.2] } });
+    map.addLayer({ id: 'ms-road-dash', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#f8fafc', 'line-width': 1.8, 'line-dasharray': [2.5, 2.5], 'line-opacity': 0.85 } });
   }
   if (!map.getLayer('ms-road-done-line')) {
-    map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 6.5 } });
+    map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 6, 'line-opacity': 0.78 } });
   }
 
-  // NATIVE WEBGL FULL RAILWAY TRACK LAYERS (ENTIRE ROUTE START->END, ZERO CUTOFF, ZERO GHOST LINES!)
+  // FULL CONTINUOUS WEBGL RAILWAY TRACK
   if (!map.getLayer('ms-rail-ballast')) {
     map.addLayer({ id: 'ms-rail-ballast', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#334155', 'line-width': 14, 'line-opacity': 0.85 } });
   }
@@ -400,6 +431,7 @@ function setTrackModeVisibility(modeToShow, doneCoords = []) {
 async function rebuildRoute() {
   const coords = await fetchRouteCoords(state.start, state.end, state.routeMode);
   state.routeTable = buildRouteTable(coords);
+  refreshSpeedProfile();
   if (state.hook.autoFit) {
     state.hook.overviewZoom = computeFitZoom(state.start, state.end, logicalW, logicalH);
     $('inp-hook-zoom').value = state.hook.overviewZoom;
@@ -409,12 +441,15 @@ async function rebuildRoute() {
     ensureTrackLayers();
     map.getSource('ms-road-full')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords } });
   }
-  smoothBear = state.routeTable.bearings[0] || 0;
-  renderFrame(curSec);
-  toast(`✓ Route Ready (${Math.round(state.routeTable.totalKm)} km)`);
+  smoothBearing = getLookAheadBearing(state.routeTable, 0);
+  smoothZoom = state.camera.driveZoom;
+  smoothTilt = state.camera.driveTilt;
+  renderFrame(curSec, true, 0.033);
+  toast(`✓ Ultra-Smooth Route Ready (${Math.round(state.routeTable.totalKm)} km)`);
 }
 
 function resizeCanvas() {
+  if (exporting) return;
   const frame = $('preview-frame'), cv = $('overlay-canvas');
   if (!frame || !cv) return;
   const r = frame.getBoundingClientRect();
@@ -427,8 +462,16 @@ function resizeCanvas() {
 }
 
 // ==============================================================================
-// 4. DRAGGABLE CLEAN MAP PIN PICKER + FIXED SMART SEARCH
+// 4. GOOGLE-MAPS-STYLE DRAGGABLE MAP PICKER (WITH LIVE PLACE NAMES TOGGLE!)
 // ==============================================================================
+function syncPickLabelsBtn() {
+  const btn = $('btn-pick-labels');
+  if (!btn) return;
+  btn.textContent = state.pickShowLabels ? '🏷️ Names: ON' : '🏷️ Names: OFF';
+  btn.style.borderColor = state.pickShowLabels ? '#38bdf8' : '';
+  btn.style.color = state.pickShowLabels ? '#7dd3fc' : '';
+}
+
 function enterPickMode(target) {
   stopPlayback();
   pickTarget = target;
@@ -445,22 +488,34 @@ function enterPickMode(target) {
   $('pick-overlay').classList.remove('hidden');
   $('overlay-canvas').style.opacity = '0';
   setTrackModeVisibility('none');
+  // Auto-enable Google Place Names during Map Pinning so villages/bazaars are easy to spot!
+  state.pickShowLabels = true;
+  syncPickLabelsBtn();
   if (map) {
+    map.setStyle(buildMapStyleSpec('hybrid_sat'));
     const focus = target === 'end' ? state.end : state.start;
     $('pick-coords-live').textContent = `${focus.lat.toFixed(5)}, ${focus.lng.toFixed(5)}`;
     setTimeout(() => {
       map.resize();
-      map.easeTo({ center: [focus.lng, focus.lat], zoom: Math.max(13, map.getZoom()), pitch: 0, bearing: 0, duration: 300 });
-    }, 40);
+      map.easeTo({ center: [focus.lng, focus.lat], zoom: Math.max(13.2, map.getZoom()), pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 300 });
+    }, 45);
   }
 }
+
+$('btn-pick-labels').addEventListener('click', () => {
+  state.pickShowLabels = !state.pickShowLabels;
+  syncPickLabelsBtn();
+  if (map) map.setStyle(buildMapStyleSpec(state.pickShowLabels ? 'hybrid_sat' : state.mapStyle));
+});
 
 function exitPickMode() {
   pickTarget = null;
   $('preview-frame').classList.remove('pick-expanded');
   $('pick-overlay').classList.add('hidden');
   $('overlay-canvas').style.opacity = '1';
-  setTimeout(() => { resizeCanvas(); renderFrame(curSec); }, 60);
+  // Restore user's chosen crisp video map style (Esri HD / Clean Sat / Hybrid)
+  if (map) map.setStyle(buildMapStyleSpec(state.mapStyle));
+  setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 80);
 }
 
 $('btn-pick-cancel').addEventListener('click', exitPickMode);
@@ -485,12 +540,11 @@ $('btn-pick-lock').addEventListener('click', () => {
       const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, lat, lng) : 0;
       state.stops.push({ id: `st_${Date.now()}`, name: nm.trim(), lat, lng, km, isPromo, enabled: true, color: state.stops.length % 2 === 0 ? 'green' : 'yellow' });
       renderStopsList();
-      renderFrame(curSec);
+      renderFrame(curSec, true, 0.033);
     }
   }
 });
 
-// Enter key in Pick Search jumps directly if Lat, Lng pasted!
 $('inp-pick-search').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   const p = parseGoogleCoords(e.target.value);
@@ -508,11 +562,8 @@ function wireSmartSearches() {
     getRegion: () => 'india_hi',
     getMode: () => state.routeMode,
     onSelect: (item) => {
-      state.start.name = item.name;
-      state.start.lat = item.lat;
-      state.start.lng = item.lng;
-      syncInputs();
-      rebuildRoute();
+      state.start.name = item.name; state.start.lat = item.lat; state.start.lng = item.lng;
+      syncInputs(); rebuildRoute();
     }
   });
   attachSmartSearch({
@@ -521,18 +572,15 @@ function wireSmartSearches() {
     getRegion: () => 'india_hi',
     getMode: () => state.routeMode,
     onSelect: (item) => {
-      state.end.name = item.name;
-      state.end.lat = item.lat;
-      state.end.lng = item.lng;
-      syncInputs();
-      rebuildRoute();
+      state.end.name = item.name; state.end.lat = item.lat; state.end.lng = item.lng;
+      syncInputs(); rebuildRoute();
     }
   });
   attachSmartSearch({
     inputEl: $('inp-pick-search'),
     listEl: $('dd-pick'),
     getRegion: () => 'india_hi',
-    getMode: () => 'road', // Always allow searching any village/block/market in Map Picker!
+    getMode: () => 'road',
     onSelect: (item) => {
       if (map) map.easeTo({ center: [item.lng, item.lat], zoom: 14.8, pitch: 0, bearing: 0, duration: 380 });
       if (pickTarget === 'start' && !/^-?\d/.test(item.name)) state.start.name = item.name;
@@ -541,18 +589,13 @@ function wireSmartSearches() {
   });
 }
 
-$('btn-clear-start').addEventListener('click', () => {
-  $('inp-start-search').value = ''; $('inp-start-search').focus(); $('dd-start').classList.add('hidden');
-});
-$('btn-clear-end').addEventListener('click', () => {
-  $('inp-end-search').value = ''; $('inp-end-search').focus(); $('dd-end').classList.add('hidden');
-});
-
+$('btn-clear-start').addEventListener('click', () => { $('inp-start-search').value = ''; $('inp-start-search').focus(); $('dd-start').classList.add('hidden'); });
+$('btn-clear-end').addEventListener('click', () => { $('inp-end-search').value = ''; $('inp-end-search').focus(); $('dd-end').classList.add('hidden'); });
 $('btn-edit-start').addEventListener('click', () => $('panel-edit-start').classList.toggle('hidden'));
 $('btn-edit-end').addEventListener('click', () => $('panel-edit-end').classList.toggle('hidden'));
 
-$('inp-start-label').addEventListener('input', (e) => { state.start.name = e.target.value; renderFrame(curSec); });
-$('inp-end-label').addEventListener('input', (e) => { state.end.name = e.target.value; renderFrame(curSec); });
+$('inp-start-label').addEventListener('input', (e) => { state.start.name = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-end-label').addEventListener('input', (e) => { state.end.name = e.target.value; renderFrame(curSec, true, 0.033); });
 $('inp-start-coords').addEventListener('change', (e) => {
   const p = parseGoogleCoords(e.target.value);
   if (p) { state.start.lat = p.lat; state.start.lng = p.lng; rebuildRoute(); } else toast('Format: 25.74944, 82.68494');
@@ -561,9 +604,9 @@ $('inp-end-coords').addEventListener('change', (e) => {
   const p = parseGoogleCoords(e.target.value);
   if (p) { state.end.lat = p.lat; state.end.lng = p.lng; rebuildRoute(); } else toast('Format: 25.66260, 82.19550');
 });
-$('inp-start-pin-size').addEventListener('input', (e) => { state.start.pinSize = Number(e.target.value); $('val-start-pin-size').textContent = `${state.start.pinSize.toFixed(1)}x`; renderFrame(curSec); });
-$('inp-end-pin-size').addEventListener('input', (e) => { state.end.pinSize = Number(e.target.value); $('val-end-pin-size').textContent = `${state.end.pinSize.toFixed(1)}x`; renderFrame(curSec); });
-$('inp-end-bigtext').addEventListener('input', (e) => { state.end.bigText = e.target.value; renderFrame(curSec); });
+$('inp-start-pin-size').addEventListener('input', (e) => { state.start.pinSize = Number(e.target.value); $('val-start-pin-size').textContent = `${state.start.pinSize.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
+$('inp-end-pin-size').addEventListener('input', (e) => { state.end.pinSize = Number(e.target.value); $('val-end-pin-size').textContent = `${state.end.pinSize.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
+$('inp-end-bigtext').addEventListener('input', (e) => { state.end.bigText = e.target.value; renderFrame(curSec, true, 0.033); });
 
 function bindPinMedia(inputId, target) {
   $(inputId).addEventListener('change', (e) => {
@@ -572,10 +615,10 @@ function bindPinMedia(inputId, target) {
     if (f.type.startsWith('video/')) {
       const v = document.createElement('video');
       v.src = url; v.muted = true; v.loop = true; v.playsInline = true;
-      v.onloadeddata = () => { v.play().catch(() => {}); target.mediaEl = v; renderFrame(curSec); toast('✓ Pin Video set!'); };
+      v.onloadeddata = () => { v.play().catch(() => {}); target.mediaEl = v; renderFrame(curSec, true, 0.033); toast('✓ Pin Video set!'); };
     } else {
       const im = new Image();
-      im.onload = () => { target.mediaEl = im; renderFrame(curSec); toast('✓ Pin Image set!'); };
+      im.onload = () => { target.mediaEl = im; renderFrame(curSec, true, 0.033); toast('✓ Pin Image set!'); };
       im.src = url;
     }
   });
@@ -603,10 +646,9 @@ function renderKeyframes() {
     chip.innerHTML = `◆ ${kf.sec.toFixed(1)}s (Z${kf.zoom.toFixed(1)} · ${kf.angleMode}) <button type="button">✕</button>`;
     chip.addEventListener('click', (e) => {
       if (e.target.tagName === 'BUTTON') {
-        state.keyframes.splice(idx, 1);
-        renderKeyframes(); renderFrame(curSec);
+        state.keyframes.splice(idx, 1); renderKeyframes(); renderFrame(curSec, true, 0.033);
       } else {
-        stopPlayback(); curSec = kf.sec; renderFrame(curSec);
+        stopPlayback(); curSec = kf.sec; renderFrame(curSec, true, 0.033);
       }
     });
     list.appendChild(chip);
@@ -628,48 +670,39 @@ function sampleCameraKeyframe(s, baseZoom, baseTilt, baseBear) {
   if (!state.keyframes.length) return { zoom: baseZoom, tilt: baseTilt, bear: baseBear };
   const sorted = state.keyframes;
   let prev = null, next = null;
-  for (const k of sorted) {
-    if (k.sec <= s) prev = k;
-    else if (!next) next = k;
-  }
-  const evalKf = (k) => {
-    const b = k.angleMode === 'topdown' ? 0 : k.angleMode === 'orbit' ? (baseBear + 35) % 360 : baseBear;
-    return { zoom: k.zoom, tilt: k.tilt, bear: b };
-  };
+  for (const k of sorted) { if (k.sec <= s) prev = k; else if (!next) next = k; }
+  const evalKf = (k) => ({
+    zoom: k.zoom, tilt: k.tilt,
+    bear: k.angleMode === 'topdown' ? 0 : k.angleMode === 'orbit' ? (baseBear + 35) % 360 : baseBear
+  });
   if (prev && next) {
     const t = easeInOutCubic((s - prev.sec) / Math.max(0.05, next.sec - prev.sec));
     const a = evalKf(prev), b = evalKf(next);
-    return {
-      zoom: a.zoom + (b.zoom - a.zoom) * t,
-      tilt: a.tilt + (b.tilt - a.tilt) * t,
-      bear: lerpAngle(a.bear, b.bear, t)
-    };
+    return { zoom: a.zoom + (b.zoom - a.zoom) * t, tilt: a.tilt + (b.tilt - a.tilt) * t, bear: lerpAngle(a.bear, b.bear, t) };
   }
   if (prev) return evalKf(prev);
   return { zoom: baseZoom, tilt: baseTilt, bear: baseBear };
 }
 
 // ==============================================================================
-// 6. CUSTOM 3D .GLB MOVING VEHICLE
+// 6. CUSTOM 3D .GLB + DRAGGABLE LOGO + GEOJSON + STOPS
 // ==============================================================================
 function loadVehicleFile(file, skipSave = false) {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
     glbEngine.loadMainGlb(file, ({ hasAnim }) => {
-      state.vehicle.customType = 'glb';
-      state.vehicle.customImg = null;
+      state.vehicle.customType = 'glb'; state.vehicle.customImg = null;
       $('lbl-veh-status').textContent = `✓ 3D GLB Loaded: ${file.name.slice(0, 22)}${hasAnim ? ' (Anim)' : ''}`;
       if (!skipSave) { vaultSet('jaunpur_vehicle_file', { name: file.name, type: file.type, blob: file }); toast('✓ 3D .GLB Vehicle Saved!'); }
-      renderFrame(curSec);
+      renderFrame(curSec, true, 0.033);
     });
   } else {
     const im = new Image();
     im.onload = () => {
-      state.vehicle.customType = 'image';
-      state.vehicle.customImg = im;
+      state.vehicle.customType = 'image'; state.vehicle.customImg = im;
       $('lbl-veh-status').textContent = `✓ Image Loaded: ${file.name.slice(0, 22)}`;
       if (!skipSave) vaultSet('jaunpur_vehicle_file', { name: file.name, type: file.type, blob: file });
-      renderFrame(curSec);
+      renderFrame(curSec, true, 0.033);
     };
     im.src = URL.createObjectURL(file);
   }
@@ -679,12 +712,9 @@ async function restoreSavedVehicle() {
   if (rec?.blob) loadVehicleFile(new File([rec.blob], rec.name, { type: rec.type }), true);
 }
 $('inp-veh-glb').addEventListener('change', (e) => { const f = e.target.files?.[0]; if (f) loadVehicleFile(f); });
-$('btn-glb-rot').addEventListener('click', () => { state.vehicle.rotOffset = (state.vehicle.rotOffset + Math.PI / 2) % (Math.PI * 2); renderFrame(curSec); });
-$('btn-glb-clear').addEventListener('click', async () => { state.vehicle.customType = null; state.vehicle.customImg = null; await vaultDel('jaunpur_vehicle_file'); $('lbl-veh-status').textContent = 'Built-in Vehicle active'; renderFrame(curSec); });
+$('btn-glb-rot').addEventListener('click', () => { state.vehicle.rotOffset = (state.vehicle.rotOffset + Math.PI / 2) % (Math.PI * 2); renderFrame(curSec, true, 0.033); });
+$('btn-glb-clear').addEventListener('click', async () => { state.vehicle.customType = null; state.vehicle.customImg = null; await vaultDel('jaunpur_vehicle_file'); $('lbl-veh-status').textContent = 'Built-in Vehicle active'; renderFrame(curSec, true, 0.033); });
 
-// ==============================================================================
-// 7. DRAGGABLE CIRCLE LOGO (NON-BLOCKING SO MAP ALWAYS DRAGS!)
-// ==============================================================================
 async function restoreBrandPreset() {
   const local = await vaultGet('jaunpur_brand_preset');
   if (local) Object.assign(state.brand, local);
@@ -705,7 +735,7 @@ async function restoreBrandPreset() {
 function loadBrandLogoImg() {
   if (!state.brand.logo_url) { state.brandLogoImg = null; return; }
   const im = new Image();
-  im.onload = () => { state.brandLogoImg = im; renderFrame(curSec); };
+  im.onload = () => { state.brandLogoImg = im; renderFrame(curSec, true, 0.033); };
   im.src = state.brand.logo_url;
 }
 $('inp-brand-logo').addEventListener('change', (e) => {
@@ -725,7 +755,6 @@ $('btn-save-brand').addEventListener('click', async () => {
   toast('💾 Brand Preset Saved!');
 });
 
-// Listen on preview-frame in capture phase ONLY if pointer hits logo rect (map drag stays 100% free!)
 const previewFrame = $('preview-frame');
 previewFrame.addEventListener('pointerdown', (e) => {
   if (pickTarget || !lastLogoRect || state.brand.mode === 'none') return;
@@ -733,9 +762,7 @@ previewFrame.addEventListener('pointerdown', (e) => {
   const mx = ((e.clientX - r.left) / r.width) * logicalW;
   const my = ((e.clientY - r.top) / r.height) * logicalH;
   if (mx >= lastLogoRect.x - 8 && mx <= lastLogoRect.x + lastLogoRect.w + 8 && my >= lastLogoRect.y - 8 && my <= lastLogoRect.y + lastLogoRect.h + 8) {
-    draggingLogo = true;
-    e.stopPropagation();
-    previewFrame.setPointerCapture(e.pointerId);
+    draggingLogo = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
   }
 }, true);
 previewFrame.addEventListener('pointermove', (e) => {
@@ -743,13 +770,10 @@ previewFrame.addEventListener('pointermove', (e) => {
   const r = previewFrame.getBoundingClientRect();
   state.brand.xPct = Math.max(8, Math.min(92, ((e.clientX - r.left) / r.width) * 100));
   state.brand.yPct = Math.max(6, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
-  renderFrame(curSec);
+  renderFrame(curSec, true, 0.033);
 });
 previewFrame.addEventListener('pointerup', () => { draggingLogo = false; });
 
-// ==============================================================================
-// 8. BUILT-IN JAUNPUR 9-AC GEOJSON + CUSTOM LAYERS + STOPS
-// ==============================================================================
 function renderLayerManager() {
   const wrap = $('geo-slots-list'); wrap.innerHTML = '';
   JAUNPUR_CONFIG.layerSlots.forEach((slot) => {
@@ -765,8 +789,7 @@ function renderLayerManager() {
         state.layers[slot.key] = norm;
         await vaultSet(`geo_jaunpur_${slot.key}`, norm);
         applyGeoLayerToMap(map, slot, norm, { colorMode: state.layerColorMode, opacity: state.layerOpacity });
-        renderLayerManager();
-        toast(`✓ ${slot.label} saved!`);
+        renderLayerManager(); toast(`✓ ${slot.label} saved!`);
       } catch (err) { toast(`GeoJSON error: ${err.message}`); }
     });
     const del = row.querySelector('.btn-del');
@@ -783,12 +806,7 @@ async function restoreGeoLayers() {
 }
 function reapplyAllGeoLayers(activeId = null) {
   if (!map || !map.isStyleLoaded()) return;
-  applyGeoLayerToMap(
-    map,
-    BUILTIN_AC_SLOT,
-    state.builtinAcEnabled ? state.builtinAcGeo : null,
-    { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId }
-  );
+  applyGeoLayerToMap(map, BUILTIN_AC_SLOT, state.builtinAcEnabled ? state.builtinAcGeo : null, { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId });
   JAUNPUR_CONFIG.layerSlots.forEach((slot) => {
     applyGeoLayerToMap(map, slot, state.layers[slot.key] || null, { colorMode: state.layerColorMode, opacity: state.layerOpacity, activeId });
   });
@@ -804,8 +822,8 @@ function renderStopsList() {
     const row = document.createElement('div'); row.className = 'stop-row';
     const on = st.enabled !== false;
     row.innerHTML = `<label class="row" style="flex:1;cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} /><span>${st.isPromo ? '📢' : '🚩'} ${st.name}</span></label><button type="button" class="btn-mini btn-del">✕</button>`;
-    row.querySelector('input').addEventListener('change', (e) => { st.enabled = e.target.checked; renderFrame(curSec); });
-    row.querySelector('.btn-del').addEventListener('click', () => { state.stops.splice(idx, 1); renderStopsList(); renderFrame(curSec); });
+    row.querySelector('input').addEventListener('change', (e) => { st.enabled = e.target.checked; renderFrame(curSec, true, 0.033); });
+    row.querySelector('.btn-del').addEventListener('click', () => { state.stops.splice(idx, 1); renderStopsList(); renderFrame(curSec, true, 0.033); });
     wrap.appendChild(row);
   });
 }
@@ -823,14 +841,28 @@ $('btn-ai-stops').addEventListener('click', async () => {
         const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, s.lat, s.lng) : 0;
         state.stops.push({ id: `ai_${Date.now()}_${i}`, ...s, km, enabled: true, color: i % 2 === 0 ? 'green' : 'yellow' });
       });
-      renderStopsList(); renderFrame(curSec); toast(`✨ ${d.stops.length} stops added!`);
+      renderStopsList(); renderFrame(curSec, true, 0.033); toast(`✨ ${d.stops.length} stops added!`);
     } else toast(d.error || 'AI stops unavailable');
   } finally { btn.disabled = false; btn.textContent = '✨ Generate Stops with AI'; }
 });
 
 // ==============================================================================
-// 9. PREMIUM CINEMATIC FRAME RENDERER
+// 7. OLD-APP BUTTER-SMOOTH DRIVING PHYSICS + PREMIUM FRAME RENDERER
 // ==============================================================================
+function getDynamicTurnZoom(km) {
+  let target = state.camera.driveZoom;
+  if (!state.camera.dynamicZoom || !state.routeTable) return target;
+  for (const t of state.routeTable.turns) {
+    const d = Math.abs(km - t.km);
+    if (d < 0.75) {
+      const prox = 1 - d / 0.75;
+      const bell = 0.5 - 0.5 * Math.cos(prox * Math.PI);
+      target = Math.max(target, Math.min(16.6, state.camera.driveZoom + bell * (0.85 + 0.4 * t.sev)));
+    }
+  }
+  return target;
+}
+
 function drawAcMapLabels(ctx, w, h) {
   if (!state.builtinAcEnabled || !state.acMapLabelsEnabled || !state.acLabelCentroids.length) return;
   ctx.save();
@@ -846,33 +878,31 @@ function drawAcMapLabels(ctx, w, h) {
   ctx.restore();
 }
 
-function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
-  const cv = targetCanvas || $('overlay-canvas');
+function renderFrame(sec, instant = false, dtHint = 0.033) {
+  const cv = $('overlay-canvas');
   if (!cv || !map || !state.routeTable || pickTarget) return;
   const ctx = cv.getContext('2d');
-  const w = targetW || logicalW;
-  const h = targetH || logicalH;
-  const scaleX = cv.width / w;
-  const scaleY = cv.height / h;
-  ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+  const w = logicalW, h = logicalH;
+  const dpr = cv.width / Math.max(1, w);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
   const hookDur = getHookDur();
   const glideDur = state.hook.enabled ? state.trip.glideSec : 0;
   const total = getTotalSec();
   const s = Math.max(0, Math.min(total, sec));
-  if (!targetCanvas) {
+  if (!exporting) {
     $('timecode-badge').textContent = `${fmtSec(s)} / ${fmtSec(total)}`;
     $('scrubber').value = Math.round((s / Math.max(0.1, total)) * 1000);
   }
 
   const midLng = (state.start.lng + state.end.lng) / 2;
   const midLat = (state.start.lat + state.end.lat) / 2;
-  const accent = state.brand.accent || '#f59e0b';
+  const accent = state.brand.accent || '#38bdf8';
   const fitZ = computeFitZoom(state.start, state.end, w, h);
   const overviewBaseZ = state.hook.autoFit ? fitZ : state.hook.overviewZoom;
 
-  // PHASE 1: CINEMATIC OPENING HOOK (START -> TRACK NEON -> END PIN!)
+  // PHASE 1: CINEMATIC OPENING HOOK (START -> TRACK NEON -> END PIN)
   if (s < hookDur) {
     setTrackModeVisibility('none');
     const kAll = s / Math.max(0.1, hookDur);
@@ -882,19 +912,16 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
 
     let camCenter = [midLng, midLat];
     let camZ = overviewBaseZ;
-
     if (state.hook.style === 'neon_pan') {
-      // Camera starts cleanly on Start Pin, tracks active Neon Tip, arrives cleanly on End Pin!
       const tipPose = sampleRouteAt(state.routeTable, easeInOutCubic(traceProg));
-      const panZ = Math.min(11.4, Math.max(overviewBaseZ + 0.6, fitZ + 0.7));
       camCenter = [tipPose.lng, tipPose.lat];
-      camZ = panZ;
+      camZ = Math.min(11.4, Math.max(overviewBaseZ + 0.6, fitZ + 0.7));
     } else if (state.hook.style === 'fast_dive') {
       const diveT = easeInOutCubic(kAll);
       camCenter = [midLng + (state.start.lng - midLng) * diveT, midLat + (state.start.lat - midLat) * diveT];
       camZ = overviewBaseZ + diveT * 2.2;
     }
-    map.jumpTo({ center: camCenter, zoom: camZ, pitch: 0, bearing: 0 });
+    map.jumpTo({ center: camCenter, zoom: camZ, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     drawAcMapLabels(ctx, w, h);
 
     const sPt = map.project([state.start.lng, state.start.lat]);
@@ -907,20 +934,19 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
     }
     if (state.hook.titleOn) {
       drawHookTitle(ctx, w, h, state.hook.title, {
-        gradKey: state.hook.grad,
-        fontSize: state.hook.fontSize,
-        boxStyle: state.hook.boxStyle,
-        yPct: state.hook.yPct,
-        alpha: Math.min(1, s / 0.3)
+        gradKey: state.hook.grad, fontSize: state.hook.fontSize,
+        boxStyle: state.hook.boxStyle, yPct: state.hook.yPct, alpha: Math.min(1, s / 0.3)
       });
     }
     lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
     return;
   }
 
-  // PHASE 2: SMOOTH 0.9s GLIDE FROM HOOK END -> 3D DRIVING START
-  const startPose = sampleRouteAt(state.routeTable, 0);
-  const targetStartBear = state.camera.mode === 'steady_north' ? 0 : startPose.camBear;
+  // PHASE 2: SMOOTH 0.9s GLIDE INTO 62% FORWARD-VIEW DRIVING CAMERA
+  const startPose = sampleAtKm(state.routeTable, 0);
+  const startBear = state.camera.mode === 'steady_north' ? 0 : getLookAheadBearing(state.routeTable, 0);
+  const shiftDownPx = Math.round(h * ((state.camera.carOffsetPct - 50) / 100));
+
   if (s < hookDur + glideDur) {
     const g = easeInOutCubic((s - hookDur) / Math.max(0.1, glideDur));
     const fromLng = state.hook.style === 'neon_pan' ? state.end.lng : midLng;
@@ -931,9 +957,12 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
       center: [fromLng + (startPose.lng - fromLng) * g, fromLat + (startPose.lat - fromLat) * g],
       zoom: fromZ + (state.camera.driveZoom - fromZ) * g,
       pitch: state.camera.driveTilt * g,
-      bearing: lerpAngle(0, targetStartBear, g)
+      bearing: lerpAngle(0, startBear, g),
+      padding: { top: Math.round(shiftDownPx * 2 * g), bottom: 0, left: 0, right: 0 }
     });
-    smoothBear = targetStartBear;
+    smoothBearing = startBear;
+    smoothZoom = state.camera.driveZoom;
+    smoothTilt = state.camera.driveTilt;
     setTrackModeVisibility(state.routeMode === 'train' ? 'train' : 'none', []);
     if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, '#00f0ff', w, h);
     const sPt = map.project([state.start.lng, state.start.lat]);
@@ -942,41 +971,55 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
     return;
   }
 
-  // PHASE 3: ZERO-JITTER DRIVE (NATIVE ROAD / NATIVE FULL RAILWAY / FLIGHT SKY ARC)
+  // PHASE 3: EXACT OLD-APP BUTTER-SMOOTH DRIVING ENGINE!
   const driveSec = Math.max(0, s - hookDur - glideDur);
-  const frac = Math.min(1, driveSec / Math.max(0.1, state.trip.durationSec));
+  const timeFrac = Math.min(1, driveSec / Math.max(0.1, state.trip.durationSec));
   const isEnd = driveSec >= state.trip.durationSec;
-  const pose = sampleRouteAt(state.routeTable, frac);
-  const aheadPose = sampleRouteAt(state.routeTable, Math.min(1, frac + 0.0025));
+
+  const { distFrac, speedFactor } = mapTimeToDistAndSpeed(state.routeTable, timeFrac);
+  const km = distFrac * state.routeTable.totalKm;
+  const pose = sampleAtKm(state.routeTable, km);
+  const aheadPose = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, km + 0.05));
+  const braking = !isEnd && speedFactor < 0.70;
+
+  const kZoom = 1 - Math.exp(-3.4 * dtHint);
+  const kBear = 1 - Math.exp(-2.0 * dtHint);
 
   if (isEnd) {
     const endK = easeInOutCubic(Math.min(1, (driveSec - state.trip.durationSec) / 1.2));
     map.jumpTo({
       center: [pose.lng + (midLng - pose.lng) * endK, pose.lat + (midLat - pose.lat) * endK],
-      zoom: state.camera.driveZoom + (fitZ - state.camera.driveZoom) * endK,
-      pitch: state.camera.driveTilt * (1 - endK),
-      bearing: lerpAngle(smoothBear, 0, endK)
+      zoom: smoothZoom + (fitZ - smoothZoom) * endK,
+      pitch: smoothTilt * (1 - endK),
+      bearing: lerpAngle(smoothBearing, 0, endK),
+      padding: { top: Math.round(shiftDownPx * 2 * (1 - endK)), bottom: 0, left: 0, right: 0 }
     });
   } else {
-    const desiredBear = state.camera.mode === 'steady_north' ? 0 : pose.camBear;
-    smoothBear = state.camera.mode === 'steady_north' ? 0 : lerpAngle(smoothBear, desiredBear, 0.065);
-    const kfCam = sampleCameraKeyframe(s, state.camera.driveZoom, state.camera.driveTilt, smoothBear);
+    const targetZ = getDynamicTurnZoom(km);
+    smoothZoom = instant ? targetZ : smoothZoom + (targetZ - smoothZoom) * kZoom;
+    smoothTilt = instant ? state.camera.driveTilt : smoothTilt + (state.camera.driveTilt - smoothTilt) * kZoom;
+    const targetBearing = state.camera.mode === 'steady_north' ? 0 : getLookAheadBearing(state.routeTable, km);
+    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
+
+    const kfCam = sampleCameraKeyframe(s, smoothZoom, smoothTilt, smoothBearing);
     map.jumpTo({
       center: [pose.lng, pose.lat],
       zoom: kfCam.zoom,
       pitch: kfCam.tilt,
-      bearing: kfCam.bear
+      bearing: kfCam.bear,
+      padding: { top: shiftDownPx * 2, bottom: 0, left: 0, right: 0 }
     });
   }
 
   const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
+  doneCoords.push([pose.lng, pose.lat]);
   if (state.routeMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
   } else if (state.routeMode === 'train') {
     setTrackModeVisibility('train', doneCoords);
   } else {
     setTrackModeVisibility('none');
-    drawNeonLaser(ctx, map, state.routeTable.coords, frac, '#38bdf8', w, h);
+    drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, '#38bdf8', w, h);
   }
 
   drawAcMapLabels(ctx, w, h);
@@ -1006,14 +1049,14 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
     }
   }
 
-  // Highway Stops & Promo Billboards
+  // Stops & Promo Billboards
   if (state.stopsVisible) {
     state.stops.forEach((st) => {
       if (st.enabled === false) return;
       const p = map.project([st.lng, st.lat]);
       if (p.x < -30 || p.x > w + 30 || p.y < 65 || p.y > h + 20) return;
       if (st.isPromo) drawPromoBillboard(ctx, p.x, p.y, st.name, accent);
-      else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, pose.km >= (st.km || 0));
+      else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, km >= (st.km || 0));
     });
   }
 
@@ -1023,56 +1066,74 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
     drawRadarPin(ctx, ePt.x, ePt.y, 17 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.1 : 0.85, s, state.end.bigText, w);
   }
 
-  // Moving Vehicle DEAD-CENTER on road/track/air
+  // Vehicle with Exact Old-App Exponential Steering Smoothing (1 - exp(-7.5 * dt))
   if (!isEnd) {
     const vp = map.project([pose.lng, pose.lat]);
     const vpAhead = map.project([aheadPose.lng, aheadPose.lat]);
-    const screenAng = Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2;
-    const drawSize = Math.round(92 * state.vehicle.size);
+    const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
+      ? Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2
+      : 0;
+    if (instant) {
+      smoothAngle = rawAng;
+      wheelSteer = 0;
+    } else {
+      let diff = rawAng - smoothAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      wheelSteer = wheelSteer * 0.7 + diff * 0.3;
+      smoothAngle += diff * (1 - Math.exp(-7.5 * dtHint));
+    }
+
+    const drawSize = Math.round(86 * state.vehicle.size);
 
     if (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb()) {
       const snap = glbEngine.renderMainSnapshot({
-        angRad: screenAng,
+        angRad: smoothAngle,
         sec: s,
-        tiltDeg: state.camera.driveTilt,
+        tiltDeg: smoothTilt,
         rotOffset: state.vehicle.rotOffset,
         animOn: true,
         animSpeed: state.vehicle.animSpeed,
-        spdFactor: 1.0,
+        spdFactor: speedFactor,
         isStopped: false
       });
       if (snap) ctx.drawImage(snap, vp.x - drawSize / 2, vp.y - drawSize / 2, drawSize, drawSize);
     } else if (state.vehicle.customType === 'image' && state.vehicle.customImg) {
-      ctx.save();
-      ctx.translate(vp.x, vp.y);
-      ctx.rotate(screenAng);
+      ctx.save(); ctx.translate(vp.x, vp.y); ctx.rotate(smoothAngle);
       ctx.drawImage(state.vehicle.customImg, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
       ctx.restore();
     } else if (state.routeMode === 'train') {
       const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
-      const spacingFrac = Math.min(0.013, 0.32 / Math.max(5, state.routeTable.totalKm));
+      const spacingKm = Math.min(0.45, Math.max(0.08, 1200 / Math.pow(2, smoothZoom)));
       for (let c = coaches - 1; c >= 0; c--) {
-        const cf = Math.max(0, frac - c * spacingFrac);
-        const cp = sampleRouteAt(state.routeTable, cf);
-        const cpA = sampleRouteAt(state.routeTable, Math.min(1, cf + 0.0025));
+        const cKm = Math.max(0, km - c * spacingKm);
+        const cp = sampleAtKm(state.routeTable, cKm);
+        const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + 0.04));
         const p1 = map.project([cp.lng, cp.lat]);
         const p2 = map.project([cpA.lng, cpA.lat]);
-        const cAng = Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2;
+        const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
+          ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
+          : smoothAngle;
         drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.86, c === 0);
       }
     } else if (state.routeMode === 'flight') {
-      drawAirplane(ctx, vp.x, vp.y, screenAng, state.vehicle.size, Math.sin(frac * Math.PI));
+      drawAirplane(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, Math.sin(distFrac * Math.PI));
     } else {
-      drawSleekSUV(ctx, vp.x, vp.y, screenAng, state.vehicle.size, state.camera.driveTilt);
+      drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, smoothTilt, braking, wheelSteer);
     }
 
     if (state.acBadgeEnabled && state.activeZoneName) drawActiveZoneBadge(ctx, w, state.activeZoneName);
     if (playing && state.camera.soundOn && !exporting) {
-      try { soundEngine.updateLive(1.0, false, state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car'); } catch {}
+      try {
+        soundEngine.updateLive(
+          state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car',
+          speedFactor, s, dtHint, false
+        );
+      } catch {}
     }
   }
 
-  drawLiveHud(ctx, w, pose.km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, frac, state.routeMode, accent);
+  drawLiveHud(ctx, w, km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, distFrac, state.routeMode, accent);
   lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
 
   if (isEnd) {
@@ -1081,14 +1142,15 @@ function renderFrame(sec, targetCanvas = null, targetW = null, targetH = null) {
 }
 
 // ==============================================================================
-// 10. PLAYBACK, SUPABASE SAVE/LOAD & FRAME-SYNCED CRISP MP4 EXPORT + CANCEL
+// 8. PLAYBACK + EXACT OLD-APP TRUE 2x HIDPI 30/60FPS MP4 EXPORT (WAIT TILES!)
 // ==============================================================================
 function loop(ts) {
   if (!playing) return;
-  curSec += Math.min(0.08, (ts - lastFrameTs) / 1000);
+  const dt = Math.min(0.05, Math.max(0.004, (ts - lastFrameTs) / 1000));
+  curSec += dt;
   lastFrameTs = ts;
-  if (curSec >= getTotalSec()) { curSec = getTotalSec(); renderFrame(curSec); stopPlayback(); return; }
-  renderFrame(curSec);
+  if (curSec >= getTotalSec()) { curSec = getTotalSec(); renderFrame(curSec, false, dt); stopPlayback(); return; }
+  renderFrame(curSec, false, dt);
   rafId = requestAnimationFrame(loop);
 }
 function stopPlayback() { playing = false; cancelAnimationFrame(rafId); soundEngine.stopEngine(); $('btn-play').textContent = '▶ Play'; }
@@ -1100,15 +1162,17 @@ $('btn-play').addEventListener('click', () => {
   rafId = requestAnimationFrame(loop);
 });
 $('btn-replay').addEventListener('click', () => { curSec = 0; stopPlayback(); $('btn-play').click(); });
-$('scrubber').addEventListener('input', (e) => { stopPlayback(); curSec = (Number(e.target.value) / 1000) * getTotalSec(); renderFrame(curSec); });
+$('scrubber').addEventListener('input', (e) => { stopPlayback(); curSec = (Number(e.target.value) / 1000) * getTotalSec(); renderFrame(curSec, true, 0.033); });
 
-function waitMapRender(timeoutMs = 80) {
+function waitTiles(maxMs = 600) {
+  map.triggerRepaint();
+  if (map.loaded() && map.areTilesLoaded()) return new Promise((r) => requestAnimationFrame(r));
   return new Promise((resolve) => {
     let done = false;
     const fin = () => { if (!done) { done = true; resolve(); } };
-    map.once('render', () => requestAnimationFrame(fin));
-    map.triggerRepaint();
-    setTimeout(fin, timeoutMs);
+    const onRender = () => { if (map.areTilesLoaded()) { map.off('render', onRender); fin(); } };
+    map.on('render', onRender);
+    setTimeout(() => { map.off('render', onRender); fin(); }, maxMs);
   });
 }
 
@@ -1126,48 +1190,76 @@ $('btn-export-mp4').addEventListener('click', async () => {
   $('btn-export-cancel').classList.remove('hidden');
 
   const is1080 = $('inp-export-res').value === '1080';
-  const W = is1080 ? 1080 : 720;
-  const H = is1080 ? 1920 : 1280;
-  const bitrate = is1080 ? 18_000_000 : 10_000_000;
-  const fps = 30;
-  const totalFrames = Math.round(getTotalSec() * fps);
+  const fps = Number($('inp-export-fps').value) || 30;
+  const dpr = is1080 ? 3 : 2; // True HiDPI MapLibre WebGL rendering!
+  const cssW = 360, cssH = 640;
+  const outW = cssW * dpr; // 1080 or 720
+  const outH = cssH * dpr; // 1920 or 1280
+  const bitrate = is1080 ? (fps === 60 ? 22_000_000 : 16_000_000) : (fps === 60 ? 12_000_000 : 8_000_000);
+  const totalFrames = Math.ceil(getTotalSec() * fps);
 
-  const comp = document.createElement('canvas'); comp.width = W; comp.height = H;
-  const cc = comp.getContext('2d');
-  cc.imageSmoothingEnabled = true; cc.imageSmoothingQuality = 'high';
+  const frameEl = $('preview-frame');
+  const ovCv = $('overlay-canvas');
+  const origStyle = frameEl.getAttribute('style') || '';
 
-  const hiOv = document.createElement('canvas'); hiOv.width = W; hiOv.height = H;
+  // Force true crisp HiDPI MapLibre canvas size (exact old-app trick!)
+  frameEl.style.width = `${cssW}px`;
+  frameEl.style.height = `${cssH}px`;
+  frameEl.style.maxWidth = 'none';
+  frameEl.style.maxHeight = 'none';
+  logicalW = cssW; logicalH = cssH;
+  map.setPixelRatio(dpr);
+  map.resize();
+  ovCv.width = outW;
+  ovCv.height = outH;
+
+  const comp = document.createElement('canvas'); comp.width = outW; comp.height = outH;
+  const cc = comp.getContext('2d', { alpha: false });
   const mapCv = map.getCanvas();
 
   try {
-    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory' });
+    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: outW, height: outH }, fastStart: 'in-memory' });
     const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (err) => console.error(err) });
-    enc.configure({ codec: is1080 ? 'avc1.640028' : 'avc1.420028', width: W, height: H, bitrate, framerate: fps });
+    const codecs = ['avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.420028'];
+    let picked = codecs[0];
+    for (const cd of codecs) {
+      try {
+        const sup = await VideoEncoder.isConfigSupported({ codec: cd, width: outW, height: outH, bitrate, framerate: fps });
+        if (sup.supported) { picked = cd; break; }
+      } catch {}
+    }
+    enc.configure({ codec: picked, width: outW, height: outH, bitrate, framerate: fps });
 
-    // Pre-warm starting camera tiles
-    renderFrame(0, hiOv, logicalW, logicalH);
-    await waitMapRender(350);
+    const dtStep = 1 / fps;
+    const frameUs = Math.round(1_000_000 / fps);
 
     for (let i = 0; i <= totalFrames; i++) {
       if (cancelExportFlag) break;
-      renderFrame(i / fps, hiOv, logicalW, logicalH);
-      await waitMapRender(48);
-      cc.drawImage(mapCv, 0, 0, W, H);
-      cc.drawImage(hiOv, 0, 0, W, H);
-      const vf = new VideoFrame(comp, { timestamp: Math.round((i * 1_000_000) / fps), duration: Math.round(1_000_000 / fps) });
-      enc.encode(vf, { keyFrame: i % 60 === 0 });
+      renderFrame(i / fps, i === 0, dtStep);
+      await waitTiles(600);
+      cc.fillStyle = '#070b14';
+      cc.fillRect(0, 0, outW, outH);
+      cc.drawImage(mapCv, 0, 0, outW, outH);
+      cc.drawImage(ovCv, 0, 0, outW, outH);
+
+      while (enc.encodeQueueSize > 6 && !cancelExportFlag) {
+        await new Promise((r) => setTimeout(r, 8));
+      }
+      const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
+      enc.encode(vf, { keyFrame: i % fps === 0 });
       vf.close();
       if (i % 4 === 0) $('btn-export-mp4').textContent = `Exporting ${Math.round((i / totalFrames) * 100)}%`;
     }
 
     if (!cancelExportFlag) {
       await enc.flush();
+      enc.close();
       muxer.finalize();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
-      a.download = `jaunpur-pro-v4-${is1080 ? '1080p' : '720p'}.mp4`;
+      a.download = `jaunpur-pro-v5-${is1080 ? '1080p' : '720p'}-${fps}fps.mp4`;
       a.click();
-      toast(`✓ Premium ${is1080 ? '1080p Full HD' : '720p'} MP4 Downloaded!`);
+      toast(`✓ Ultra-Sharp ${is1080 ? '1080p' : '720p'} ${fps}fps MP4 Downloaded!`);
     } else {
       try { enc.close(); } catch {}
       toast('Export cancelled');
@@ -1176,13 +1268,20 @@ $('btn-export-mp4').addEventListener('click', async () => {
     toast(`Export error: ${err.message || err}`);
   } finally {
     exporting = false;
+    frameEl.setAttribute('style', origStyle);
+    map.setPixelRatio(window.devicePixelRatio || 1);
+    map.resize();
+    resizeCanvas();
     $('btn-export-mp4').disabled = false;
     $('btn-export-mp4').textContent = '⬇ Export MP4';
     $('btn-export-cancel').classList.add('hidden');
-    renderFrame(curSec);
+    renderFrame(curSec, true, 0.033);
   }
 });
 
+// ==============================================================================
+// 9. SUPABASE ROUTE SAVE / LOAD + REAL-TIME BINDINGS
+// ==============================================================================
 async function refreshSavedRoutes() {
   const list = $('saved-routes-list'); list.innerHTML = '';
   let routes = [];
@@ -1231,9 +1330,6 @@ $('btn-save-route').addEventListener('click', async () => {
   }
 });
 
-// ==============================================================================
-// 11. REAL-TIME UI BINDINGS
-// ==============================================================================
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('[data-mode]').forEach((x) => x.classList.remove('active'));
   b.classList.add('active');
@@ -1241,44 +1337,42 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
   rebuildRoute();
 }));
-$('inp-train-coaches')?.addEventListener('input', (e) => {
-  state.trainCoaches = Number(e.target.value) || 5;
-  $('val-train-coaches').textContent = String(state.trainCoaches);
-  renderFrame(curSec);
-});
+$('inp-train-coaches')?.addEventListener('input', (e) => { state.trainCoaches = Number(e.target.value) || 5; $('val-train-coaches').textContent = String(state.trainCoaches); renderFrame(curSec, true, 0.033); });
 
 $('btn-pick-start').addEventListener('click', () => enterPickMode('start'));
 $('btn-pick-end').addEventListener('click', () => enterPickMode('end'));
 $('btn-add-stop').addEventListener('click', () => enterPickMode('stop'));
 $('btn-add-promo').addEventListener('click', () => enterPickMode('promo'));
 
-$('inp-hook-on').addEventListener('change', (e) => { state.hook.enabled = e.target.checked; renderKeyframes(); renderFrame(curSec); });
-$('inp-hook-style').addEventListener('change', (e) => { state.hook.style = e.target.value; renderFrame(curSec); });
-$('inp-hook-title-on').addEventListener('change', (e) => { state.hook.titleOn = e.target.checked; renderFrame(curSec); });
-$('inp-hook-title').addEventListener('input', (e) => { state.hook.title = e.target.value; renderFrame(curSec); });
-$('inp-hook-box-style').addEventListener('change', (e) => { state.hook.boxStyle = e.target.value; renderFrame(curSec); });
-$('inp-hook-grad').addEventListener('change', (e) => { state.hook.grad = e.target.value; renderFrame(curSec); });
-$('inp-hook-fontsize').addEventListener('input', (e) => { state.hook.fontSize = Number(e.target.value); $('val-hook-fontsize').textContent = `${state.hook.fontSize}px`; renderFrame(curSec); });
-$('inp-hook-ypos').addEventListener('input', (e) => { state.hook.yPct = Number(e.target.value); $('val-hook-ypos').textContent = `${state.hook.yPct}%`; renderFrame(curSec); });
-$('inp-hook-autofit').addEventListener('change', (e) => { state.hook.autoFit = e.target.checked; renderFrame(curSec); });
+$('inp-hook-on').addEventListener('change', (e) => { state.hook.enabled = e.target.checked; renderKeyframes(); renderFrame(curSec, true, 0.033); });
+$('inp-hook-style').addEventListener('change', (e) => { state.hook.style = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-hook-title-on').addEventListener('change', (e) => { state.hook.titleOn = e.target.checked; renderFrame(curSec, true, 0.033); });
+$('inp-hook-title').addEventListener('input', (e) => { state.hook.title = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-hook-box-style').addEventListener('change', (e) => { state.hook.boxStyle = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-hook-grad').addEventListener('change', (e) => { state.hook.grad = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-hook-fontsize').addEventListener('input', (e) => { state.hook.fontSize = Number(e.target.value); $('val-hook-fontsize').textContent = `${state.hook.fontSize}px`; renderFrame(curSec, true, 0.033); });
+$('inp-hook-ypos').addEventListener('input', (e) => { state.hook.yPct = Number(e.target.value); $('val-hook-ypos').textContent = `${state.hook.yPct}%`; renderFrame(curSec, true, 0.033); });
+$('inp-hook-autofit').addEventListener('change', (e) => { state.hook.autoFit = e.target.checked; renderFrame(curSec, true, 0.033); });
 $('inp-hook-zoom').addEventListener('input', (e) => {
   state.hook.autoFit = false; $('inp-hook-autofit').checked = false;
-  state.hook.overviewZoom = Number(e.target.value);
-  $('val-hook-zoom').textContent = state.hook.overviewZoom.toFixed(1);
-  renderFrame(curSec);
+  state.hook.overviewZoom = Number(e.target.value); $('val-hook-zoom').textContent = state.hook.overviewZoom.toFixed(1);
+  renderFrame(curSec, true, 0.033);
 });
-$('inp-hook-dur').addEventListener('input', (e) => { state.hook.durSec = Number(e.target.value); $('val-hook-dur').textContent = `${state.hook.durSec.toFixed(1)}s`; renderKeyframes(); renderFrame(curSec); });
-$('inp-trip-dur').addEventListener('input', (e) => { state.trip.durationSec = Number(e.target.value); $('val-trip-dur').textContent = `${state.trip.durationSec}s`; renderKeyframes(); renderFrame(curSec); });
-$('inp-time-label').addEventListener('input', (e) => { state.trip.timeLabel = e.target.value; renderFrame(curSec); });
-$('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.target.value) || 0; renderFrame(curSec); });
-$('inp-cta').addEventListener('input', (e) => { state.trip.cta = e.target.value; renderFrame(curSec); });
-$('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; renderFrame(curSec); });
+$('inp-hook-dur').addEventListener('input', (e) => { state.hook.durSec = Number(e.target.value); $('val-hook-dur').textContent = `${state.hook.durSec.toFixed(1)}s`; renderKeyframes(); renderFrame(curSec, true, 0.033); });
+$('inp-trip-dur').addEventListener('input', (e) => { state.trip.durationSec = Number(e.target.value); $('val-trip-dur').textContent = `${state.trip.durationSec}s`; refreshSpeedProfile(); renderKeyframes(); renderFrame(curSec, true, 0.033); });
+$('inp-time-label').addEventListener('input', (e) => { state.trip.timeLabel = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.target.value) || 0; renderFrame(curSec, true, 0.033); });
+$('inp-cta').addEventListener('input', (e) => { state.trip.cta = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; renderFrame(curSec, true, 0.033); });
 
-$('inp-veh-size').addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec); });
-$('inp-veh-anim').addEventListener('input', (e) => { state.vehicle.animSpeed = Number(e.target.value); $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`; renderFrame(curSec); });
-$('inp-cam-mode').addEventListener('change', (e) => { state.camera.mode = e.target.value; renderFrame(curSec); });
-$('inp-drive-zoom').addEventListener('input', (e) => { state.camera.driveZoom = Number(e.target.value); $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1); renderFrame(curSec); });
-$('inp-drive-tilt').addEventListener('input', (e) => { state.camera.driveTilt = Number(e.target.value); $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`; renderFrame(curSec); });
+$('inp-veh-size').addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
+$('inp-veh-anim').addEventListener('input', (e) => { state.vehicle.animSpeed = Number(e.target.value); $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
+$('inp-cam-mode').addEventListener('change', (e) => { state.camera.mode = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-drive-zoom').addEventListener('input', (e) => { state.camera.driveZoom = Number(e.target.value); $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1); renderFrame(curSec, true, 0.033); });
+$('inp-drive-tilt').addEventListener('input', (e) => { state.camera.driveTilt = Number(e.target.value); $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`; renderFrame(curSec, true, 0.033); });
+$('inp-car-offset').addEventListener('input', (e) => { state.camera.carOffsetPct = Number(e.target.value); $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`; renderFrame(curSec, true, 0.033); });
+$('inp-physics-on').addEventListener('change', (e) => { state.camera.physicsOn = e.target.checked; refreshSpeedProfile(); });
+$('inp-dyn-zoom').addEventListener('change', (e) => { state.camera.dynamicZoom = e.target.checked; });
 $('inp-sound-on').addEventListener('change', (e) => { state.camera.soundOn = e.target.checked; });
 
 $('inp-map-style').addEventListener('change', (e) => {
@@ -1288,19 +1382,18 @@ $('inp-map-style').addEventListener('change', (e) => {
 $('inp-builtin-ac').addEventListener('change', (e) => {
   state.builtinAcEnabled = e.target.checked;
   if (!state.builtinAcEnabled) state.activeZoneName = '';
-  reapplyAllGeoLayers(); renderFrame(curSec);
+  reapplyAllGeoLayers(); renderFrame(curSec, true, 0.033);
 });
-$('inp-ac-badge-on').addEventListener('change', (e) => { state.acBadgeEnabled = e.target.checked; renderFrame(curSec); });
-$('inp-ac-map-labels').addEventListener('change', (e) => { state.acMapLabelsEnabled = e.target.checked; renderFrame(curSec); });
+$('inp-ac-badge-on').addEventListener('change', (e) => { state.acBadgeEnabled = e.target.checked; renderFrame(curSec, true, 0.033); });
+$('inp-ac-map-labels').addEventListener('change', (e) => { state.acMapLabelsEnabled = e.target.checked; renderFrame(curSec, true, 0.033); });
 $('inp-layer-color-mode').addEventListener('change', (e) => { state.layerColorMode = e.target.value; reapplyAllGeoLayers(); });
 $('inp-layer-opacity').addEventListener('input', (e) => { state.layerOpacity = Number(e.target.value); $('val-layer-opacity').textContent = `${Math.round(state.layerOpacity * 100)}%`; reapplyAllGeoLayers(); });
 
-$('inp-brand-name').addEventListener('input', (e) => { state.brand.display_name = e.target.value; renderFrame(curSec); });
-$('inp-logo-mode').addEventListener('change', (e) => { state.brand.mode = e.target.value; renderFrame(curSec); });
-$('inp-logo-size').addEventListener('input', (e) => { state.brand.size = Number(e.target.value); $('val-logo-size').textContent = `${state.brand.size}px`; renderFrame(curSec); });
-$('inp-logo-opacity').addEventListener('input', (e) => { state.brand.opacity = Number(e.target.value); $('val-logo-opacity').textContent = `${Math.round(state.brand.opacity * 100)}%`; renderFrame(curSec); });
+$('inp-brand-name').addEventListener('input', (e) => { state.brand.display_name = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-logo-mode').addEventListener('change', (e) => { state.brand.mode = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-logo-size').addEventListener('input', (e) => { state.brand.size = Number(e.target.value); $('val-logo-size').textContent = `${state.brand.size}px`; renderFrame(curSec, true, 0.033); });
+$('inp-logo-opacity').addEventListener('input', (e) => { state.brand.opacity = Number(e.target.value); $('val-logo-opacity').textContent = `${Math.round(state.brand.opacity * 100)}%`; renderFrame(curSec, true, 0.033); });
 
-// Left Sidebar Tabs (Route | Stops)
 document.querySelectorAll('[data-ltab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-ltab]').forEach((b) => b.classList.remove('active'));
@@ -1309,7 +1402,6 @@ document.querySelectorAll('[data-ltab]').forEach((btn) => {
   });
 });
 
-// Right Sidebar Tabs (Hook | 3D/Cam | Map | Brand)
 document.querySelectorAll('[data-rtab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-rtab]').forEach((b) => b.classList.remove('active'));

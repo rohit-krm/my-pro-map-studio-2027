@@ -171,9 +171,9 @@ export function drawNeonLaser(ctx, map, coords, progress = 1, glowColor = '#00f0
   ctx.restore();
 }
 
-export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50) {
+export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50, braking = false, wheelSteer = 0) {
   const tiltRatio = Math.max(0, Math.min(1, tiltDeg / 70));
-  const squashY = 1 - tiltRatio * 0.2;
+  const squashY = 1 - tiltRatio * 0.22;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angRad);
@@ -183,13 +183,22 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50) {
   ctx.beginPath(); ctx.roundRect(-12, -21 + tiltRatio * 4, 24, 46, 7); ctx.fill();
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(-12.5, 9, 3, 8); ctx.fillRect(9.5, 9, 3, 8);
-  ctx.fillRect(-12.5, -17, 3, 8); ctx.fillRect(9.5, -17, 3, 8);
+  const steerAng = Math.max(-0.35, Math.min(0.35, wheelSteer * 1.8));
+  [-11, 11].forEach((wx) => {
+    ctx.save(); ctx.translate(wx, -13); ctx.rotate(steerAng);
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(-1.6, -4, 3.2, 8); ctx.restore();
+  });
   ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.4;
   ctx.beginPath(); ctx.roundRect(-10.5, -22, 21, 44, 6); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.roundRect(-7.5, -10, 15, 22, 3); ctx.fill();
   ctx.fillStyle = '#f1f5f9'; ctx.beginPath(); ctx.roundRect(-6.5, -3, 13, 11, 2); ctx.fill();
   ctx.fillStyle = '#fef08a'; ctx.fillRect(-8, -21.5, 4.5, 2.2); ctx.fillRect(3.5, -21.5, 4.5, 2.2);
-  ctx.fillStyle = '#ef4444'; ctx.fillRect(-8, 19.5, 4.5, 2); ctx.fillRect(3.5, 19.5, 4.5, 2);
+  if (braking) {
+    ctx.save(); ctx.shadowColor = '#ef4444'; ctx.shadowBlur = 12; ctx.fillStyle = '#ff1f1f';
+    ctx.fillRect(-8.5, 20.5, 5, 2.8); ctx.fillRect(3.5, 20.5, 5, 2.8); ctx.restore();
+  } else {
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(-8, 19.5, 4.5, 2); ctx.fillRect(3.5, 19.5, 4.5, 2);
+  }
   ctx.restore();
 }
 
