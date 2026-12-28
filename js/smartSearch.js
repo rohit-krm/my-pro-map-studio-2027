@@ -69,8 +69,34 @@ const AIRPORTS = [
 ];
 
 const POPULAR_PLACES = [
-  // India (instant road suggestions while Nominatim loads)
-  { country: 'IN', name: 'जौनपुर शाही पुल (Jaunpur Shahi Bridge)', lat: 25.74944, lng: 82.68494, sub: 'Jaunpur, UP, India' },
+  // Jaunpur District Blocks, Markets & Landmarks (Instant Zero-Latency Match!)
+  { country: 'IN', name: 'जौनपुर शाही पुल (Jaunpur Shahi Bridge)', lat: 25.74944, lng: 82.68494, sub: 'Jaunpur City, UP' },
+  { country: 'IN', name: 'जौनपुर शाही किला (Shahi Qila)',          lat: 25.75190, lng: 82.68810, sub: 'Jaunpur City, UP' },
+  { country: 'IN', name: 'सिकरारा (Sikrara, Jaunpur)',               lat: 25.73680, lng: 82.55670, sub: 'Sikrara Block, Jaunpur' },
+  { country: 'IN', name: 'मुंगरा बादशाहपुर (Mungra Badshahpur)',     lat: 25.66260, lng: 82.19550, sub: 'Jaunpur, UP' },
+  { country: 'IN', name: 'मछलीशहर (Machhlishahr, Jaunpur)',         lat: 25.68520, lng: 82.41670, sub: 'Machhlishahr Tehsil, Jaunpur' },
+  { country: 'IN', name: 'बदलापुर (Badlapur, Jaunpur)',              lat: 25.88910, lng: 82.44940, sub: 'Badlapur Tehsil, Jaunpur' },
+  { country: 'IN', name: 'मड़ियाहूँ (Mariyahu, Jaunpur)',            lat: 25.60850, lng: 82.61220, sub: 'Mariyahu Tehsil, Jaunpur' },
+  { country: 'IN', name: 'शाहगंज (Shahganj, Jaunpur)',               lat: 26.05450, lng: 82.68570, sub: 'Shahganj Tehsil, Jaunpur' },
+  { country: 'IN', name: 'केराकत (Kerakat, Jaunpur)',                lat: 25.63960, lng: 82.91780, sub: 'Kerakat Tehsil, Jaunpur' },
+  { country: 'IN', name: 'जफराबाद (Zafrabad, Jaunpur)',              lat: 25.69950, lng: 82.73510, sub: 'Zafrabad, Jaunpur' },
+  { country: 'IN', name: 'खेतसराय (Khetasarai, Jaunpur)',            lat: 25.95120, lng: 82.68150, sub: 'Shahganj Road, Jaunpur' },
+  { country: 'IN', name: 'जलालपुर (Jalalpur, Jaunpur)',              lat: 25.61940, lng: 82.76900, sub: 'Varanasi Road, Jaunpur' },
+  { country: 'IN', name: 'बक्शा (Baksha, Jaunpur)',                  lat: 25.80480, lng: 82.58120, sub: 'Lucknow Road, Jaunpur' },
+  { country: 'IN', name: 'बरसठी (Barsathi, Jaunpur)',                lat: 25.56530, lng: 82.51790, sub: 'Barsathi Block, Jaunpur' },
+  { country: 'IN', name: 'सुजानगंज (Sujanganj, Jaunpur)',            lat: 25.74450, lng: 82.26340, sub: 'Sujanganj Block, Jaunpur' },
+  { country: 'IN', name: 'महाराजगंज (Maharajganj, Jaunpur)',         lat: 25.85050, lng: 82.34520, sub: 'Maharajganj Block, Jaunpur' },
+  { country: 'IN', name: 'खुटहन (Khuthan, Jaunpur)',                 lat: 25.99580, lng: 82.55940, sub: 'Khuthan Block, Jaunpur' },
+  { country: 'IN', name: 'रामपुर (Rampur, Jaunpur)',                 lat: 25.52900, lng: 82.63350, sub: 'Rampur Block, Jaunpur' },
+  { country: 'IN', name: 'मुफ्तीगंज (Muftiganj, Jaunpur)',           lat: 25.68940, lng: 82.84750, sub: 'Muftiganj Block, Jaunpur' },
+  { country: 'IN', name: 'धर्मापुर (Dharmapur, Jaunpur)',            lat: 25.74180, lng: 82.75320, sub: 'Dharmapur Block, Jaunpur' },
+  { country: 'IN', name: 'शीतला चौकिया धाम (Sheetla Chaukia Dham)',  lat: 25.77490, lng: 82.71240, sub: 'Jaunpur City, UP' },
+  { country: 'IN', name: 'अटाला मस्जिद (Atala Masjid, Jaunpur)',     lat: 25.74480, lng: 82.68380, sub: 'Jaunpur City, UP' },
+  { country: 'IN', name: 'पूर्वांचल विश्वविद्यालय (VBSPU, Jaunpur)', lat: 25.82950, lng: 82.68220, sub: 'Shahganj Road, Jaunpur' },
+  { country: 'IN', name: 'लाइन बाज़ार (Line Bazar, Jaunpur)',        lat: 25.73510, lng: 82.69750, sub: 'Jaunpur City, UP' },
+  { country: 'IN', name: 'जोगियाबीर (Jogiabir, Jaunpur)',            lat: 25.75680, lng: 82.68900, sub: 'Jaunpur City, UP' },
+  { country: 'IN', name: 'गूजर ताल (Gujar Tal, Jaunpur)',            lat: 25.96654, lng: 82.65333, sub: 'Khetasarai, Jaunpur' },
+
   { country: 'IN', name: 'Jaunpur, Uttar Pradesh',                  lat: 25.7464,  lng: 82.6837,  sub: 'Uttar Pradesh, India' },
   { country: 'IN', name: 'Gujar Tal, Jaunpur',                      lat: 25.96654, lng: 82.65333, sub: 'Jaunpur, UP, India' },
   { country: 'IN', name: 'Badlapur, Jaunpur',                       lat: 25.8891,  lng: 82.4494,  sub: 'Jaunpur, UP, India' },
@@ -154,7 +180,13 @@ export function attachSmartSearch({ inputEl, listEl, getMode, getRegion, onSelec
   async function doSearch(raw) {
     const q = raw.trim();
     if (q.length < 2) { hide(); return; }
-    if (/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(q)) {
+    const coordM = q.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (coordM) {
+      const lat = Number(coordM[1]), lng = Number(coordM[2]);
+      if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        renderItems([{ name: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng, sub: 'Exact Google Coordinates — Click to Pin' }], '🎯');
+        return;
+      }
       hide();
       return;
     }

@@ -32,7 +32,8 @@ export function formatMinutesLive(mins) {
   return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
 }
 
-export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale = 1, sec = 0, bigText = '') {
+// Premium Radar Pin (Clean sleek frosted label pill — no loud boxy borders)
+export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale = 1, sec = 0, bigText = '', w = 360) {
   if (scale <= 0.02 || !Number.isFinite(x) || !Number.isFinite(y)) return;
   const r = baseRadius * scale;
   ctx.save();
@@ -40,18 +41,18 @@ export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale
 
   for (let i = 0; i < 3; i++) {
     const phase = ((sec * 0.85) + i / 3) % 1;
-    const waveR = r + phase * (r * 1.45 + 16);
+    const waveR = r + phase * (r * 1.4 + 14);
     ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.2, 3.2 * (1 - phase));
-    ctx.globalAlpha = (1 - phase) * 0.65;
+    ctx.lineWidth = Math.max(1.2, 2.8 * (1 - phase));
+    ctx.globalAlpha = (1 - phase) * 0.6;
     ctx.beginPath();
     ctx.arc(0, 0, waveR, 0, Math.PI * 2);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
 
-  ctx.shadowColor = 'rgba(0,0,0,0.78)';
-  ctx.shadowBlur = 16;
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 14;
   ctx.fillStyle = '#0b1220';
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -84,26 +85,32 @@ export function drawRadarPin(ctx, x, y, baseRadius, label, color, mediaEl, scale
   }
 
   ctx.strokeStyle = color;
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.stroke();
 
   if (label) {
-    ctx.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
+    const fSize = Math.max(12, Math.min(14, Math.round(w * 0.038)));
+    ctx.font = `800 ${fSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const tw = ctx.measureText(label).width;
-    const bw = tw + 20, bh = 26, ly = r + 17;
-    ctx.fillStyle = 'rgba(7, 11, 20, 0.92)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.6;
+    const bw = tw + 18, bh = 24, ly = r + 16;
+    // Clamp label horizontally so it never clips outside screen edges
+    let offsetX = 0;
+    if (x - bw / 2 < 8) offsetX = 8 - (x - bw / 2);
+    else if (x + bw / 2 > w - 8) offsetX = (w - 8) - (x + bw / 2);
+
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.82)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(-bw / 2, ly - bh / 2, bw, bh, 8);
+    ctx.roundRect(offsetX - bw / 2, ly - bh / 2, bw, bh, 999);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, 0, ly + 1);
+    ctx.fillText(label, offsetX, ly + 1);
   }
   ctx.restore();
 }
@@ -164,102 +171,6 @@ export function drawNeonLaser(ctx, map, coords, progress = 1, glowColor = '#00f0
   ctx.restore();
 }
 
-// FRUSTUM-SAFE Realistic Railway Track (ZERO diagonal ghost lines on 3D tilted camera!)
-export function drawRealisticRailwayTrack(ctx, map, coords, w, h, curIdx = 0) {
-  if (!coords || coords.length < 2) return;
-  const startI = Math.max(0, curIdx - 80);
-  const endI = Math.min(coords.length - 1, curIdx + 240);
-  const span = endI - startI;
-  if (span < 1) return;
-
-  const stride = Math.max(1, Math.floor(span / 180));
-  const marginX = w * 0.55, marginY = h * 0.55;
-  const maxJump = w * 0.65;
-
-  const segments = [];
-  let curSeg = [];
-  let prevP = null;
-
-  for (let i = startI; i <= endI; i += stride) {
-    const p = map.project(coords[i]);
-    const inBounds = Number.isFinite(p.x) && Number.isFinite(p.y) &&
-      p.x >= -marginX && p.x <= w + marginX &&
-      p.y >= -marginY && p.y <= h + marginY;
-
-    if (!inBounds) {
-      if (curSeg.length >= 2) segments.push(curSeg);
-      curSeg = [];
-      prevP = null;
-      continue;
-    }
-    if (prevP && Math.hypot(p.x - prevP.x, p.y - prevP.y) > maxJump) {
-      if (curSeg.length >= 2) segments.push(curSeg);
-      curSeg = [p];
-    } else {
-      curSeg.push(p);
-    }
-    prevP = p;
-  }
-  if (curSeg.length >= 2) segments.push(curSeg);
-  if (!segments.length) return;
-
-  ctx.save();
-  ctx.lineCap = 'butt';
-  ctx.lineJoin = 'round';
-
-  // 1. Crushed stone ballast
-  ctx.strokeStyle = 'rgba(51, 65, 85, 0.84)';
-  ctx.lineWidth = 14;
-  ctx.beginPath();
-  for (const pts of segments) {
-    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-  }
-  ctx.stroke();
-
-  // 2. Wooden cross-sleepers
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  for (const pts of segments) {
-    let carry = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i];
-      if ((a.x < -25 && b.x < -25) || (a.x > w + 25 && b.x > w + 25) || (a.y < -25 && b.y < -25) || (a.y > h + 25 && b.y > h + 25)) continue;
-      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-      if (segLen < 0.5 || segLen > maxJump) continue;
-      const nx = -(b.y - a.y) / segLen, ny = (b.x - a.x) / segLen;
-      for (let d = carry; d < segLen; d += 7) {
-        const t = d / segLen;
-        const sx = a.x + (b.x - a.x) * t, sy = a.y + (b.y - a.y) * t;
-        ctx.moveTo(sx - nx * 6.5, sy - ny * 6.5);
-        ctx.lineTo(sx + nx * 6.5, sy + ny * 6.5);
-      }
-      carry = (7 - ((segLen - carry) % 7)) % 7;
-    }
-  }
-  ctx.stroke();
-
-  // 3. Twin metallic steel rails (per continuous segment only)
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 1.8;
-  for (const side of [-3.4, 3.4]) {
-    ctx.beginPath();
-    for (const pts of segments) {
-      let started = false;
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i];
-        const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
-        const dx = next.x - prev.x, dy = next.y - prev.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const rx = p.x - (dy / len) * side, ry = p.y + (dx / len) * side;
-        if (!started) { ctx.moveTo(rx, ry); started = true; } else ctx.lineTo(rx, ry);
-      }
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50) {
   const tiltRatio = Math.max(0, Math.min(1, tiltDeg / 70));
   const squashY = 1 - tiltRatio * 0.2;
@@ -289,21 +200,21 @@ export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false) {
   ctx.scale(scale, scale);
 
   ctx.fillStyle = 'rgba(0,0,0,0.48)';
-  ctx.beginPath(); ctx.roundRect(-10, -19, 20, 40, 5); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(-9.5, -18.5, 19, 39, 5); ctx.fill();
 
-  ctx.fillStyle = isEngine ? '#1d4ed8' : '#2563eb';
+  ctx.fillStyle = isEngine ? '#1e3a8a' : '#1d4ed8';
   ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.roundRect(-9, -20, 18, 40, isEngine ? 7 : 4); ctx.fill(); ctx.stroke();
+  ctx.lineWidth = 1.3;
+  ctx.beginPath(); ctx.roundRect(-8.5, -19.5, 17, 39, isEngine ? 7 : 3.5); ctx.fill(); ctx.stroke();
 
   ctx.fillStyle = isEngine ? '#f97316' : '#fb923c';
-  ctx.beginPath(); ctx.roundRect(-6, -15, 12, 30, 3); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(-5.5, -14.5, 11, 29, 2.5); ctx.fill();
 
   if (isEngine) {
     ctx.fillStyle = '#0f172a';
-    ctx.beginPath(); ctx.roundRect(-6.5, -18, 13, 7, 3); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(-6, -17.5, 12, 6.5, 3); ctx.fill();
     ctx.fillStyle = '#fef08a';
-    ctx.fillRect(-6, -19.8, 4, 2); ctx.fillRect(2, -19.8, 4, 2);
+    ctx.fillRect(-5.5, -19.2, 3.5, 1.8); ctx.fillRect(2, -19.2, 3.5, 1.8);
   }
   ctx.restore();
 }
@@ -340,15 +251,25 @@ export function drawAirplane(ctx, x, y, angRad, scale = 1, altFrac = 0.5) {
   ctx.restore();
 }
 
-export function drawHookTitle(ctx, w, title, gradKey = 'royal_gold', fontSize = 23, alpha = 1) {
+// PREMIUM HOOK TITLE (Clean Floating Typography by default — NO ugly black rectangle/yellow border!)
+export function drawHookTitle(ctx, w, h, title, {
+  gradKey = 'royal_gold',
+  fontSize = 24,
+  boxStyle = 'clean_float', // 'clean_float' | 'frosted_glass' | 'minimal_pill'
+  yPct = 8,
+  alpha = 1
+} = {}) {
   if (!title || alpha <= 0.01) return;
   const stops = HOOK_GRADIENTS[gradKey] || HOOK_GRADIENTS.royal_gold;
+  const scaledFont = Math.max(15, Math.min(34, Math.round(fontSize * (w / 350))));
+
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.font = `900 ${fontSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
+  ctx.font = `900 ${scaledFont}px "Noto Sans Devanagari", "Inter", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  const maxW = w - 36;
+
+  const maxW = w - 34;
   const words = title.split(/\s+/);
   const lines = [];
   let line = '';
@@ -358,15 +279,43 @@ export function drawHookTitle(ctx, w, title, gradKey = 'royal_gold', fontSize = 
     else line = test;
   }
   if (line) lines.push(line);
-  const lineH = fontSize * 1.28, y0 = 22;
-  const boxW = Math.min(w - 22, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 30);
-  const boxH = lines.length * lineH + 18;
-  ctx.fillStyle = 'rgba(5, 9, 18, 0.80)';
-  ctx.strokeStyle = stops[1];
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.roundRect(w / 2 - boxW / 2, y0 - 8, boxW, boxH, 14); ctx.fill(); ctx.stroke();
-  const grad = ctx.createLinearGradient(w / 2 - boxW / 2, y0, w / 2 + boxW / 2, y0 + boxH);
-  grad.addColorStop(0, stops[0]); grad.addColorStop(0.5, stops[1]); grad.addColorStop(1, stops[2]);
+
+  const lineH = scaledFont * 1.28;
+  const y0 = Math.round(h * (yPct / 100));
+  const textBlockH = lines.length * lineH;
+  const boxW = Math.min(w - 24, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 28);
+
+  if (boxStyle === 'clean_float') {
+    // Subtle cinematic top vignette gradient behind floating text (NO box, NO border!)
+    const vig = ctx.createLinearGradient(0, Math.max(0, y0 - 24), 0, y0 + textBlockH + 34);
+    vig.addColorStop(0, 'rgba(3, 7, 18, 0.72)');
+    vig.addColorStop(0.65, 'rgba(3, 7, 18, 0.34)');
+    vig.addColorStop(1, 'rgba(3, 7, 18, 0)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, Math.max(0, y0 - 24), w, textBlockH + 58);
+  } else if (boxStyle === 'frosted_glass') {
+    ctx.fillStyle = 'rgba(9, 14, 28, 0.62)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(w / 2 - boxW / 2, y0 - 10, boxW, textBlockH + 18, 16);
+    ctx.fill();
+    ctx.stroke();
+  } else if (boxStyle === 'minimal_pill') {
+    ctx.fillStyle = 'rgba(5, 9, 18, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(w / 2 - boxW / 2, y0 - 8, boxW, textBlockH + 14, 999);
+    ctx.fill();
+  }
+
+  const grad = ctx.createLinearGradient(w / 2 - boxW / 2, y0, w / 2 + boxW / 2, y0 + textBlockH);
+  grad.addColorStop(0, stops[0]);
+  grad.addColorStop(0.5, stops[1]);
+  grad.addColorStop(1, stops[2]);
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 2;
   ctx.fillStyle = grad;
   lines.forEach((l, i) => ctx.fillText(l, w / 2, y0 + i * lineH));
   ctx.restore();
@@ -375,18 +324,18 @@ export function drawHookTitle(ctx, w, title, gradKey = 'royal_gold', fontSize = 
 export function drawHighwayStopBoard(ctx, x, y, name, color = 'green', passed = false) {
   if (!name) return;
   ctx.save();
-  ctx.font = '800 13.5px "Noto Sans Devanagari", "Inter", sans-serif';
+  ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif';
   const tw = ctx.measureText(name).width;
-  const bw = Math.max(72, tw + 22), bh = 28, bx = x - bw / 2, by = y - bh - 16;
-  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2.4;
+  const bw = Math.max(68, tw + 20), bh = 26, bx = x - bw / 2, by = y - bh - 15;
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.moveTo(x - bw * 0.28, y); ctx.lineTo(x - bw * 0.28, by + bh);
-  ctx.moveTo(x + bw * 0.28, y); ctx.lineTo(x + bw * 0.28, by + bh);
+  ctx.moveTo(x - bw * 0.26, y); ctx.lineTo(x - bw * 0.26, by + bh);
+  ctx.moveTo(x + bw * 0.26, y); ctx.lineTo(x + bw * 0.26, by + bh);
   ctx.stroke();
   const isYellow = color === 'yellow';
-  ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 10;
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 8;
   ctx.fillStyle = isYellow ? '#facc15' : '#15803d';
-  ctx.strokeStyle = passed ? '#38bdf8' : '#ffffff'; ctx.lineWidth = 2;
+  ctx.strokeStyle = passed ? '#38bdf8' : 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.6;
   ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 7); ctx.fill(); ctx.stroke();
   ctx.shadowBlur = 0;
   ctx.fillStyle = isYellow ? '#090d16' : '#ffffff';
@@ -398,32 +347,33 @@ export function drawHighwayStopBoard(ctx, x, y, name, color = 'green', passed = 
 export function drawPromoBillboard(ctx, x, y, text, accent = '#facc15') {
   if (!text) return;
   ctx.save();
-  ctx.font = '800 13.5px "Noto Sans Devanagari", "Inter", sans-serif';
+  ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif';
   const tw = ctx.measureText(text).width;
-  const bw = Math.max(94, tw + 26), bh = 34, bx = x - bw / 2, by = y - bh - 16;
-  ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2.6;
+  const bw = Math.max(90, tw + 24), bh = 32, bx = x - bw / 2, by = y - bh - 15;
+  ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.moveTo(x - bw * 0.26, y); ctx.lineTo(x - bw * 0.26, by + bh);
-  ctx.moveTo(x + bw * 0.26, y); ctx.lineTo(x + bw * 0.26, by + bh);
+  ctx.moveTo(x - bw * 0.24, y); ctx.lineTo(x - bw * 0.24, by + bh);
+  ctx.moveTo(x + bw * 0.24, y); ctx.lineTo(x + bw * 0.24, by + bh);
   ctx.stroke();
-  ctx.shadowColor = accent; ctx.shadowBlur = 14;
+  ctx.shadowColor = accent; ctx.shadowBlur = 12;
   const bg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
   bg.addColorStop(0, '#1e1b4b'); bg.addColorStop(1, '#3b0764');
-  ctx.fillStyle = bg; ctx.strokeStyle = accent; ctx.lineWidth = 2.2;
+  ctx.fillStyle = bg; ctx.strokeStyle = accent; ctx.lineWidth = 1.8;
   ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 8); ctx.fill(); ctx.stroke();
   ctx.shadowBlur = 0;
   ctx.fillStyle = accent;
-  ctx.beginPath(); ctx.roundRect(x - 28, by - 9, 56, 15, 999); ctx.fill();
-  ctx.font = '800 8px "Inter", sans-serif'; ctx.fillStyle = '#090d16';
+  ctx.beginPath(); ctx.roundRect(x - 26, by - 8, 52, 14, 999); ctx.fill();
+  ctx.font = '800 7.5px "Inter", sans-serif'; ctx.fillStyle = '#090d16';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('📢 PROMO', x, by - 1);
-  ctx.font = '800 13.5px "Noto Sans Devanagari", "Inter", sans-serif'; ctx.fillStyle = '#fef08a';
+  ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif'; ctx.fillStyle = '#fef08a';
   ctx.fillText(text, x, by + bh / 2 + 2);
   ctx.restore();
 }
 
 export function drawDraggableCircleLogo(ctx, w, h, brand, logoImg) {
   const mode = brand.mode || 'logo_text';
+  if (mode === 'none') return null; // Clean No-Watermark / No-Logo mode!
   const showLogo = (mode === 'logo_only' || mode === 'logo_text') && logoImg && logoImg.complete && logoImg.naturalWidth > 0;
   const showText = (mode === 'text_only' || mode === 'logo_text') && (brand.display_name || '').trim();
   if (!showLogo && !showText) return null;
@@ -440,14 +390,14 @@ export function drawDraggableCircleLogo(ctx, w, h, brand, logoImg) {
 
   if (showLogo && !showText) {
     const r = size / 2;
-    ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 10;
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 10;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = '#0f172a'; ctx.fill();
     ctx.shadowBlur = 0;
     ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r - 2, 0, Math.PI * 2); ctx.clip();
     const sc = Math.max(size / logoImg.naturalWidth, size / logoImg.naturalHeight);
     ctx.drawImage(logoImg, cx - (logoImg.naturalWidth * sc) / 2, cy - (logoImg.naturalHeight * sc) / 2, logoImg.naturalWidth * sc, logoImg.naturalHeight * sc);
     ctx.restore();
-    ctx.strokeStyle = accent; ctx.lineWidth = 2.2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
   } else {
     const name = (brand.display_name || '').trim();
@@ -458,7 +408,7 @@ export function drawDraggableCircleLogo(ctx, w, h, brand, logoImg) {
     const pw = (showLogo ? size + 8 : 12) + tw + 14;
     const x0 = cx - pw / 2, y0 = cy - ph / 2;
     hitRect = { x: x0, y: y0, w: pw, h: ph };
-    ctx.fillStyle = 'rgba(7, 11, 20, 0.82)'; ctx.strokeStyle = accent; ctx.lineWidth = 1.6;
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.72)'; ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.roundRect(x0, y0, pw, ph, 999); ctx.fill(); ctx.stroke();
     if (showLogo) {
       const lr = (ph - 8) / 2, lcx = x0 + 4 + lr;
@@ -476,7 +426,7 @@ export function drawDraggableCircleLogo(ctx, w, h, brand, logoImg) {
   return hitRect;
 }
 
-// LIVE RUNNING HUD: KM + LIVE RUNNING TIME + LIVE COST + RIGHT-FACING VEHICLE ICON!
+// PREMIUM ZERO-OVERLAP LIVE HUD (Responsive spacing + glassmorphism + right-facing vehicle icon)
 export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac, routeMode = 'road', accent = '#f59e0b') {
   const f = Math.max(0, Math.min(1, frac));
   const disp = Math.round(kmDone), dispTotal = Math.round(totalKm);
@@ -484,28 +434,36 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   const liveTimeStr = formatMinutesLive(totalMins * f);
   const costNow = Math.round((Number(totalCost) || 0) * f);
   const vehIcon = routeMode === 'train' ? '🚆' : routeMode === 'flight' ? '✈️' : '🚗';
-  const flipRight = routeMode !== 'flight'; // 🚗 & 🚆 face left by default -> flip to face RIGHT!
+  const flipRight = routeMode !== 'flight';
 
   ctx.save();
-  const bw = w - 24, x = 12, y = 12, bh = 54;
-  ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 1.6;
+  const bw = w - 22, x = 11, y = 11, bh = 52;
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = 'rgba(7, 11, 20, 0.78)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.roundRect(x, y, bw, bh, 12);
+  ctx.roundRect(x, y, bw, bh, 14);
   ctx.fill();
   ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  ctx.font = '800 13px "Inter", "Noto Sans Devanagari", sans-serif';
+  // Responsive font size so 3 columns NEVER collide even on narrow 300px preview!
+  const fSize = Math.max(10.5, Math.min(12.5, Math.round(w * 0.033)));
+  ctx.font = `800 ${fSize}px "Inter", "Noto Sans Devanagari", sans-serif`;
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left';
-  ctx.fillText(`📍 ${disp}/${dispTotal} km`, x + 12, y + 18);
-  ctx.fillStyle = '#7dd3fc'; ctx.textAlign = 'center';
-  ctx.fillText(`⏱ ${liveTimeStr}`, w / 2, y + 18);
-  ctx.fillStyle = '#fde047'; ctx.textAlign = 'right';
-  ctx.fillText(`💰 ₹${costNow.toLocaleString()}`, x + bw - 12, y + 18);
 
-  const tx = x + 16, tw = bw - 32, ty = y + bh - 12;
+  ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'left';
+  ctx.fillText(`${disp}/${dispTotal} km`, x + 12, y + 17);
+
+  ctx.fillStyle = '#7dd3fc'; ctx.textAlign = 'center';
+  ctx.fillText(`⏱ ${liveTimeStr}`, w / 2, y + 17);
+
+  ctx.fillStyle = '#fde047'; ctx.textAlign = 'right';
+  ctx.fillText(`₹${costNow.toLocaleString()}`, x + bw - 12, y + 17);
+
+  const tx = x + 14, tw = bw - 28, ty = y + bh - 12;
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.beginPath(); ctx.roundRect(tx, ty - 2, tw, 4, 2); ctx.fill();
   ctx.fillStyle = accent;
@@ -515,7 +473,7 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   ctx.save();
   ctx.translate(iconX, ty - 1);
   if (flipRight) ctx.scale(-1, 1);
-  ctx.font = '15px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  ctx.font = '14px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(vehIcon, 0, 0);
@@ -523,34 +481,41 @@ export function drawLiveHud(ctx, w, kmDone, totalKm, timeLabel, totalCost, frac,
   ctx.restore();
 }
 
-export function drawActiveZoneBadge(ctx, w, zoneName, accent = '#f59e0b') {
+export function drawActiveZoneBadge(ctx, w, zoneName) {
   if (!zoneName) return;
   ctx.save();
-  ctx.font = '800 13.5px "Noto Sans Devanagari", "Inter", sans-serif';
+  const fSize = Math.max(11, Math.min(13, Math.round(w * 0.034)));
+  ctx.font = `700 ${fSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
   const txt = `📍 ${zoneName}`;
   const tw = ctx.measureText(txt).width;
-  const bw = tw + 22, bh = 28;
-  ctx.fillStyle = 'rgba(7, 11, 20, 0.9)';
-  ctx.strokeStyle = accent; ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.roundRect(w / 2 - bw / 2, 74, bw, bh, 999); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#fef08a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(txt, w / 2, 89);
+  const bw = tw + 20, bh = 25;
+  ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(w / 2 - bw / 2, 70, bw, bh, 999); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(txt, w / 2, 83);
   ctx.restore();
 }
 
-export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaText, alpha = 1, accent = '#f59e0b') {
+export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaText, alpha = 1) {
   if (alpha <= 0.02) return;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  const bw = w - 36, bh = 84, x = 18, y = h - bh - 34;
-  ctx.fillStyle = 'rgba(7, 11, 20, 0.92)';
-  ctx.strokeStyle = accent; ctx.lineWidth = 2.2;
+  const bw = w - 28, bh = 78, x = 14, y = h - bh - 26;
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 18;
+  ctx.fillStyle = 'rgba(7, 11, 20, 0.80)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)'; ctx.lineWidth = 1.2;
   ctx.beginPath(); ctx.roundRect(x, y, bw, bh, 16); ctx.fill(); ctx.stroke();
-  ctx.font = '900 20px "Inter", "Noto Sans Devanagari", sans-serif';
+  ctx.shadowBlur = 0;
+
+  const topFont = Math.max(14, Math.min(19, Math.round(w * 0.05)));
+  ctx.font = `900 ${topFont}px "Inter", "Noto Sans Devanagari", sans-serif`;
   ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(`${Math.round(totalKm)} km  •  ${timeLabel}  •  ₹${Number(totalCost || 0).toLocaleString()}`, w / 2, y + 29);
-  ctx.font = '700 13.5px "Noto Sans Devanagari", "Inter", sans-serif';
+  ctx.fillText(`${Math.round(totalKm)} km  •  ${timeLabel}  •  ₹${Number(totalCost || 0).toLocaleString()}`, w / 2, y + 27);
+
+  const subFont = Math.max(11.5, Math.min(13.5, Math.round(w * 0.036)));
+  ctx.font = `700 ${subFont}px "Noto Sans Devanagari", "Inter", sans-serif`;
   ctx.fillStyle = '#fde047';
-  ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, y + 61);
+  ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, y + 56);
   ctx.restore();
 }

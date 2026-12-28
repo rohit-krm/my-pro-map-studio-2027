@@ -25,7 +25,6 @@ export function parseGoogleCoords(str) {
   return { lat, lng };
 }
 
-// 4-pass Chaikin corner-cutting for ultra-smooth highway & rail curves (zero sharp jerks)
 export function smoothRoadCoords(raw) {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
   const resampled = [raw[0]];
@@ -98,24 +97,22 @@ export function sampleRouteAt(table, frac) {
   const lng = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t;
   const lat = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t;
 
-  // Immediate tangent bearing for vehicle (ZERO early turning!)
   const vehBear = lerpAngle(bearings[i], bearings[Math.min(bearings.length - 1, i + 1)], t);
-  // Wider look-ahead bearing for silky camera damping
   const camAheadIdx = Math.min(coords.length - 1, i + 14);
   const camBear = bearingDeg(coords[i][0], coords[i][1], coords[camAheadIdx][0], coords[camAheadIdx][1]);
 
   return { lng, lat, vehBear, camBear, bear: camBear, km: targetKm, idx: i };
 }
 
-export function computeFitZoom(start, end) {
-  const km = haversineKm(start.lat, start.lng, end.lat, end.lng);
-  if (km < 3) return 13.0;
-  if (km < 10) return 11.4;
-  if (km < 25) return 10.3;
-  if (km < 60) return 9.3;
-  if (km < 120) return 8.4;
-  if (km < 300) return 7.4;
-  return 6.2;
+// True 9:16 portrait bounding-box zoom so BOTH Start & End pins fit comfortably inside frame!
+export function computeFitZoom(start, end, viewportW = 340, viewportH = 600) {
+  const dLng = Math.max(0.015, Math.abs(start.lng - end.lng));
+  const dLat = Math.max(0.015, Math.abs(start.lat - end.lat));
+  const midLatRad = toRad((start.lat + end.lat) / 2);
+  // MapLibre 512px world tile size at zoom 0 -> usable width with generous 45% padding for pin labels
+  const zLng = Math.log2((viewportW * 0.56 * 360) / (dLng * 512));
+  const zLat = Math.log2((viewportH * 0.52 * 360 * Math.cos(midLatRad)) / (dLat * 512));
+  return Math.max(5.5, Math.min(13.2, Number(Math.min(zLng, zLat).toFixed(1))));
 }
 
 export function findNearestKmOnRoute(table, lat, lng) {
