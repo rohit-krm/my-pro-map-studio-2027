@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Fusion Studio v5</title>
+  <title>Jaunpur Ki Life — Pro Fusion Studio v6</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Fusion Studio v5</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Fusion Studio v6</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
@@ -41,6 +41,7 @@
         <nav class="tab-bar tab-bar-2">
           <button class="tab-btn active" data-ltab="route">📍 Route</button>
           <button class="tab-btn" data-ltab="stops">🚩 Stops &amp; AI</button>
+          <button class="tab-btn" data-ltab="overlays">✨ Overlays</button>
         </nav>
 
         <div class="tab-scroll">
@@ -77,6 +78,7 @@
                 <input id="inp-start-coords" type="text" placeholder="Google Lat, Lng (e.g. 25.74944, 82.68494)" />
                 <label class="btn-upload-inline">🖼️ Start Pin Image / Video <input id="inp-start-media" type="file" accept="image/*,video/*" class="hidden" /></label>
                 <label class="slider-lbl">Start Pin Size <strong id="val-start-pin-size">1.0x</strong><input id="inp-start-pin-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" /></label>
+                <label class="slider-lbl">🔍 Start Photo Zoom <strong id="val-start-pzoom">1.0x</strong><input id="inp-start-pzoom" type="range" min="1.0" max="3.0" step="0.1" value="1.0" /></label>
               </div>
             </div>
 
@@ -100,6 +102,7 @@
                 <label class="btn-upload-inline">🖼️ End Pin Image / Video <input id="inp-end-media" type="file" accept="image/*,video/*" class="hidden" /></label>
                 <input id="inp-end-bigtext" type="text" placeholder="Or Big Text inside Pin (optional)" />
                 <label class="slider-lbl">End Pin Size <strong id="val-end-pin-size">1.2x</strong><input id="inp-end-pin-size" type="range" min="0.6" max="2.2" step="0.1" value="1.2" /></label>
+                <label class="slider-lbl">🔍 End Photo Zoom <strong id="val-end-pzoom">1.0x</strong><input id="inp-end-pzoom" type="range" min="1.0" max="3.0" step="0.1" value="1.0" /></label>
               </div>
             </div>
 
@@ -110,7 +113,12 @@
                 <input id="inp-time-label" type="text" placeholder="1h 15m" />
                 <input id="inp-cost" type="number" placeholder="₹ Cost" />
               </div>
-              <label class="slider-lbl">Drive Duration <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="8" max="60" step="1" value="22" /></label>
+              <div class="row-between" style="margin-top:4px;padding:6px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;">
+                <span class="hint">📏 Auto Route Distance</span>
+                <strong id="val-route-dist" style="color:#38bdf8;font-size:12px;">-- km</strong>
+              </div>
+              <label class="slider-lbl">⚡ Vehicle Speed <strong id="val-veh-speed">120 km/h</strong><input id="inp-veh-speed" type="range" min="15" max="600" step="5" value="120" /></label>
+              <label class="slider-lbl">⏱️ Drive Duration (up to 5m) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
               <input id="inp-cta" type="text" placeholder="Ending 1-line CTA..." />
             </div>
           </div>
@@ -135,6 +143,19 @@
                 <button id="btn-add-promo" type="button" class="btn-promo" style="flex:1;">📢 + Pin Promo</button>
               </div>
               <div id="stops-list" class="stops-list"></div>
+            </div>
+          </div>
+
+          <!-- LEFT TAB 3: CUSTOM TIMELINE OVERLAYS (COUNTERS & TEXT — DRAGGABLE!) -->
+          <div id="lp-overlays" class="ltab-pane hidden">
+            <div class="card card-gold">
+              <label class="lbl">✨ Timeline Counters &amp; Custom Text</label>
+              <p class="hint" style="margin:4px 0 8px">Koi bhi number (e.g. ₹0→₹180, km, speed) ya custom text add karein, Start/End time set karein, aur <strong>Preview par drag</strong> karke kahin bhi rakhein!</p>
+              <div class="row">
+                <button id="btn-add-ov-counter" type="button" class="btn-primary" style="flex:1;">+ Counter</button>
+                <button id="btn-add-ov-text" type="button" class="btn-secondary" style="flex:1;">+ Text</button>
+              </div>
+              <div id="overlays-list" class="stops-list" style="margin-top:8px;"></div>
             </div>
           </div>
         </div>
@@ -222,8 +243,8 @@
                 <input id="inp-hook-on" type="checkbox" checked />
               </div>
               <select id="inp-hook-style">
-                <option value="neon_pan">🎥 Start → Track Neon → End (Recommended)</option>
-                <option value="neon_overview">⚡ Full Overview (Both Pins Inside Frame)</option>
+                <option value="neon_overview">⚡ Full Overview + Neon + Mini Vehicle (Recommended)</option>
+                <option value="neon_pan">🎥 Start → Track Neon → End Pan</option>
                 <option value="fast_dive">🚀 Fast Dive into Start</option>
               </select>
               <div class="row-between">
@@ -245,6 +266,13 @@
                 <option value="frosted_glass">🪟 Soft Frosted Glass</option>
                 <option value="minimal_pill">🎬 Minimal Dark Pill</option>
               </select>
+              <div class="row-between" style="margin:6px 0 4px">
+                <span class="hint">🎨 Custom Title Color</span>
+                <div class="row" style="gap:6px;align-items:center">
+                  <input type="checkbox" id="chk-hook-custom-color" title="Use Solid Color" />
+                  <input type="color" id="inp-hook-color" value="#facc15" style="width:28px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
+                </div>
+              </div>
               <select id="inp-hook-grad">
                 <option value="pure_white">Clean Crisp White</option>
                 <option value="blue_gold" selected>💎 Blue + Gold Luxury</option>
@@ -279,18 +307,34 @@
                 <option value="smooth_follow">🎥 Ultra-Smooth Follow (Zero Wobble)</option>
                 <option value="steady_north">🧭 Steady North (Text Always Upright)</option>
               </select>
-              <label class="slider-lbl">Drive Zoom <strong id="val-drive-zoom">13.8</strong><input id="inp-drive-zoom" type="range" min="10" max="16.5" step="0.1" value="13.8" /></label>
+              <label class="slider-lbl">Drive Zoom <strong id="val-drive-zoom">13.8</strong><input id="inp-drive-zoom" type="range" min="1.0" max="18.0" step="0.1" value="13.8" /></label>
               <label class="slider-lbl">3D Road Tilt <strong id="val-drive-tilt">50°</strong><input id="inp-drive-tilt" type="range" min="0" max="65" step="1" value="50" /></label>
               <label class="slider-lbl">Car Screen Position <strong id="val-car-offset">62%</strong><input id="inp-car-offset" type="range" min="50" max="72" step="2" value="62" /></label>
               <label class="row-between"><span class="hint">🐢 Slow Pickup + 🛑 Turn Braking</span><input id="inp-physics-on" type="checkbox" checked /></label>
               <label class="row-between"><span class="hint">🔍 Dynamic Turn Zoom</span><input id="inp-dyn-zoom" type="checkbox" checked /></label>
-              <label class="row-between"><span class="hint">🔊 Engine Sound</span><input id="inp-sound-on" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">🔊 Vehicle / Train BGM Sound</span><input id="inp-sound-on" type="checkbox" checked /></label>
+              <select id="sel-bgm-mode" style="margin-top:6px">
+                <option value="auto">Auto (Train = Chug+Horn, Car = Engine)</option>
+                <option value="train">🚆 Train Track Rhythm + Horn</option>
+                <option value="car">🚗 Car Highway Engine</option>
+                <option value="flight">✈️ Airplane Jet Ambience</option>
+                <option value="off">🔇 Mute Audio</option>
+              </select>
             </div>
           </div>
 
           <!-- RIGHT TAB 3: SATELLITE + GRANULAR VIDHAN SABHA CONTROLS -->
           <div id="rp-layers" class="rtab-pane hidden">
             <div class="card card-gold">
+              <label class="lbl">☀️ Day / 🌙 Night Mode &amp; Headlights</label>
+              <div class="row" style="margin:6px 0">
+                <button type="button" class="seg-btn active" data-timeofday="day" style="flex:1;">☀️ Day Mode</button>
+                <button type="button" class="seg-btn" data-timeofday="night" style="flex:1;">🌙 Night + Lights</button>
+              </div>
+              <label class="row-between" style="margin-top:6px"><span class="hint">🖤 Jaunpur Border (Thin Black Line)</span><input id="chk-jaunpur-border" type="checkbox" checked /></label>
+            </div>
+
+            <div class="card">
               <label class="lbl">🛰️ Satellite Base Map</label>
               <select id="inp-map-style">
                 <option value="esri_hd" selected>🛰️ Esri Ultra-HD Satellite (Old App Crisp Look)</option>
@@ -321,6 +365,23 @@
           <!-- RIGHT TAB 4: BRAND (WITH NO LOGO / NO WATERMARK OPTION) + SUPABASE -->
           <div id="rp-brand" class="rtab-pane hidden">
             <div class="card card-gold">
+              <label class="lbl">📊 Top Route Bar &amp; Title (Draggable)</label>
+              <label class="row-between"><span class="hint">Show Top Route Progress Bar</span><input id="chk-hud-on" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">Show Title inside Bar</span><input id="chk-hud-title" type="checkbox" checked /></label>
+              <input id="inp-hud-title" type="text" placeholder="e.g. जौनपुर शाही पुल → मुंगरा बादशाहपुर" style="margin-top:4px" />
+              <div class="row-between" style="margin-top:6px">
+                <span class="hint">Title Color</span>
+                <input type="color" id="inp-hud-title-color" value="#facc15" style="width:30px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
+              </div>
+              <label class="slider-lbl">Title Font Size <strong id="val-hud-title-size">16px</strong><input id="inp-hud-title-size" type="range" min="12" max="26" step="1" value="16" /></label>
+              <div class="row" style="gap:10px;margin-top:4px">
+                <label class="row"><input id="chk-hud-time" type="checkbox" /><span class="hint">Time</span></label>
+                <label class="row"><input id="chk-hud-cost" type="checkbox" /><span class="hint">Cost ₹</span></label>
+                <label class="row"><input id="chk-hud-bg" type="checkbox" checked /><span class="hint">Dark BG</span></label>
+              </div>
+            </div>
+
+            <div class="card">
               <label class="lbl">⭕ Channel Logo &amp; Watermark</label>
               <select id="inp-logo-mode">
                 <option value="none">🚫 None (No Logo / No Watermark)</option>

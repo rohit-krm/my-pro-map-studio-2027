@@ -49,8 +49,9 @@ export function createSoundEngine() {
     if (!enabled || profile === 'off') { stopEngine(); return; }
     const ac = ensureLiveCtx();
     if (!ac) return;
+    if (running && curProfile === profile) return;
+    if (running) stopEngine();
     curProfile = profile;
-    if (running) return;
 
     engFilter = ac.createBiquadFilter();
     engFilter.type = 'lowpass';

@@ -1,5 +1,5 @@
 import { JAUNPUR_CONFIG } from './config.js';
-import { JAUNPUR_AC_GEOJSON, AC_HINDI_MAP, AC_PALETTE } from './jaunpurData.js';
+import { JAUNPUR_AC_GEOJSON, JAUNPUR_OUTER_BORDER_GEOJSON, AC_HINDI_MAP, AC_PALETTE } from './jaunpurData.js';
 import { vaultSet, vaultGet, vaultDel } from './vault.js';
 import { createGlbEngine } from './glbEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
@@ -49,23 +49,38 @@ const state = {
   supabaseReady: false,
   routeMode: 'road',
   trainCoaches: 5,
-  start: { ...JAUNPUR_CONFIG.defaultStart, mediaEl: null, pinSize: 1.0 },
-  end: { ...JAUNPUR_CONFIG.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '' },
+  start: { ...JAUNPUR_CONFIG.defaultStart, mediaEl: null, pinSize: 1.0, photoZoom: 1.0 },
+  end: { ...JAUNPUR_CONFIG.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 },
   hook: {
     enabled: true,
-    style: 'neon_pan',
+    style: 'neon_overview',
     titleOn: true,
     title: JAUNPUR_CONFIG.defaultHook,
     boxStyle: 'clean_float',
     grad: 'blue_gold',
+    customColorOn: false,
+    customColor: '#facc15',
     fontSize: 24,
     yPct: 7,
     autoFit: true,
     overviewZoom: 9.8,
     durSec: 3.8
   },
+  hud: {
+    enabled: true,
+    showTitle: true,
+    title: `${JAUNPUR_CONFIG.defaultStart.name} → ${JAUNPUR_CONFIG.defaultEnd.name}`,
+    titleColor: '#facc15',
+    titleFontSize: 16,
+    showTime: false,
+    showCost: false,
+    showBg: true,
+    yPct: 3
+  },
+  overlays: [],
   trip: {
     durationSec: 22,
+    speedKmh: 120,
     glideSec: 0.9,
     endHoldSec: 3.0,
     timeLabel: '1h 15m',
@@ -79,8 +94,11 @@ const state = {
     carOffsetPct: 62,
     physicsOn: true,
     dynamicZoom: true,
-    soundOn: true
+    soundOn: true,
+    bgmMode: 'auto'
   },
+  timeOfDay: 'day',
+  jaunpurBorderEnabled: true,
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
   brand: {
@@ -127,9 +145,23 @@ let smoothTilt = state.camera.driveTilt;
 let wheelSteer = 0;
 
 let lastLogoRect = null;
+let lastHudRect = null;
+let lastOverlayRects = [];
 let draggingLogo = false;
+let draggingHud = false;
+let draggingOverlayId = null;
+let isDirty = false;
+let pickStopIndex = -1;
+function markDirty() { isDirty = true; }
 let logicalW = 360;
 let logicalH = 640;
+
+window.addEventListener('beforeunload', (e) => {
+  if (!isDirty) return;
+  e.preventDefault();
+  e.returnValue = 'Changes you made may not be saved. Are you sure you want to leave?';
+  return e.returnValue;
+});
 
 const glbEngine = createGlbEngine({ onToast: (m, ms) => toast(m, ms) });
 const soundEngine = createSoundEngine();
@@ -305,6 +337,21 @@ function syncInputs() {
   $('inp-physics-on').checked = state.camera.physicsOn;
   $('inp-dyn-zoom').checked = state.camera.dynamicZoom;
   $('inp-sound-on').checked = state.camera.soundOn;
+  if ($('sel-bgm-mode')) $('sel-bgm-mode').value = state.camera.bgmMode || 'auto';
+  if ($('inp-start-pzoom')) { $('inp-start-pzoom').value = state.start.photoZoom || 1.0; $('val-start-pzoom').textContent = `${(state.start.photoZoom || 1.0).toFixed(1)}x`; }
+  if ($('inp-end-pzoom')) { $('inp-end-pzoom').value = state.end.photoZoom || 1.0; $('val-end-pzoom').textContent = `${(state.end.photoZoom || 1.0).toFixed(1)}x`; }
+  if ($('chk-jaunpur-border')) $('chk-jaunpur-border').checked = state.jaunpurBorderEnabled !== false;
+  if ($('chk-hook-custom-color')) $('chk-hook-custom-color').checked = Boolean(state.hook.customColorOn);
+  if ($('inp-hook-color')) $('inp-hook-color').value = state.hook.customColor || '#facc15';
+  if ($('chk-hud-on')) $('chk-hud-on').checked = state.hud.enabled !== false;
+  if ($('chk-hud-title')) $('chk-hud-title').checked = state.hud.showTitle !== false;
+  if ($('inp-hud-title')) $('inp-hud-title').value = state.hud.title || '';
+  if ($('inp-hud-title-color')) $('inp-hud-title-color').value = state.hud.titleColor || '#facc15';
+  if ($('inp-hud-title-size')) { $('inp-hud-title-size').value = state.hud.titleFontSize || 16; $('val-hud-title-size').textContent = `${state.hud.titleFontSize || 16}px`; }
+  if ($('chk-hud-time')) $('chk-hud-time').checked = Boolean(state.hud.showTime);
+  if ($('chk-hud-cost')) $('chk-hud-cost').checked = Boolean(state.hud.showCost);
+  if ($('chk-hud-bg')) $('chk-hud-bg').checked = state.hud.showBg !== false;
+  renderOverlaysList();
 
   $('inp-map-style').value = state.mapStyle;
   $('inp-builtin-ac').checked = state.builtinAcEnabled;
@@ -412,10 +459,45 @@ function ensureTrackLayers() {
   if (!map.getLayer('ms-rail-done-glow')) {
     map.addLayer({ id: 'ms-rail-done-glow', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#38bdf8', 'line-width': 3.0, 'line-opacity': 0.85 } });
   }
+  if (state.routeTable && state.routeTable.coords && map.getSource('ms-road-full')) {
+    map.getSource('ms-road-full').setData({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: state.routeTable.coords }
+    });
+  }
+  if (!map.getSource('ms-jaunpur-border-src')) {
+    map.addSource('ms-jaunpur-border-src', { type: 'geojson', data: JAUNPUR_OUTER_BORDER_GEOJSON });
+  }
+  if (!map.getLayer('ms-jaunpur-border-line')) {
+    map.addLayer({
+      id: 'ms-jaunpur-border-line',
+      type: 'line',
+      source: 'ms-jaunpur-border-src',
+      layout: {
+        visibility: state.jaunpurBorderEnabled ? 'visible' : 'none',
+        'line-join': 'round',
+        'line-cap': 'round'
+      },
+      paint: {
+        'line-color': '#000000',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 12, 2.2, 16, 3.0],
+        'line-opacity': 0.92
+      }
+    });
+  }
+}
+
+function updateJaunpurBorderVisibility() {
+  if (!map || !map.isStyleLoaded()) return;
+  if (!map.getLayer('ms-jaunpur-border-line')) ensureTrackLayers();
+  if (map.getLayer('ms-jaunpur-border-line')) {
+    map.setLayoutProperty('ms-jaunpur-border-line', 'visibility', state.jaunpurBorderEnabled ? 'visible' : 'none');
+  }
 }
 
 function setTrackModeVisibility(modeToShow, doneCoords = []) {
   if (!map || !map.isStyleLoaded()) return;
+  if (!map.getLayer('ms-rail-ballast')) ensureTrackLayers();
   const roadIds = ['ms-road-casing', 'ms-road-asphalt', 'ms-road-dash', 'ms-road-done-line'];
   const railIds = ['ms-rail-ballast', 'ms-rail-ties', 'ms-rail-steel-outer', 'ms-rail-steel-inner', 'ms-rail-done-glow'];
   roadIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'road' ? 'visible' : 'none'); });
@@ -445,7 +527,14 @@ async function rebuildRoute() {
   smoothZoom = state.camera.driveZoom;
   smoothTilt = state.camera.driveTilt;
   renderFrame(curSec, true, 0.033);
-  toast(`✓ Ultra-Smooth Route Ready (${Math.round(state.routeTable.totalKm)} km)`);
+  if ($('val-route-dist')) $('val-route-dist').textContent = `${state.routeTable.totalKm.toFixed(1)} km`;
+  if (state.routeTable.totalKm > 0 && state.trip.durationSec > 0) {
+    const kmh = Math.max(15, Math.min(600, Math.round((state.routeTable.totalKm / state.trip.durationSec) * 3600 / 25)));
+    state.trip.speedKmh = kmh;
+    if ($('inp-veh-speed')) $('inp-veh-speed').value = kmh;
+    if ($('val-veh-speed')) $('val-veh-speed').textContent = `${kmh} km/h`;
+  }
+  toast(`✓ Ultra-Smooth Route Ready (${state.routeTable.totalKm.toFixed(1)} km)`);
 }
 
 function resizeCanvas() {
@@ -757,22 +846,55 @@ $('btn-save-brand').addEventListener('click', async () => {
 
 const previewFrame = $('preview-frame');
 previewFrame.addEventListener('pointerdown', (e) => {
-  if (pickTarget || !lastLogoRect || state.brand.mode === 'none') return;
+  if (pickTarget) return;
   const r = previewFrame.getBoundingClientRect();
   const mx = ((e.clientX - r.left) / r.width) * logicalW;
   const my = ((e.clientY - r.top) / r.height) * logicalH;
-  if (mx >= lastLogoRect.x - 8 && mx <= lastLogoRect.x + lastLogoRect.w + 8 && my >= lastLogoRect.y - 8 && my <= lastLogoRect.y + lastLogoRect.h + 8) {
+
+  // 1. Custom Timeline Overlays
+  for (let i = lastOverlayRects.length - 1; i >= 0; i--) {
+    const o = lastOverlayRects[i];
+    if (mx >= o.x - 8 && mx <= o.x + o.w + 8 && my >= o.y - 8 && my <= o.y + o.h + 8) {
+      draggingOverlayId = o.id; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
+  // 2. Circle Logo
+  if (lastLogoRect && state.brand.mode !== 'none' &&
+      mx >= lastLogoRect.x - 8 && mx <= lastLogoRect.x + lastLogoRect.w + 8 &&
+      my >= lastLogoRect.y - 8 && my <= lastLogoRect.y + lastLogoRect.h + 8) {
     draggingLogo = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+    return;
+  }
+  // 3. Top Route Progress HUD
+  if (lastHudRect && state.hud.enabled !== false &&
+      mx >= lastHudRect.x && mx <= lastHudRect.x + lastHudRect.w &&
+      my >= lastHudRect.y && my <= lastHudRect.y + lastHudRect.h) {
+    draggingHud = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
   }
 }, true);
 previewFrame.addEventListener('pointermove', (e) => {
-  if (!draggingLogo) return;
+  if (!draggingLogo && !draggingHud && !draggingOverlayId) return;
   const r = previewFrame.getBoundingClientRect();
-  state.brand.xPct = Math.max(8, Math.min(92, ((e.clientX - r.left) / r.width) * 100));
-  state.brand.yPct = Math.max(6, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
-  renderFrame(curSec, true, 0.033);
+  const xPct = Math.max(5, Math.min(95, ((e.clientX - r.left) / r.width) * 100));
+  const yPct = Math.max(2, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
+  if (draggingOverlayId) {
+    const ov = state.overlays.find((o) => o.id === draggingOverlayId);
+    if (ov) { ov.xPct = xPct; ov.yPct = yPct; markDirty(); renderFrame(curSec, true, 0.033); }
+  } else if (draggingLogo) {
+    state.brand.xPct = xPct;
+    state.brand.yPct = yPct;
+    markDirty();
+    renderFrame(curSec, true, 0.033);
+  } else if (draggingHud) {
+    state.hud.yPct = Math.max(1, Math.min(82, yPct));
+    markDirty();
+    renderFrame(curSec, true, 0.033);
+  }
 });
-previewFrame.addEventListener('pointerup', () => { draggingLogo = false; });
+previewFrame.addEventListener('pointerup', () => {
+  draggingLogo = false; draggingHud = false; draggingOverlayId = null;
+});
 
 function renderLayerManager() {
   const wrap = $('geo-slots-list'); wrap.innerHTML = '';
@@ -927,17 +1049,24 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     const sPt = map.project([state.start.lng, state.start.lat]);
     const ePt = map.project([state.end.lng, state.end.lat]);
 
-    drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, '#00f0ff', w, h);
-    drawRadarPin(ctx, sPt.x, sPt.y, 22 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, easeOutBack(Math.min(1, s / 0.38)), s, '', w);
+    drawNightAtmosphere(ctx, w, h, state.timeOfDay === 'night');
+    const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, '#00f0ff', w, h);
+    if (tip && traceProg > 0.02 && traceProg < 0.99) {
+      drawMiniHookVehicle(ctx, tip, state.routeMode);
+    }
+    drawRadarPin(ctx, sPt.x, sPt.y, 20 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, easeOutBack(Math.min(1, s / 0.25)), s, '', w, { photoZoom: state.start.photoZoom });
     if (endPop > 0.01) {
-      drawRadarPin(ctx, ePt.x, ePt.y, 24 * state.end.pinSize, state.end.name, '#facc15', state.end.mediaEl, endPop, s, state.end.bigText, w);
+      drawRadarPin(ctx, ePt.x, ePt.y, 22 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, endPop, s, state.end.bigText, w, { photoZoom: state.end.photoZoom });
     }
     if (state.hook.titleOn) {
       drawHookTitle(ctx, w, h, state.hook.title, {
-        gradKey: state.hook.grad, fontSize: state.hook.fontSize,
-        boxStyle: state.hook.boxStyle, yPct: state.hook.yPct, alpha: Math.min(1, s / 0.3)
+        gradKey: state.hook.grad,
+        customColor: state.hook.customColorOn ? state.hook.customColor : '',
+        fontSize: state.hook.fontSize,
+        boxStyle: state.hook.boxStyle, yPct: state.hook.yPct, alpha: Math.min(1, s / 0.25)
       });
     }
+    lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
     lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
     return;
   }
@@ -966,7 +1095,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility(state.routeMode === 'train' ? 'train' : 'none', []);
     if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, '#00f0ff', w, h);
     const sPt = map.project([state.start.lng, state.start.lat]);
-    drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w);
+    drawNightAtmosphere(ctx, w, h, state.timeOfDay === 'night');
+    drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w, { photoZoom: state.start.photoZoom });
+    lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
     lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
     return;
   }
@@ -1013,6 +1144,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
   doneCoords.push([pose.lng, pose.lat]);
+  const isNight = state.timeOfDay === 'night';
+  drawNightAtmosphere(ctx, w, h, isNight);
+
   if (state.routeMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
   } else if (state.routeMode === 'train') {
@@ -1049,21 +1183,28 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
   }
 
-  // Stops & Promo Billboards
-  if (state.stopsVisible) {
+  // Stops & Promo Billboards: Appear immediately on entering viewport; COMPLETELY HIDDEN on Final Review!
+  if (state.stopsVisible && !isEnd) {
     state.stops.forEach((st) => {
       if (st.enabled === false) return;
       const p = map.project([st.lng, st.lat]);
-      if (p.x < -30 || p.x > w + 30 || p.y < 65 || p.y > h + 20) return;
-      if (st.isPromo) drawPromoBillboard(ctx, p.x, p.y, st.name, accent);
-      else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, km >= (st.km || 0));
+      if (p.x < -35 || p.x > w + 35 || p.y < 12 || p.y > h + 28) return;
+      const topFade = Math.min(1, Math.max(0.18, (p.y - 12) / 52));
+      if (st.isPromo) drawPromoBillboard(ctx, p.x, p.y, st.name, accent, topFade);
+      else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, km >= (st.km || 0), topFade);
     });
   }
 
-  // End Radar Pin
+  // Start Pin (visible near start AND super-bold creative on Final Review!)
+  const sPt3 = map.project([state.start.lng, state.start.lat]);
+  if ((isEnd || km < 3.5) && sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
+    drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
+  }
+
+  // End Radar Pin (super-bold creative on Final Review!)
   const ePt = map.project([state.end.lng, state.end.lat]);
   if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
-    drawRadarPin(ctx, ePt.x, ePt.y, 17 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.1 : 0.85, s, state.end.bigText, w);
+    drawRadarPin(ctx, ePt.x, ePt.y, 17 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.2 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
   }
 
   // Vehicle with Exact Old-App Exponential Steering Smoothing (1 - exp(-7.5 * dt))
@@ -1114,26 +1255,27 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
           ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
           : smoothAngle;
-        drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.86, c === 0);
+        drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.88, c === 0, isNight);
       }
     } else if (state.routeMode === 'flight') {
       drawAirplane(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, Math.sin(distFrac * Math.PI));
     } else {
-      drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, smoothTilt, braking, wheelSteer);
+      drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, smoothTilt, braking, wheelSteer, isNight);
     }
 
     if (state.acBadgeEnabled && state.activeZoneName) drawActiveZoneBadge(ctx, w, state.activeZoneName);
     if (playing && state.camera.soundOn && !exporting) {
       try {
         soundEngine.updateLive(
-          state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car',
+          (state.camera.bgmMode && state.camera.bgmMode !== 'auto') ? state.camera.bgmMode : (state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car'),
           speedFactor, s, dtHint, false
         );
       } catch {}
     }
   }
 
-  drawLiveHud(ctx, w, km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, distFrac, state.routeMode, accent);
+  lastHudRect = drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, state.trip.cost, distFrac, state.routeMode, state.hud);
+  lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
   lastLogoRect = drawDraggableCircleLogo(ctx, w, h, state.brand, state.brandLogoImg);
 
   if (isEnd) {
@@ -1359,7 +1501,18 @@ $('inp-hook-zoom').addEventListener('input', (e) => {
   renderFrame(curSec, true, 0.033);
 });
 $('inp-hook-dur').addEventListener('input', (e) => { state.hook.durSec = Number(e.target.value); $('val-hook-dur').textContent = `${state.hook.durSec.toFixed(1)}s`; renderKeyframes(); renderFrame(curSec, true, 0.033); });
-$('inp-trip-dur').addEventListener('input', (e) => { state.trip.durationSec = Number(e.target.value); $('val-trip-dur').textContent = `${state.trip.durationSec}s`; refreshSpeedProfile(); renderKeyframes(); renderFrame(curSec, true, 0.033); });
+$('inp-trip-dur').addEventListener('input', (e) => {
+  state.trip.durationSec = Number(e.target.value);
+  $('val-trip-dur').textContent = `${state.trip.durationSec}s`;
+  if (state.routeTable && state.routeTable.totalKm > 0) {
+    const kmh = Math.max(15, Math.min(600, Math.round((state.routeTable.totalKm / state.trip.durationSec) * 3600 / 25)));
+    state.trip.speedKmh = kmh;
+    if ($('inp-veh-speed')) $('inp-veh-speed').value = kmh;
+    if ($('val-veh-speed')) $('val-veh-speed').textContent = `${kmh} km/h`;
+  }
+  markDirty();
+  refreshSpeedProfile(); renderKeyframes(); renderFrame(curSec, true, 0.033);
+});
 $('inp-time-label').addEventListener('input', (e) => { state.trip.timeLabel = e.target.value; renderFrame(curSec, true, 0.033); });
 $('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.target.value) || 0; renderFrame(curSec, true, 0.033); });
 $('inp-cta').addEventListener('input', (e) => { state.trip.cta = e.target.value; renderFrame(curSec, true, 0.033); });
@@ -1411,3 +1564,196 @@ document.querySelectorAll('[data-rtab]').forEach((btn) => {
 });
 
 checkAuthOnBoot();
+
+
+// ==============================================================================
+// V6: CUSTOM TIMELINE OVERLAYS, PHOTO ZOOM, SPEED<->DURATION, DAY/NIGHT, BORDER, HUD
+// ==============================================================================
+function renderOverlaysList() {
+  const el = $('overlays-list');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!state.overlays.length) {
+    el.innerHTML = '<div class="hint" style="opacity:0.75;padding:6px">Abhi koi custom overlay nahi hai. Upar se + Counter ya + Text add karein!</div>';
+    return;
+  }
+  state.overlays.forEach((ov, idx) => {
+    const div = document.createElement('div');
+    div.className = 'stop-card';
+    const isCounter = ov.type === 'counter';
+    div.innerHTML = `
+      <div class="stop-head">
+        <label class="row" style="font-size:11px;gap:5px"><input type="checkbox" ${ov.enabled !== false ? 'checked' : ''} data-k="enabled" /> ${isCounter ? '🔢 Animated Counter' : '📝 Custom Text'}</label>
+        <button class="btn-xs btn-danger" data-act="del">✕</button>
+      </div>
+      ${isCounter ? `
+        <div class="row" style="margin-top:4px;gap:4px">
+          <input type="text" data-k="prefix" value="${ov.prefix || ''}" placeholder="Prefix (₹)" />
+          <input type="text" data-k="suffix" value="${ov.suffix || ''}" placeholder="Suffix (km)" />
+        </div>
+        <div class="row" style="margin-top:4px;gap:4px">
+          <input type="number" data-k="startVal" value="${ov.startVal ?? 0}" placeholder="Start Val" />
+          <input type="number" data-k="endVal" value="${ov.endVal ?? 100}" placeholder="End Val" />
+        </div>
+      ` : `
+        <input type="text" data-k="text" value="${ov.text || ''}" placeholder="Enter display text..." style="margin-top:4px" />
+      `}
+      <div class="row" style="margin-top:4px;gap:4px">
+        <input type="number" step="0.5" data-k="startSec" value="${ov.startSec ?? 0}" placeholder="Start (s)" title="Start Time (s)" />
+        <input type="number" step="0.5" data-k="endSec" value="${ov.endSec ?? 25}" placeholder="End (s)" title="End Time (s)" />
+      </div>
+      <div class="row-between" style="margin-top:6px">
+        <label class="row" style="gap:4px"><input type="checkbox" ${ov.showBg !== false ? 'checked' : ''} data-k="showBg" /><span class="hint">BG Pill</span></label>
+        <div class="row" style="gap:6px;align-items:center">
+          <input type="color" data-k="color" value="${ov.color || '#facc15'}" style="width:24px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
+          <input type="range" data-k="fontSize" min="12" max="42" value="${ov.fontSize || 20}" style="width:68px" title="Font Size" />
+        </div>
+      </div>
+      <div class="hint" style="margin-top:4px;opacity:0.7">✋ Preview screen par drag karke position set karein</div>
+    `;
+    div.querySelector('[data-act="del"]').addEventListener('click', () => {
+      state.overlays.splice(idx, 1);
+      markDirty();
+      renderOverlaysList();
+      renderFrame(curSec, true, 0.033);
+    });
+    div.querySelectorAll('[data-k]').forEach((inp) => {
+      const k = inp.dataset.k;
+      const evt = inp.type === 'checkbox' ? 'change' : 'input';
+      inp.addEventListener(evt, (e) => {
+        if (inp.type === 'checkbox') ov[k] = e.target.checked;
+        else if (inp.type === 'number' || inp.type === 'range') ov[k] = parseFloat(e.target.value) || 0;
+        else ov[k] = e.target.value;
+        markDirty();
+        renderFrame(curSec, true, 0.033);
+      });
+    });
+    el.appendChild(div);
+  });
+}
+
+$('btn-add-ov-counter')?.addEventListener('click', () => {
+  const total = Math.round(getTotalSec());
+  state.overlays.push({
+    id: `ov_${Date.now()}`,
+    type: 'counter',
+    enabled: true,
+    prefix: '₹',
+    suffix: '',
+    startVal: 0,
+    endVal: state.trip.cost || 180,
+    decimals: 0,
+    startSec: Math.round(curSec * 10) / 10,
+    endSec: Math.max(Math.round(curSec) + 5, total),
+    xPct: 50,
+    yPct: 24,
+    color: '#facc15',
+    fontSize: 22,
+    showBg: true
+  });
+  markDirty();
+  renderOverlaysList();
+  renderFrame(curSec, true, 0.033);
+  toast('✓ Counter added! Drag on preview to position.');
+});
+
+$('btn-add-ov-text')?.addEventListener('click', () => {
+  const total = Math.round(getTotalSec());
+  state.overlays.push({
+    id: `ov_${Date.now()}`,
+    type: 'text',
+    enabled: true,
+    text: 'जौनपुर की लाइफ स्पेशल',
+    startSec: Math.round(curSec * 10) / 10,
+    endSec: Math.max(Math.round(curSec) + 5, total),
+    xPct: 50,
+    yPct: 30,
+    color: '#38bdf8',
+    fontSize: 20,
+    showBg: true
+  });
+  markDirty();
+  renderOverlaysList();
+  renderFrame(curSec, true, 0.033);
+  toast('✓ Text overlay added! Drag on preview to position.');
+});
+
+$('inp-start-pzoom')?.addEventListener('input', (e) => {
+  state.start.photoZoom = parseFloat(e.target.value) || 1.0;
+  $('val-start-pzoom').textContent = `${state.start.photoZoom.toFixed(1)}x`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-end-pzoom')?.addEventListener('input', (e) => {
+  state.end.photoZoom = parseFloat(e.target.value) || 1.0;
+  $('val-end-pzoom').textContent = `${state.end.photoZoom.toFixed(1)}x`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('inp-veh-speed')?.addEventListener('input', (e) => {
+  const spd = parseFloat(e.target.value) || 120;
+  state.trip.speedKmh = spd;
+  $('val-veh-speed').textContent = `${Math.round(spd)} km/h`;
+  if (state.routeTable && state.routeTable.totalKm > 0) {
+    const dur = Math.max(5, Math.min(300, Math.round((state.routeTable.totalKm / spd) * 3600 / 25)));
+    state.trip.durationSec = dur;
+    $('inp-trip-dur').value = dur;
+    $('val-trip-dur').textContent = `${dur}s`;
+    refreshSpeedProfile();
+  }
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('chk-hook-custom-color')?.addEventListener('change', (e) => {
+  state.hook.customColorOn = e.target.checked;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-hook-color')?.addEventListener('input', (e) => {
+  state.hook.customColor = e.target.value;
+  state.hook.customColorOn = true;
+  if ($('chk-hook-custom-color')) $('chk-hook-custom-color').checked = true;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('sel-bgm-mode')?.addEventListener('change', (e) => {
+  state.camera.bgmMode = e.target.value;
+  state.camera.soundOn = e.target.value !== 'off';
+  if ($('inp-sound-on')) $('inp-sound-on').checked = state.camera.soundOn;
+  markDirty();
+});
+
+document.querySelectorAll('[data-timeofday]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-timeofday]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.timeOfDay = btn.dataset.timeofday;
+    markDirty();
+    renderFrame(curSec, true, 0.033);
+    toast(state.timeOfDay === 'night' ? '🌙 Night Mode + Headlights ON!' : '☀️ Day Mode ON!');
+  });
+});
+
+$('chk-jaunpur-border')?.addEventListener('change', (e) => {
+  state.jaunpurBorderEnabled = e.target.checked;
+  updateJaunpurBorderVisibility();
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+$('chk-hud-on')?.addEventListener('change', (e) => { state.hud.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-hud-title')?.addEventListener('change', (e) => { state.hud.showTitle = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-hud-title')?.addEventListener('input', (e) => { state.hud.title = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-hud-title-color')?.addEventListener('input', (e) => { state.hud.titleColor = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-hud-title-size')?.addEventListener('input', (e) => {
+  state.hud.titleFontSize = parseInt(e.target.value, 10) || 16;
+  $('val-hud-title-size').textContent = `${state.hud.titleFontSize}px`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-hud-time')?.addEventListener('change', (e) => { state.hud.showTime = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-hud-cost')?.addEventListener('change', (e) => { state.hud.showCost = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-hud-bg')?.addEventListener('change', (e) => { state.hud.showBg = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
