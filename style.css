@@ -1208,3 +1208,102 @@ input[type="range"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+   SPRINT 7: COMPACT MY JOURNEYS TABLE (Bulk Delete, Priority, Filter)
+   ============================================================================ */
+.journeys-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.journeys-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: rgba(9, 15, 30, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.journeys-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 680px;
+}
+
+.journeys-table th {
+  text-align: left;
+  padding: 9px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.95);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.journeys-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(30, 41, 59, 0.65);
+  color: #e2e8f0;
+  vertical-align: middle;
+}
+
+.journeys-table tbody tr:hover {
+  background: rgba(56, 189, 248, 0.07);
+}
+
+.journeys-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.jt-name {
+  font-weight: 700;
+  color: #f8fafc;
+  font-size: 12.5px;
+}
+
+.jt-route {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.prio-pill {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.prio-high {
+  background: rgba(250, 204, 21, 0.16);
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+.prio-normal {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.prio-low {
+  background: rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.jt-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}

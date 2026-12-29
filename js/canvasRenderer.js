@@ -1201,10 +1201,12 @@ export function drawActiveZoneBadge(ctx, w, zoneName) {
 }
 
 export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaText, alpha = 1, summaryCfg = {}) {
-  if (alpha <= 0.01) return;
+  if (alpha <= 0.01) return null;
   ctx.save();
   ctx.globalAlpha = alpha;
-  const bw = w - 28, bh = 74, bx = 14, by = h - bh - 18;
+  const bw = w - 28, bh = 74, bx = 14;
+  const rawY = Number.isFinite(Number(summaryCfg?.yPct)) ? (Number(summaryCfg.yPct) / 100) * h : (h - bh - 18);
+  const by = Math.max(8, Math.min(h - bh - 8, rawY));
   ctx.fillStyle = 'rgba(7, 13, 28, 0.9)';
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
   ctx.lineWidth = 1.5;
@@ -1232,6 +1234,7 @@ export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaT
   ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif';
   ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, stats ? (by + 53) : (by + 40), bw - 20);
   ctx.restore();
+  return { x: bx, y: by, w: bw, h: bh };
 }
 
 

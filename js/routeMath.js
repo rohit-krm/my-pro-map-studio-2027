@@ -34,7 +34,7 @@ export function parseGoogleCoords(str) {
 export function smoothRoadCoords(raw, mode = 'road') {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
   const isTrain = mode === 'train';
-  const minStepKm = isTrain ? 0.22 : 0.11;
+  const minStepKm = isTrain ? 0.22 : 0.16;
   const passes = isTrain ? 5 : 4;
   const maxPts = isTrain ? 5600 : 4800;
 

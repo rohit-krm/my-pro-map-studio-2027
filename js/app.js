@@ -128,7 +128,7 @@ const state = {
   costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
   kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
-  outro: { style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showKm: true, showTime: true, showCost: true, customSummary: '' },
+  outro: { style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showKm: true, showTime: true, showCost: true, customSummary: '', yPct: 84 },
   shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
@@ -177,6 +177,8 @@ let wheelSteer = 0;
 
 let lastLogoRect = null;
 let lastHudRect = null;
+let lastOutroRect = null;
+let draggingOutro = false;
 let lastOverlayRects = [];
 let lastPipRects = [];
 let draggingPipId = null;
@@ -771,6 +773,19 @@ async function rebuildRoute() {
   state.legSegments = segs;
   const coords = allCoords;
   state.routeTable = buildRouteTable(coords);
+  // Sprint 7: Always snap every stop (AI or saved) onto the exact highway line!
+  if (Array.isArray(state.stops) && state.stops.length && state.routeTable) {
+    state.stops.forEach((st) => {
+      if (!Number.isFinite(Number(st.lat)) || !Number.isFinite(Number(st.lng))) return;
+      const snappedKm = findNearestKmOnRoute(state.routeTable, Number(st.lat), Number(st.lng));
+      const snappedPt = sampleAtKm(state.routeTable, snappedKm);
+      st.km = snappedKm;
+      if (snappedPt) {
+        st.lat = snappedPt.lat;
+        st.lng = snappedPt.lng;
+      }
+    });
+  }
   setRouteReadyUI(true);
   refreshSpeedProfile();
   if (state.hook.autoFit) {
@@ -1189,10 +1204,17 @@ previewFrame.addEventListener('pointerdown', (e) => {
       mx >= lastHudRect.x && mx <= lastHudRect.x + lastHudRect.w &&
       my >= lastHudRect.y && my <= lastHudRect.y + lastHudRect.h) {
     draggingHud = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+    return;
+  }
+  // 4. Outro Ending CTA / Summary Card
+  if (lastOutroRect &&
+      mx >= lastOutroRect.x && mx <= lastOutroRect.x + lastOutroRect.w &&
+      my >= lastOutroRect.y && my <= lastOutroRect.y + lastOutroRect.h) {
+    draggingOutro = true; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
   }
 }, true);
 previewFrame.addEventListener('pointermove', (e) => {
-  if (!draggingClock && !draggingCost && !draggingKm && !draggingHud && !draggingOverlayId && !draggingPipId) return;
+  if (!draggingClock && !draggingCost && !draggingKm && !draggingHud && !draggingOutro && !draggingOverlayId && !draggingPipId) return;
   const r = previewFrame.getBoundingClientRect();
   const xPct = Math.max(5, Math.min(95, ((e.clientX - r.left) / r.width) * 100));
   const yPct = Math.max(2, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
@@ -1217,10 +1239,14 @@ previewFrame.addEventListener('pointermove', (e) => {
     state.hud.yPct = Math.max(1, Math.min(82, yPct));
     markDirty();
     renderFrame(curSec, true, 0.033);
+  } else if (draggingOutro) {
+    state.outro.yPct = Math.max(6, Math.min(88, Number(yPct.toFixed(1))));
+    markDirty();
+    renderFrame(curSec, true, 0.033);
   }
 });
 previewFrame.addEventListener('pointerup', () => {
-  draggingClock = false; draggingCost = false; draggingKm = false; draggingHud = false; draggingOverlayId = null; draggingPipId = null;
+  draggingClock = false; draggingCost = false; draggingKm = false; draggingHud = false; draggingOutro = false; draggingOverlayId = null; draggingPipId = null;
 });
 let openStopIdx = -1;
 function renderStopsList() {
@@ -1530,7 +1556,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const braking = !isEnd && (speedFactor < 0.70 || Boolean(orbitShop));
 
   const kZoom = 1 - Math.exp(-1.8 * dtHint);
-  const kBear = 1 - Math.exp(-0.95 * dtHint);
+  const kBear = 1 - Math.exp(-0.75 * dtHint);
 
   let activeBearing = smoothBearing;
   const outroElapsed = isEnd ? Math.max(0, rawDriveSec - totalDriveWithOrbits) : 0;
@@ -1642,12 +1668,17 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     if (instant) {
       smoothBearing = targetBearing;
     } else {
-      const desiredBear = lerpAngle(smoothBearing, targetBearing, kBear);
-      let deltaBear = ((desiredBear - smoothBearing + 540) % 360) - 180;
-      const maxDeltaDeg = 32 * Math.max(0.008, dtHint);
-      if (deltaBear > maxDeltaDeg) deltaBear = maxDeltaDeg;
-      else if (deltaBear < -maxDeltaDeg) deltaBear = -maxDeltaDeg;
-      smoothBearing = (smoothBearing + deltaBear + 360) % 360;
+      // Sprint 7: 12° Deadzone — camera stays rock-solid on gentle bends, glides smoothly on real turns!
+      const rawDiff = ((targetBearing - smoothBearing + 540) % 360) - 180;
+      if (Math.abs(rawDiff) > 12) {
+        const excessTarget = (smoothBearing + (rawDiff - Math.sign(rawDiff) * 12) + 360) % 360;
+        const desiredBear = lerpAngle(smoothBearing, excessTarget, kBear);
+        let deltaBear = ((desiredBear - smoothBearing + 540) % 360) - 180;
+        const maxDeltaDeg = 32 * Math.max(0.008, dtHint);
+        if (deltaBear > maxDeltaDeg) deltaBear = maxDeltaDeg;
+        else if (deltaBear < -maxDeltaDeg) deltaBear = -maxDeltaDeg;
+        smoothBearing = (smoothBearing + deltaBear + 360) % 360;
+      }
     }
 
     const kfCam = sampleCameraKeyframe(s, smoothZoom, smoothTilt, smoothBearing);
@@ -1678,7 +1709,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       wheelSteer = wheelSteer * 0.7 + diff * 0.3;
-      smoothAngle += diff * (1 - Math.exp(-4.2 * dtHint));
+      smoothAngle += diff * (1 - Math.exp(-11 * dtHint));
     }
   }
 
@@ -1913,6 +1944,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
   }
   lastHudRect = hideForPromo ? null : drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud, hudMilestones);
+  if (!isEnd) lastOutroRect = null;
   if (!isEnd && !hideForPromo) {
     lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
     lastCostRect = drawStatChip(ctx, w, h, '💰', `₹${Math.round(legState.liveCost)}`, state.costChip, '#facc15');
@@ -1927,7 +1959,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   if (isEnd) {
     const totalJourneyMins = computeStageClockSchedule().reduce((a, sc) => a + (sc.realMins || 0), 0);
     const endingTimeLabel = totalJourneyMins > 0 ? formatMinutesHuman(totalJourneyMins) : state.trip.timeLabel;
-    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, endingTimeLabel, legState.totalCost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5), state.outro);
+    lastOutroRect = drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, endingTimeLabel, legState.totalCost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5), state.outro);
   }
 }
 
@@ -3299,6 +3331,7 @@ async function autoSaveCurrentJourney() {
     if (r.ok && d.ok && d.route?.id) {
       state.journeyId = d.route.id;
       isDirty = false;
+      invalidateJourneysCache();
       setAutosavePill('☁️ Auto-Saved', false);
       if ($('lbl-autosave')) $('lbl-autosave').title = 'Synced with Supabase';
     } else {
@@ -3315,40 +3348,120 @@ async function autoSaveCurrentJourney() {
   }
 }
 
-async function loadHomeJourneys() {
-  const grid = $('home-journeys-grid');
-  if (!grid) return;
-  grid.innerHTML = '<div class="hint" style="padding:16px;">⏳ Loading your journeys...</div>';
-  if ($('lbl-home-cloud')) $('lbl-home-cloud').textContent = state.supabaseReady ? '☁️ Supabase Connected' : '💾 Local Mode';
-  let list = [];
-  if (state.supabaseReady) {
-    try {
-      const r = await fetch(`/api/routes?channel=${encodeURIComponent(state.channel || 'jaunpur')}`, { credentials: 'include' });
-      const d = await r.json();
-      if (d.ok && Array.isArray(d.routes)) list = d.routes;
-    } catch {}
-  }
+const journeysCache = new Map(); // channel -> array of route records
+const selectedJourneyIds = new Set();
+
+function invalidateJourneysCache(ch = state.channel || 'jaunpur') {
+  journeysCache.delete(ch);
+}
+
+function updateBulkDeleteBtn() {
+  const btn = $('btn-home-bulk-del');
+  if (!btn) return;
+  const n = selectedJourneyIds.size;
+  btn.textContent = `🗑 Delete Selected (${n})`;
+  btn.classList.toggle('hidden', n === 0);
+}
+
+function renderHomeJourneysTable(rawList) {
+  const wrap = $('home-journeys-grid');
+  if (!wrap) return;
+  const filterPrio = $('sel-home-priority')?.value || 'all';
+  const q = ($('inp-home-search')?.value || '').trim().toLowerCase();
+
+  const list = (rawList || []).filter((rt) => {
+    const pr = rt?.summary_meta?.priority || 'normal';
+    if (filterPrio !== 'all' && pr !== filterPrio) return false;
+    if (q) {
+      const hay = `${rt.name || ''} ${rt?.summary_meta?.startName || ''} ${rt?.summary_meta?.endName || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
   if (!list.length) {
-    grid.innerHTML = '<div class="hint" style="padding:18px;grid-column:1/-1;text-align:center;">Abhi koi saved journey nahi hai — upar <strong>➕ Create New Journey</strong> par click karein!</div>';
+    wrap.innerHTML = '<div class="hint" style="padding:18px;text-align:center;">Koi matching journey nahi mili — upar <strong>➕ Create New Journey</strong> par click karein!</div>';
+    updateBulkDeleteBtn();
     return;
   }
-  grid.innerHTML = '';
+
+  const allChecked = list.length > 0 && list.every((rt) => selectedJourneyIds.has(rt.id));
+  const prioMeta = {
+    high: { cls: 'prio-high', label: '★ High', next: 'normal' },
+    normal: { cls: 'prio-normal', label: '● Normal', next: 'low' },
+    low: { cls: 'prio-low', label: '○ Low', next: 'high' }
+  };
+
+  wrap.innerHTML = `
+    <table class="journeys-table">
+      <thead>
+        <tr>
+          <th style="width:32px;"><input type="checkbox" id="chk-home-select-all" ${allChecked ? 'checked' : ''} title="Select All" /></th>
+          <th style="width:92px;">Priority</th>
+          <th>Journey Name &amp; Route</th>
+          <th style="width:125px;">Stages &amp; ₹ Cost</th>
+          <th style="width:118px;">Updated</th>
+          <th style="width:150px;">Actions</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  `;
+
+  const tbody = wrap.querySelector('tbody');
+  wrap.querySelector('#chk-home-select-all')?.addEventListener('change', (e) => {
+    if (e.target.checked) list.forEach((rt) => selectedJourneyIds.add(rt.id));
+    else list.forEach((rt) => selectedJourneyIds.delete(rt.id));
+    renderHomeJourneysTable(rawList);
+    updateBulkDeleteBtn();
+  });
+
   list.forEach((rt) => {
     const meta = rt.summary_meta || {};
-    const card = document.createElement('div');
-    card.className = 'journey-card';
+    const pr = prioMeta[meta.priority] ? meta.priority : 'normal';
+    const pm = prioMeta[pr];
     const dt = rt.updated_at ? new Date(rt.updated_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-    card.innerHTML = `
-      <div class="journey-title">🗺️ ${rt.name || 'Untitled Journey'}</div>
-      <div class="journey-meta">${meta.startName || 'Start'} → ${meta.endName || 'End'} • ${meta.stages || 1} Stage(s) • ₹${meta.totalCost || 0}</div>
-      <div class="journey-meta" style="opacity:0.7;">Updated: ${dt}</div>
-      <div class="journey-actions">
-        <button type="button" class="btn-primary" data-act="open" style="flex:1;padding:6px 10px;font-size:12px;">▶ Open</button>
-        <button type="button" class="btn-xs" data-act="rename" title="Rename">✏️ Rename</button>
-        <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete">🗑</button>
-      </div>
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input type="checkbox" data-act="sel" ${selectedJourneyIds.has(rt.id) ? 'checked' : ''} /></td>
+      <td><button type="button" class="prio-pill ${pm.cls}" data-act="prio" title="Click to cycle Priority">${pm.label}</button></td>
+      <td>
+        <div class="jt-name">${rt.name || 'Untitled Journey'}</div>
+        <div class="jt-route">${meta.startName || 'Start'} → ${meta.endName || 'End'}</div>
+      </td>
+      <td>${meta.stages || 1} Stage(s) • ₹${Math.round(meta.totalCost || 0)}</td>
+      <td style="font-size:11px;color:#94a3b8;">${dt}</td>
+      <td>
+        <div class="jt-actions">
+          <button type="button" class="btn-primary" data-act="open" style="width:auto;padding:4px 10px;font-size:11px;">▶ Open</button>
+          <button type="button" class="btn-xs" data-act="rename" title="Rename">✏️</button>
+          <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete">🗑</button>
+        </div>
+      </td>
     `;
-    card.querySelector('[data-act="open"]').addEventListener('click', async () => {
+
+    tr.querySelector('[data-act="sel"]').addEventListener('change', (e) => {
+      if (e.target.checked) selectedJourneyIds.add(rt.id);
+      else selectedJourneyIds.delete(rt.id);
+      updateBulkDeleteBtn();
+    });
+
+    tr.querySelector('[data-act="prio"]').addEventListener('click', async () => {
+      const nextPrio = pm.next;
+      rt.summary_meta = { ...(rt.summary_meta || {}), priority: nextPrio };
+      renderHomeJourneysTable(rawList);
+      if (state.supabaseReady) {
+        try {
+          await fetch('/api/routes', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+            body: JSON.stringify({ id: rt.id, channel: state.channel || 'jaunpur', name: rt.name, summary_meta: rt.summary_meta, payload: rt.payload || {} })
+          });
+        } catch {}
+      }
+      toast(`Priority: ${prioMeta[nextPrio].label}`);
+    });
+
+    tr.querySelector('[data-act="open"]').addEventListener('click', async () => {
       hydrateJourneyPayload(rt.payload, rt.id, rt.name);
       openStudioView();
       syncInputs();
@@ -3361,25 +3474,88 @@ async function loadHomeJourneys() {
       renderMultiTrackTimeline();
       toast(`✓ Opened "${rt.name}"`);
     });
-    card.querySelector('[data-act="rename"]').addEventListener('click', async () => {
+
+    tr.querySelector('[data-act="rename"]').addEventListener('click', async () => {
       const nn = window.prompt('New Journey Name:', rt.name || '');
       if (!nn || !nn.trim()) return;
       await fetch('/api/routes', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ id: rt.id, channel: state.channel || 'jaunpur', name: nn.trim(), summary_meta: rt.summary_meta || {}, payload: rt.payload || {} })
       });
-      loadHomeJourneys();
+      invalidateJourneysCache();
+      loadHomeJourneys(true);
       toast('✓ Journey renamed!');
     });
-    card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+
+    tr.querySelector('[data-act="del"]').addEventListener('click', async () => {
       if (!window.confirm(`Delete "${rt.name}"?`)) return;
       await fetch(`/api/routes?id=${encodeURIComponent(rt.id)}`, { method: 'DELETE', credentials: 'include' });
-      loadHomeJourneys();
+      selectedJourneyIds.delete(rt.id);
+      invalidateJourneysCache();
+      loadHomeJourneys(true);
       toast('🗑 Deleted');
     });
-    grid.appendChild(card);
+
+    tbody.appendChild(tr);
   });
+
+  updateBulkDeleteBtn();
 }
+
+async function loadHomeJourneys(forceRefresh = false) {
+  const wrap = $('home-journeys-grid');
+  if (!wrap) return;
+  const ch = state.channel || 'jaunpur';
+  if ($('lbl-home-cloud')) $('lbl-home-cloud').textContent = state.supabaseReady ? '☁️ Supabase Connected' : '💾 Local Mode';
+
+  if (!forceRefresh && journeysCache.has(ch)) {
+    renderHomeJourneysTable(journeysCache.get(ch));
+    return;
+  }
+
+  wrap.innerHTML = '<div class="hint" style="padding:16px;">⏳ Loading your journeys...</div>';
+  let list = [];
+  if (state.supabaseReady) {
+    try {
+      const r = await fetch(`/api/routes?channel=${encodeURIComponent(ch)}`, { credentials: 'include' });
+      const d = await r.json();
+      if (d.ok && Array.isArray(d.routes)) list = d.routes;
+    } catch {}
+  }
+  journeysCache.set(ch, list);
+  selectedJourneyIds.clear();
+  renderHomeJourneysTable(list);
+}
+
+$('sel-home-priority')?.addEventListener('change', () => {
+  const ch = state.channel || 'jaunpur';
+  renderHomeJourneysTable(journeysCache.get(ch) || []);
+});
+$('inp-home-search')?.addEventListener('input', () => {
+  const ch = state.channel || 'jaunpur';
+  renderHomeJourneysTable(journeysCache.get(ch) || []);
+});
+$('btn-home-refresh')?.addEventListener('click', () => {
+  invalidateJourneysCache();
+  loadHomeJourneys(true);
+  toast('↻ Journeys refreshed');
+});
+$('btn-home-bulk-del')?.addEventListener('click', async () => {
+  const ids = Array.from(selectedJourneyIds);
+  if (!ids.length) return;
+  if (!window.confirm(`Delete ${ids.length} selected journey(s)?`)) return;
+  const btn = $('btn-home-bulk-del');
+  btn.disabled = true;
+  try {
+    await Promise.all(ids.map((id) => fetch(`/api/routes?id=${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' })));
+    selectedJourneyIds.clear();
+    invalidateJourneysCache();
+    await loadHomeJourneys(true);
+    toast(`🗑 Deleted ${ids.length} journey(s)`);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function showHomeView() {
   stopPlayback();

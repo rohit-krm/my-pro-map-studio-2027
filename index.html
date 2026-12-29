@@ -51,7 +51,18 @@
         </div>
         <button id="btn-new-journey" type="button" class="btn-primary" style="width:auto;padding:10px 18px;font-size:13px;">➕ Create New Journey</button>
       </div>
-      <div id="home-journeys-grid" class="journeys-grid"></div>
+      <div class="journeys-toolbar">
+        <input id="inp-home-search" type="text" placeholder="🔍 Search journeys or routes..." style="flex:1;min-width:160px;padding:6px 10px;font-size:12px;" />
+        <select id="sel-home-priority" style="width:auto;padding:6px 10px;font-size:12px;">
+          <option value="all">All Priorities</option>
+          <option value="high">★ High Priority</option>
+          <option value="normal">● Normal</option>
+          <option value="low">○ Low</option>
+        </select>
+        <button id="btn-home-refresh" type="button" class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px;" title="Refresh from Supabase">↻ Refresh</button>
+        <button id="btn-home-bulk-del" type="button" class="btn-xs btn-danger hidden" style="padding:6px 12px;font-size:12px;">🗑 Delete Selected (0)</button>
+      </div>
+      <div id="home-journeys-grid" class="journeys-table-wrap"></div>
     </div>
   </section>
 
