@@ -3513,66 +3513,148 @@ $('btn-ai-trip-go')?.addEventListener('click', async () => {
   const prompt = ($('inp-ai-trip')?.value || '').trim();
   if (!prompt) { toast('Pehle trip likhein ya 🎤 Mic se bolein!'); return; }
   const btn = $('btn-ai-trip-go');
-  btn.disabled = true; btn.textContent = '⏳ AI Building Full Journey...';
+  const prevBtnText = btn.textContent || '✨ Auto-Build Full Journey';
+  btn.disabled = true;
+  btn.textContent = '⏳ AI Planning Route & Stops...';
   try {
     const r = await fetch('/api/ai-trip', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
       body: JSON.stringify({ prompt })
     });
-    const d = await r.json();
-    if (!r.ok || !d.ok || !d.plan) {
-      toast(d.error || 'AI Trip build failed');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok || !d.plan || !Array.isArray(d.plan.stages) || !d.plan.stages.length) {
+      const errMsg = d?.error || `HTTP ${r.status} — AI Trip build failed`;
+      toast(`AI Error: ${errMsg}`, 5000);
       return;
     }
+
     const plan = d.plan;
+    const pickSmartZoom = (mode, zVal) => {
+      const n = Number(zVal);
+      if (Number.isFinite(n) && n >= 6 && n <= 17.5) return Number(Math.max(10.0, Math.min(17.5, n)).toFixed(1));
+      if (mode === 'walk') return 16.0;
+      if (mode === 'train') return 12.0;
+      if (mode === 'flight') return 10.0;
+      return 14.2;
+    };
+
     if (plan.journeyName) {
-      state.journeyName = plan.journeyName;
-      if ($('inp-journey-title')) $('inp-journey-title').value = plan.journeyName;
+      state.journeyName = String(plan.journeyName).trim();
+      if ($('inp-journey-title')) $('inp-journey-title').value = state.journeyName;
     }
-    if (plan.hookTitle) state.hook.title = plan.hookTitle;
-    if (plan.startTime) state.clock.startTime = plan.startTime;
+    if (plan.hookTitle) state.hook.title = String(plan.hookTitle);
+    if (plan.endingCta) state.trip.cta = String(plan.endingCta);
+    if (plan.startTime && /^\d{1,2}:\d{2}$/.test(String(plan.startTime).trim())) {
+      state.clock.startTime = String(plan.startTime).trim().padStart(5, '0');
+    }
 
     const s0 = plan.stages[0];
-    state.routeMode = ['road', 'walk', 'train', 'flight'].includes(s0.mode) ? s0.mode : 'road';
-    state.start = { ...state.start, name: s0.startName || state.start.name, lat: Number(s0.startLat) || state.start.lat, lng: Number(s0.startLng) || state.start.lng };
-    state.end = { ...state.end, name: s0.endName || state.end.name, lat: Number(s0.endLat) || state.end.lat, lng: Number(s0.endLng) || state.end.lng };
-    state.trip.cost = Number(s0.cost) || 0;
-    if (s0.realTime) state.trip.timeLabel = s0.realTime;
-    state.trip.durationSec = Math.max(5, Math.min(300, Number(s0.durSec) || 18));
+    const s0Mode = ['road', 'walk', 'train', 'flight'].includes(s0.mode) ? s0.mode : 'road';
+    const s0RealMins = Math.max(1, Math.round(Number(s0.realMins) || toSafeMins(s0.realTime, 45)));
+    const s0Zoom = pickSmartZoom(s0Mode, s0.mapZoom);
 
-    state.legs = plan.stages.slice(1).map((st, idx) => ({
-      id: `leg_ai_${Date.now()}_${idx}`,
-      name: st.endName || `Stage ${idx + 2}`,
-      lat: Number(st.endLat) || state.end.lat,
-      lng: Number(st.endLng) || state.end.lng,
-      mode: ['road', 'walk', 'train', 'flight'].includes(st.mode) ? st.mode : 'road',
-      cost: Number(st.cost) || 0,
-      haltMins: Number(st.haltMins) || 0,
-      haltEffect: st.haltEffect || 'clock_spin',
-      durSec: Math.max(4, Math.min(120, Number(st.durSec) || 14)),
-      pinSize: 1.2
-    }));
+    state.routeMode = s0Mode;
+    state.start = {
+      ...state.start,
+      name: s0.startName || state.start.name,
+      lat: Number.isFinite(Number(s0.startLat)) ? Number(s0.startLat) : state.start.lat,
+      lng: Number.isFinite(Number(s0.startLng)) ? Number(s0.startLng) : state.start.lng
+    };
+    state.end = {
+      ...state.end,
+      name: s0.endName || state.end.name,
+      lat: Number.isFinite(Number(s0.endLat)) ? Number(s0.endLat) : state.end.lat,
+      lng: Number.isFinite(Number(s0.endLng)) ? Number(s0.endLng) : state.end.lng
+    };
+    state.trip.cost = Math.max(0, Number(s0.cost) || 0);
+    state.trip.timeLabel = formatMinutesHuman(s0RealMins);
+    state.trip.durationSec = Math.max(5, Math.min(300, Math.round(Number(s0.durSec) || 16)));
+    state.trip.stageZoom = s0Zoom;
+    state.camera.driveZoom = s0Zoom;
 
-    state.hud.title = `${state.start.name} → ${getFinalDestination().name}`;
+    state.legs = plan.stages.slice(1).map((st, idx) => {
+      const m = ['road', 'walk', 'train', 'flight'].includes(st.mode) ? st.mode : 'road';
+      const rMins = Math.max(1, Math.round(Number(st.realMins) || toSafeMins(st.realTime, 30)));
+      return {
+        id: `leg_ai_${Date.now()}_${idx}`,
+        name: st.endName || `Stage ${idx + 2}`,
+        lat: Number.isFinite(Number(st.endLat)) ? Number(st.endLat) : state.end.lat,
+        lng: Number.isFinite(Number(st.endLng)) ? Number(st.endLng) : state.end.lng,
+        mode: m,
+        cost: Math.max(0, Number(st.cost) || 0),
+        haltMins: Math.max(0, Math.round(Number(st.haltMins) || 0)),
+        realTime: rMins,
+        haltEffect: ['clock_spin', 'zoom_swap', 'title_cut'].includes(st.haltEffect) ? st.haltEffect : 'clock_spin',
+        durSec: Math.max(4, Math.min(120, Math.round(Number(st.durSec) || 14))),
+        stageZoom: pickSmartZoom(m, st.mapZoom),
+        roadWidth: 1.0,
+        vehSize: 1.2,
+        soundMode: 'auto',
+        pinSize: 1.2
+      };
+    });
+
+    hudTitleManuallyEdited = false;
+    syncAutoHudTitle();
     await rebuildRoute();
 
-    state.stops = (plan.stops || []).filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))).map((s, i) => ({
-      id: `st_ai_${Date.now()}_${i}`,
-      name: s.name,
-      lat: Number(s.lat), lng: Number(s.lng),
-      km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
-      enabled: true, color: i % 2 === 0 ? 'green' : 'yellow',
-      fx: s.fx || 'confetti', fxIntensity: 'med'
-    }));
+    // Collect stage-wise stops[] + any legacy top-level stops[] and compute exact km on route
+    const rawStops = [];
+    const seenStopNames = new Set();
+    plan.stages.forEach((st) => {
+      if (Array.isArray(st?.stops)) {
+        st.stops.forEach((sp) => {
+          const key = String(sp?.name || '').trim().toLowerCase();
+          if (key && !seenStopNames.has(key)) {
+            seenStopNames.add(key);
+            rawStops.push(sp);
+          }
+        });
+      }
+    });
+    if (Array.isArray(plan.stops)) {
+      plan.stops.forEach((sp) => {
+        const key = String(sp?.name || '').trim().toLowerCase();
+        if (key && !seenStopNames.has(key)) {
+          seenStopNames.add(key);
+          rawStops.push(sp);
+        }
+      });
+    }
 
-    state.shops = (plan.shops || []).filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))).map((s, i) => ({
-      id: `sh_ai_${Date.now()}_${i}`,
-      name: s.name, offer: s.offer || 'Special Offer',
-      lat: Number(s.lat), lng: Number(s.lng),
-      km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
-      color: '#facc15', displayStyle: 'shop', scale: 1.0, orbitZoom: true, orbitSec: 3.2, hideHud: true, enabled: true
-    }));
+    state.stops = rawStops
+      .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
+      .map((s, i) => ({
+        id: `st_ai_${Date.now()}_${i}`,
+        name: s.name || `Stop ${i + 1}`,
+        lat: Number(s.lat),
+        lng: Number(s.lng),
+        km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
+        enabled: true,
+        color: i % 2 === 0 ? 'green' : 'yellow',
+        fx: ['confetti', 'balloons', 'sparkles', 'none'].includes(s.fx) ? s.fx : 'confetti',
+        fxIntensity: 'med'
+      }));
 
+    state.shops = (plan.shops || [])
+      .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
+      .map((s, i) => ({
+        id: `sh_ai_${Date.now()}_${i}`,
+        name: s.name,
+        offer: s.offer || 'Special Offer',
+        lat: Number(s.lat),
+        lng: Number(s.lng),
+        km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
+        color: '#facc15',
+        displayStyle: 'shop',
+        scale: 1.0,
+        orbitZoom: true,
+        orbitSec: 2.0,
+        hideHud: true,
+        enabled: true
+      }));
+
+    curSec = 0;
     syncInputs();
     renderLegsList();
     renderStopsList();
@@ -3580,9 +3662,13 @@ $('btn-ai-trip-go')?.addEventListener('click', async () => {
     renderMultiTrackTimeline();
     renderFrame(0, true, 0.033);
     markDirty();
+    await autoSaveCurrentJourney();
     toast(`✨ AI Built ${plan.stages.length} Stage(s) + ${state.stops.length} Stops!`);
+  } catch (err) {
+    toast(`AI Error: ${err?.message || 'Network or AI response error'}`, 5000);
   } finally {
-    btn.disabled = false; btn.textContent = '✨ Auto-Build Full Journey';
+    btn.disabled = false;
+    btn.textContent = prevBtnText;
   }
 });
 
