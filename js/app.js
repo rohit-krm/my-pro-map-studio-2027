@@ -110,6 +110,7 @@ const state = {
     stageZoom: 14.2,
     roadWidth: 1.0,
     soundMode: 'auto',
+    vehSize: 1.2,
     cost: 180,
     cta: JAUNPUR_CONFIG.defaultEndingCta
   },
@@ -479,6 +480,11 @@ function syncInputs() {
     $('inp-s1-roadw').value = rw1;
     if ($('val-s1-roadw')) $('val-s1-roadw').textContent = `${rw1.toFixed(2).replace(/\.00$/, '.0')}x`;
   }
+  if ($('inp-s1-vehsize')) {
+    const vs1 = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2;
+    $('inp-s1-vehsize').value = vs1;
+    if ($('val-s1-vehsize')) $('val-s1-vehsize').textContent = `${vs1.toFixed(2).replace(/\.00$/, '.0')}x`;
+  }
   if ($('sel-s1-mode')) $('sel-s1-mode').value = state.routeMode || 'road';
   if ($('sel-s1-sound')) $('sel-s1-sound').value = state.trip.soundMode || 'auto';
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
@@ -723,7 +729,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -751,7 +757,8 @@ async function rebuildRoute() {
       roadWidth: Number(lg.roadWidth) || 1.0,
       stageKey: lg.id,
       soundMode: lg.soundMode || 'auto',
-      rotOffset: Number.isFinite(lg.rotOffset) ? lg.rotOffset : (state.vehicle.rotOffset || 0)
+      rotOffset: Number.isFinite(lg.rotOffset) ? lg.rotOffset : (state.vehicle.rotOffset || 0),
+      vehSize: Number(lg.vehSize) || Number(state.vehicle.size) || 1.2
     });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
@@ -1524,7 +1531,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const zIn = easeOutBack(Math.min(1, outroElapsed / 0.65));
       activeBearing = smoothBearing;
       map.jumpTo({
-        center: [state.end.lng, state.end.lat],
+        center: [finalEnd.lng, finalEnd.lat],
         zoom: Math.min(17.2, smoothZoom + zIn * 1.1),
         pitch: Math.min(60, smoothTilt + zIn * 6),
         bearing: activeBearing,
@@ -1535,7 +1542,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const u = outroElapsed / 1.35;
         activeBearing = smoothBearing + u * 110;
         map.jumpTo({
-          center: [state.end.lng, state.end.lat],
+          center: [finalEnd.lng, finalEnd.lat],
           zoom: Math.min(17.0, smoothZoom + Math.sin(u * Math.PI) * 1.2),
           pitch: 56,
           bearing: activeBearing,
@@ -1545,7 +1552,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const endK = easeInOutCubic(Math.min(1, (outroElapsed - 1.35) / 1.1));
         activeBearing = lerpAngle(smoothBearing + 110, 0, endK);
         map.jumpTo({
-          center: [state.end.lng + (midLng - state.end.lng) * endK, state.end.lat + (midLat - state.end.lat) * endK],
+          center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
           zoom: smoothZoom + (fitZ - smoothZoom) * endK,
           pitch: 56 * (1 - endK),
           bearing: activeBearing,
@@ -1553,12 +1560,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         });
       }
     } else if (oStyle === 'pop_zoom_neon') {
-      // Pattern 1 (Default): 0.95s Destination Pop-Zoom + Mega Confetti -> Crisp Jump/Zoom-Out to Full Neon Overview!
+      // Pattern 1 (Default): 0.95s Final Destination Pop-Zoom + Confetti -> Smooth Zoom-Out to Full Overview!
       if (outroElapsed < 0.95) {
         const u = easeOutBack(Math.min(1, outroElapsed / 0.55));
         activeBearing = smoothBearing;
         map.jumpTo({
-          center: [state.end.lng, state.end.lat],
+          center: [finalEnd.lng, finalEnd.lat],
           zoom: Math.min(17.2, smoothZoom + u * 1.15),
           pitch: Math.min(58, smoothTilt + u * 5),
           bearing: activeBearing,
@@ -1568,7 +1575,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const endK = easeInOutCubic(Math.min(1, (outroElapsed - 0.95) / 0.85));
         activeBearing = lerpAngle(smoothBearing, 0, endK);
         map.jumpTo({
-          center: [state.end.lng + (midLng - state.end.lng) * endK, state.end.lat + (midLat - state.end.lat) * endK],
+          center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
           zoom: Math.min(17.2, smoothZoom + 1.15) + (fitZ - Math.min(17.2, smoothZoom + 1.15)) * endK,
           pitch: Math.min(58, smoothTilt + 5) * (1 - endK),
           bearing: activeBearing,
@@ -1579,7 +1586,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const endK = easeInOutCubic(Math.min(1, outroElapsed / 1.15));
       activeBearing = lerpAngle(smoothBearing, 0, endK);
       map.jumpTo({
-        center: [pose.lng + (midLng - pose.lng) * endK, pose.lat + (midLat - pose.lat) * endK],
+        center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
         zoom: smoothZoom + (fitZ - smoothZoom) * endK,
         pitch: smoothTilt * (1 - endK),
         bearing: activeBearing,
@@ -1708,7 +1715,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     : (activeLegMetrics.activeMode || state.routeMode);
   if (isEnd && state.outro?.showNeon !== false && outroElapsed >= 0.75) {
     setTrackModeVisibility('none');
-    drawNeonLaser(ctx, map, state.routeTable.coords, 1, neonCol, w, h);
+    const revTraceProg = easeInOutCubic(Math.min(1, (outroElapsed - 0.75) / 1.1));
+    const revCoords = [...state.routeTable.coords].reverse();
+    drawNeonLaser(ctx, map, revCoords, revTraceProg, neonCol, w, h);
   } else if (curMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
   } else if (curMode === 'train') {
@@ -1724,14 +1733,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   // 1. DRAW VEHICLE FIRST -> Car naturally drives UNDERNEATH Highway Stop Boards!
   if (!isEnd) {
     ctx.save();
-    const drawSize = Math.round(86 * state.vehicle.size);
+    const activeVehSize = Math.max(0.4, Math.min(2.5, Number(activeSegNow?.vehSize) || Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2));
+    const drawSize = Math.round(86 * activeVehSize);
 
     const activeStageKey = activeSegNow?.stageKey || 's1';
     const hasStageCustomGlb = glbEngine.hasStageGlb(activeStageKey);
     const useGlbVehicle = hasStageCustomGlb || (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb());
     if (useGlbVehicle) {
       if (isNight) {
-        drawVehicleHeadlights(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, curMode === 'train');
+        drawVehicleHeadlights(ctx, vp.x, vp.y, smoothAngle, activeVehSize, curMode === 'train');
       }
       const snap = glbEngine.renderMainSnapshot({
         angRad: smoothAngle,
@@ -1753,10 +1763,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       ctx.restore();
     } else if (curMode === 'train') {
       const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
-      // MapLibre 512px-tile exact metersPerPx so coaches lock tightly end-to-end with zero gap!
+      // MapLibre 512px-tile exact metersPerPx scaled by activeVehSize so coaches stay tightly coupled at any size!
       const metersPerPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
-      const coachPxLen = 47.5 * state.vehicle.size * 0.88;
-      const spacingKm = Math.max(0.010, (coachPxLen * metersPerPx) / 1000);
+      const coachPxLen = 47.5 * activeVehSize * 0.88;
+      const spacingKm = Math.max(0.008, (coachPxLen * metersPerPx) / 1000);
       for (let c = coaches - 1; c >= 0; c--) {
         const cKm = Math.max(0, km - c * spacingKm);
         const cp = sampleAtKm(state.routeTable, cKm);
@@ -1766,14 +1776,14 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
           ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
           : smoothAngle;
-        drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.88, c === 0, isNight, smoothTilt);
+        drawTrainCoach(ctx, p1.x, p1.y, cAng, activeVehSize * 0.88, c === 0, isNight, smoothTilt);
       }
     } else if (curMode === 'walk') {
-      drawWalkingHuman(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size * 1.05, s, smoothTilt);
+      drawWalkingHuman(ctx, vp.x, vp.y, smoothAngle, activeVehSize * 1.05, s, smoothTilt);
     } else if (curMode === 'flight') {
-      drawAirplane(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, Math.sin(distFrac * Math.PI));
+      drawAirplane(ctx, vp.x, vp.y, smoothAngle, activeVehSize, Math.sin(distFrac * Math.PI));
     } else {
-      drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, smoothTilt, braking, wheelSteer, isNight);
+      drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, activeVehSize, smoothTilt, braking, wheelSteer, isNight);
     }
 
     if (playing && state.camera.soundOn && !exporting) {
@@ -2299,8 +2309,16 @@ $('inp-s1-roadw')?.addEventListener('input', (e) => {
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
+$('inp-s1-vehsize')?.addEventListener('input', (e) => {
+  const vs = Math.max(0.4, Math.min(2.5, parseFloat(e.target.value) || 1.2));
+  state.trip.vehSize = vs;
+  if ($('val-s1-vehsize')) $('val-s1-vehsize').textContent = `${vs.toFixed(2).replace(/\.00$/, '.0')}x`;
+  if (state.legSegments?.[0]) state.legSegments[0].vehSize = vs;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
 $('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.target.value) || 0; renderFrame(curSec, true, 0.033); });
-$('inp-cta').addEventListener('input', (e) => { state.trip.cta = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-cta')?.addEventListener('input', (e) => { state.trip.cta = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; renderFrame(curSec, true, 0.033); });
 
 $('inp-veh-size').addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
@@ -2802,6 +2820,7 @@ function renderLegsList() {
           <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong>${(Number(lg.stageZoom) || 14.2).toFixed(1)}</strong><input type="range" data-k="stageZoom" min="10.0" max="17.5" step="0.1" value="${Number(lg.stageZoom) || 14.2}" /></label>
           <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>
         </div>
+        <label class="slider-lbl" style="margin-top:4px;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
         <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
         <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
         <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">🔊 Sound
@@ -2893,7 +2912,7 @@ function renderLegsList() {
       const k = inp.dataset.k;
       const evt = inp.tagName === 'SELECT' ? 'change' : 'input';
       inp.addEventListener(evt, (e) => {
-        if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'roadWidth') {
+        if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'roadWidth' || k === 'vehSize') {
           lg[k] = Math.max(0, parseFloat(e.target.value) || 0);
           if (k === 'durSec') lg[k] = Math.round(lg[k]);
           if (inp.type === 'range') {
@@ -2901,12 +2920,13 @@ function renderLegsList() {
             if (stLbl) {
               if (k === 'pinSize') stLbl.textContent = `${lg[k].toFixed(1)}x`;
               else if (k === 'stageZoom') stLbl.textContent = lg[k].toFixed(1);
-              else if (k === 'roadWidth') stLbl.textContent = `${lg[k].toFixed(2).replace(/\.00$/, '.0')}x`;
+              else if (k === 'roadWidth' || k === 'vehSize') stLbl.textContent = `${lg[k].toFixed(2).replace(/\.00$/, '.0')}x`;
               else stLbl.textContent = `${Math.round(lg[k])}s`;
             }
           }
           if (k === 'stageZoom' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].stageZoom = lg[k];
           if (k === 'roadWidth' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadWidth = lg[k];
+          if (k === 'vehSize' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].vehSize = lg[k];
           if (k === 'haltMins') refreshAllStageTimeInputs();
         } else if (k === 'realTime') {
           lg.realTime = Math.max(1, Math.round(Number(e.target.value) || 1));
@@ -2947,6 +2967,8 @@ $('btn-add-leg')?.addEventListener('click', () => {
     durSec: 12,
     stageZoom: 14.2,
     roadWidth: 1.0,
+    vehSize: 1.2,
+    soundMode: 'auto',
     pinSize: 1.2
   });
   openStageIdx = state.legs.length; // Auto-collapse previous stages & open the new Stage card!
@@ -3180,7 +3202,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, haltEffect: l.haltEffect, durSec: l.durSec, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],

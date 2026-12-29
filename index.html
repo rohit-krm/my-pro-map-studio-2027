@@ -196,6 +196,7 @@
               <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="10.0" max="17.5" step="0.1" value="14.2" /></label>
               <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong id="val-s1-roadw">1.0x</strong><input id="inp-s1-roadw" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /></label>
             </div>
+            <label class="slider-lbl" style="margin-top:4px;">🚗 Object Size <strong id="val-s1-vehsize">1.2x</strong><input id="inp-s1-vehsize" type="range" min="0.4" max="2.5" step="0.05" value="1.2" /></label>
             <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
               <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span id="lbl-s1-glb">Custom 3D .GLB</span> <input id="inp-s1-glb" type="file" accept=".glb,.gltf" class="hidden" /></label>
               <button id="btn-s1-glb-rot" type="button" class="btn-xs" title="Rotate 3D .GLB 90°">↻ 90°</button>
@@ -214,15 +215,12 @@
               <div id="legs-list" class="stops-list" style="margin-top:6px;"></div>
             </div>
 
-            <!-- COMPACT TOTAL DISTANCE & ENDING CTA -->
+            <!-- COMPACT TOTAL DISTANCE -->
             <div class="card">
               <div class="row-between" style="padding:6px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;">
                 <span class="hint">📏 Total Distance</span>
                 <strong id="val-route-dist" style="color:#38bdf8;font-size:12px;">-- km</strong>
               </div>
-              <label style="display:block;font-size:10px;color:#94a3b8;margin-top:8px;">Ending CTA
-                <input id="inp-cta" type="text" placeholder="Ending 1-line CTA..." style="margin-top:2px;" />
-              </label>
             </div>
           </div>
 
@@ -405,7 +403,10 @@
                 <label class="lbl">📊 Ending Summary Card</label>
                 <button id="btn-preview-outro" type="button" class="btn-xs" title="Jump to Outro End Card">👁️ Preview</button>
               </div>
-              <label class="row-between" style="margin-top:6px"><span class="hint">📏 Show Distance (KM)</span><input id="chk-outro-km" type="checkbox" checked /></label>
+              <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">Ending CTA
+                <input id="inp-cta" type="text" placeholder="अगला रूट कौन सा? 👇 कमेंट करें" style="margin-top:2px;" />
+              </label>
+              <label class="row-between" style="margin-top:8px"><span class="hint">📏 Show Distance (KM)</span><input id="chk-outro-km" type="checkbox" checked /></label>
               <label class="row-between" style="margin-top:4px"><span class="hint">⏱️ Show Time</span><input id="chk-outro-time" type="checkbox" checked /></label>
               <label class="row-between" style="margin-top:4px"><span class="hint">💰 Show Cost (₹)</span><input id="chk-outro-cost" type="checkbox" checked /></label>
               <label style="display:block;font-size:10px;color:#94a3b8;margin-top:8px;">Custom Summary Text (Optional override)
