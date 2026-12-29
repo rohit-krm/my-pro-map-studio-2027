@@ -1763,27 +1763,61 @@ export function drawWalkingHuman(ctx, x, y, angRad, scale = 1, sec = 0, tiltDeg 
   ctx.restore();
 }
 
-export function drawHaltBadge(ctx, w, h, text) {
+export function drawHaltBadge(ctx, w, h, text, prog = 0.5) {
   if (!text) return;
+  const p = Math.max(0, Math.min(1, Number.isFinite(prog) ? prog : 0.5));
+  let scale = 1;
+  let alpha = 1;
+  if (p < 0.2) {
+    const t = p / 0.2;
+    scale = 0.55 + 0.45 * easeOutBack(t);
+    alpha = Math.min(1, t / 0.75);
+  } else if (p > 0.8) {
+    const t = (p - 0.8) / 0.2;
+    scale = 1 - 0.45 * easeInOutCubic(t);
+    alpha = Math.max(0, 1 - t);
+  }
+  if (alpha <= 0.01) return;
+
   ctx.save();
-  ctx.font = '900 15px "Noto Sans Devanagari", "Inter", sans-serif';
-  const tw = ctx.measureText(text).width;
-  const bw = tw + 30, bh = 36;
-  const cx = w / 2, cy = h * 0.42;
-  ctx.shadowColor = 'rgba(0,0,0,0.72)';
-  ctx.shadowBlur = 16;
-  ctx.fillStyle = 'rgba(7, 13, 28, 0.92)';
-  ctx.strokeStyle = '#facc15';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, 999);
-  ctx.fill();
-  ctx.stroke();
+  ctx.globalAlpha = alpha;
+  const cx = w / 2;
+  const cy = h * 0.48;
+  const ribbonH = Math.max(66, Math.round(h * 0.095));
+
+  // Subtle dark theatrical vignette behind ribbon
+  ctx.fillStyle = 'rgba(3, 7, 18, 0.42)';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.translate(-cx, -cy);
+
+  // Full-width cinematic ribbon banner with golden borders
+  const grad = ctx.createLinearGradient(0, cy - ribbonH / 2, w, cy + ribbonH / 2);
+  grad.addColorStop(0, 'rgba(6, 12, 28, 0.94)');
+  grad.addColorStop(0.5, 'rgba(15, 23, 42, 0.97)');
+  grad.addColorStop(1, 'rgba(6, 12, 28, 0.94)');
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, cy - ribbonH / 2, w, ribbonH);
   ctx.shadowBlur = 0;
+
+  // Golden top & bottom cinematic accent rules
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, cy - ribbonH / 2, w, 2.5);
+  ctx.fillRect(0, cy + ribbonH / 2 - 2.5, w, 2.5);
+
+  // Bold ribbon title text
+  const fontSize = Math.max(15, Math.min(20, Math.round(w * 0.044)));
+  ctx.font = `900 ${fontSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
   ctx.fillStyle = '#fef08a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, cx, cy + 1);
+  ctx.shadowColor = 'rgba(250, 204, 21, 0.35)';
+  ctx.shadowBlur = 10;
+  ctx.fillText(text, cx, cy + 1, w - 28);
   ctx.restore();
 }
 
@@ -1793,12 +1827,22 @@ export function drawHaltBadge(ctx, w, h, text) {
 // ==============================================================================
 export function drawCenterHaltClock(ctx, w, h, fromMins, toMins, prog, label = '') {
   const p = Math.max(0, Math.min(1, prog));
-  const fadeIn = Math.min(1, p / 0.16);
-  const fadeOut = Math.min(1, (1 - p) / 0.18);
-  const alpha = Math.min(fadeIn, fadeOut);
+  let scale = 1.0;
+  let alpha = 1.0;
+  if (p < 0.2) {
+    const t = p / 0.2;
+    scale = 0.4 + 0.6 * easeOutBack(t);
+    alpha = Math.min(1, t / 0.75);
+  } else if (p > 0.8) {
+    const t = (p - 0.8) / 0.2;
+    scale = 1.0 - 0.6 * easeInOutCubic(t);
+    alpha = Math.max(0, 1 - t);
+  }
   if (alpha <= 0.01) return;
 
-  const curMins = fromMins + (toMins - fromMins) * easeInOutCubic(p);
+  // Fast spin concentrated in the 20%–80% center hold window
+  const spinNorm = p <= 0.2 ? 0 : p >= 0.8 ? 1 : (p - 0.2) / 0.6;
+  const curMins = fromMins + (toMins - fromMins) * easeInOutCubic(spinNorm);
   const mDay = ((curMins % 1440) + 1440) % 1440;
   const h24 = mDay / 60;
   const mins = mDay % 60;
@@ -1812,6 +1856,11 @@ export function drawCenterHaltClock(ctx, w, h, fromMins, toMins, prog, label = '
   // Smooth dim backdrop so center clock commands 100% focus!
   ctx.fillStyle = 'rgba(4, 9, 22, 0.72)';
   ctx.fillRect(0, 0, w, h);
+
+  // Zoom-in / Zoom-out transform around center clock
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.translate(-cx, -cy);
 
   // Outer radial golden glow
   const glow = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, r * 2.1);

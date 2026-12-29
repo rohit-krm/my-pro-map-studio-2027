@@ -210,9 +210,48 @@ function parseStartClockMinutes(str) {
   return hh * 60 + mm;
 }
 
+// Helper: Format total minutes into 24h HH:MM for <input type="time">
+function formatMinutesToHHMM(totalMins) {
+  const m = ((Math.round(Number(totalMins) || 0) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+// Compute per-stage clock schedule (Stage 1 + Extra Stages) for 2-Way Smart Time Sync
+function computeStageClockSchedule() {
+  const baseStart = parseStartClockMinutes(state.clock.startTime);
+  const s1Real = Math.max(1, parseTimeToMinutes(state.trip.timeLabel) || 60);
+  const sched = [{ startMins: baseStart, realMins: s1Real, endMins: baseStart + s1Real, haltMins: 0 }];
+  let cursor = baseStart + s1Real;
+  for (const lg of (state.legs || [])) {
+    const hMins = Math.max(0, Number(lg.haltMins) || 0);
+    const stStart = cursor + hMins;
+    const rMins = Math.max(1, parseTimeToMinutes(lg.realTime || '30m') || 30);
+    const stEnd = stStart + rMins;
+    sched.push({ startMins: stStart, realMins: rMins, endMins: stEnd, haltMins: hMins });
+    cursor = stEnd;
+  }
+  return sched;
+}
+
+let hudTitleManuallyEdited = false;
+function syncAutoHudTitle() {
+  if (hudTitleManuallyEdited) return;
+  const endObj = getFinalDestination();
+  const sName = (state.start?.name || 'Start').trim();
+  const eName = (endObj?.name || 'End').trim();
+  state.hud.title = `${sName} → ${eName}`;
+  if ($('inp-hud-title')) $('inp-hud-title').value = state.hud.title;
+}
+
 // Compute effective timeline including 3D Sponsor Shop Orbit pauses!
+function shouldTriggerStageHalt(lg) {
+  if (!lg) return false;
+  return (Number(lg.haltMins) > 0) || (lg.haltEffect && lg.haltEffect !== 'clock_spin');
+}
 function getHaltPauseTotalSec() {
-  return (state.legs || []).reduce((acc, lg) => acc + (Number(lg.haltMins) > 0 ? 2.0 : 0), 0);
+  return (state.legs || []).reduce((acc, lg) => acc + (shouldTriggerStageHalt(lg) ? 2.0 : 0), 0);
 }
 
 function getSponsorOrbitTotalSec() {
@@ -245,25 +284,31 @@ function resolveDriveWithSponsorOrbits(rawDriveSec) {
       pausedBefore += pauseDur;
     }
   }
-  // Check Stage-to-Stage Halt / Wait windows (2.0s Center Fast-Forward Clock!)
+  // Check Stage-to-Stage Halt / Wait windows (2.0s Cinematic Transition!)
   const segs = state.legSegments || [];
   for (let i = 1; i < segs.length; i++) {
     const sg = segs[i];
-    if (!sg.haltMins || sg.haltMins <= 0) continue;
+    const lgObj = state.legs[i - 1];
+    if (!shouldTriggerStageHalt(lgObj)) continue;
     const hFrac = Math.max(0.02, Math.min(0.98, sg.kmStart / Math.max(0.01, totalKm)));
     const arriveT = hFrac * baseDur + pausedBefore;
     const hDur = 2.0;
     if (elapsed >= arriveT && elapsed <= arriveT + hDur) {
+      const prevSeg = segs[i - 1];
       return {
         driveT: hFrac * baseDur,
         orbitShop: null,
         orbitProg: 0,
         haltEvent: {
           stageIdx: i,
-          haltMins: sg.haltMins,
-          effect: (state.legs[i - 1]?.haltEffect) || 'clock_spin',
+          haltMins: Number(sg.haltMins) || 0,
+          effect: (lgObj?.haltEffect) || 'clock_spin',
           prog: (elapsed - arriveT) / hDur,
-          placeName: sg.startPt?.name || `Stage ${i + 1}`
+          placeName: sg.startPt?.name || `Stage ${i + 1}`,
+          prevMode: prevSeg?.mode || state.routeMode,
+          nextMode: sg.mode || 'road',
+          fromClockMins: Number.isFinite(prevSeg?.clockEndMins) ? prevSeg.clockEndMins : null,
+          toClockMins: Number.isFinite(sg.clockStartMins) ? sg.clockStartMins : null
         }
       };
     }
@@ -620,23 +665,34 @@ async function rebuildRoute() {
   kmCursor = leg1Tbl.totalKm;
   costCursor = leg1Cost;
 
-  // Extra Stages (2, 3, ...): Sums cost cumulatively AND tracks Halt/Wait minutes!
+  // Extra Stages (2, 3, ...): Sums cost, Real Journey Time & Halt/Wait minutes!
   let prevPt = { lat: state.end.lat, lng: state.end.lng, name: state.end.name };
   let haltCursor = 0;
-  segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0; segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
+  const baseStartClock = parseStartClockMinutes(state.clock.startTime);
+  const s1RealMins = Math.max(1, parseTimeToMinutes(state.trip.timeLabel) || 60);
+  let clockCursor = baseStartClock + s1RealMins;
+  segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
+  segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
     const lt = buildRouteTable(lc);
     const lCost = Number(lg.cost) || 0;
     const hMins = Math.max(0, Number(lg.haltMins) || 0);
+    const rMins = Math.max(1, parseTimeToMinutes(lg.realTime || '30m') || 30);
     haltCursor += hMins;
+    const segClockStart = clockCursor + hMins;
+    const segClockEnd = segClockStart + rMins;
     segs.push({
       kmStart: kmCursor, kmEnd: kmCursor + lt.totalKm,
       costStart: costCursor, costEnd: costCursor + lCost,
       mode: lg.mode || 'road',
       haltMins: hMins,
       haltBeforeMins: haltCursor,
+      realMins: rMins,
+      clockStartMins: segClockStart,
+      clockEndMins: segClockEnd,
       startPt: { ...prevPt },
       endPt: { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End', mediaEl: lg.mediaEl || null, pinSize: lg.pinSize || 1.2 },
       coords: lc,
@@ -645,6 +701,7 @@ async function rebuildRoute() {
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
     costCursor += lCost;
+    clockCursor = segClockEnd;
     prevPt = { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End' };
   }
   syncStopStageSelector(segs);
@@ -895,8 +952,8 @@ $('btn-clear-end').addEventListener('click', () => { $('inp-end-search').value =
 $('btn-edit-start').addEventListener('click', () => $('panel-edit-start').classList.toggle('hidden'));
 $('btn-edit-end').addEventListener('click', () => $('panel-edit-end').classList.toggle('hidden'));
 
-$('inp-start-label').addEventListener('input', (e) => { state.start.name = e.target.value; renderFrame(curSec, true, 0.033); });
-$('inp-end-label').addEventListener('input', (e) => { state.end.name = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-start-label').addEventListener('input', (e) => { state.start.name = e.target.value; syncAutoHudTitle(); renderFrame(curSec, true, 0.033); });
+$('inp-end-label').addEventListener('input', (e) => { state.end.name = e.target.value; syncAutoHudTitle(); syncStage1Accordion(); renderLegsList(); renderFrame(curSec, true, 0.033); });
 $('inp-start-coords').addEventListener('change', (e) => {
   const p = parseGoogleCoords(e.target.value);
   if (p) { state.start.lat = p.lat; state.start.lng = p.lng; rebuildRoute(); } else toast('Format: 25.74944, 82.68494');
@@ -1451,6 +1508,19 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       bearing: activeBearing,
       padding: { top: Math.round(shiftDownPx * 2 * (1 - bell * 0.65)), bottom: 0, left: 0, right: 0 }
     });
+  } else if (haltEvent && haltEvent.effect === 'zoom_swap') {
+    // Sprint 3A: Zoom Swap — smooth -1.8 zoom-out & back in while vehicle swaps at 50%!
+    const bell = Math.sin(haltEvent.prog * Math.PI);
+    const swapZoom = Math.max(8.0, smoothZoom - bell * 1.8);
+    const swapPitch = Math.max(12, smoothTilt - bell * 16);
+    activeBearing = smoothBearing;
+    map.jumpTo({
+      center: [pose.lng, pose.lat],
+      zoom: swapZoom,
+      pitch: swapPitch,
+      bearing: activeBearing,
+      padding: { top: Math.round(shiftDownPx * 2 * (1 - bell * 0.45)), bottom: 0, left: 0, right: 0 }
+    });
   } else {
     const targetZ = getDynamicTurnZoom(km);
     smoothZoom = instant ? targetZ : smoothZoom + (targetZ - smoothZoom) * kZoom;
@@ -1490,9 +1560,33 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
   }
 
-  // Live Clock & North/South-Aware Directional Sunlight WITH REAL GROUND-ILLUMINATING HEADLIGHT CUTOUT!
-  const haltAddedMins = getCumulativeHaltMins(km);
-  const currentClockMins = startClockMins + tripRealMins * distFrac + haltAddedMins;
+  // Live Clock (Per-Stage Real Journey Time + Wait Sync) & North/South-Aware Directional Sunlight!
+  let currentClockMins = startClockMins + tripRealMins * distFrac + getCumulativeHaltMins(km);
+  if (Array.isArray(state.legSegments) && state.legSegments.length) {
+    const sched = computeStageClockSchedule();
+    let matchedSeg = false;
+    for (let si = 0; si < state.legSegments.length; si++) {
+      const seg = state.legSegments[si];
+      const sc = sched[si];
+      if (!sc) continue;
+      if (km <= seg.kmEnd + 0.001 || si === state.legSegments.length - 1) {
+        const span = Math.max(0.001, seg.kmEnd - seg.kmStart);
+        const sf = Math.max(0, Math.min(1, (km - seg.kmStart) / span));
+        currentClockMins = sc.startMins + sc.realMins * sf;
+        matchedSeg = true;
+        break;
+      }
+    }
+    if (!matchedSeg && sched.length) currentClockMins = sched[sched.length - 1].endMins;
+  }
+  if (haltEvent && Number.isFinite(haltEvent.stageIdx)) {
+    const sched = computeStageClockSchedule();
+    const prevSc = sched[haltEvent.stageIdx - 1];
+    const nextSc = sched[haltEvent.stageIdx];
+    if (prevSc && nextSc) {
+      currentClockMins = prevSc.endMins + (nextSc.startMins - prevSc.endMins) * easeInOutCubic(haltEvent.prog);
+    }
+  }
   const headlightCfg = (!isEnd && distFrac < 0.99 && state.routeMode !== 'flight')
     ? { x: vp.x, y: vp.y, angRad: smoothAngle, scale: state.vehicle.size, isTrain: state.routeMode === 'train' }
     : null;
@@ -1501,9 +1595,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     : { isNight: false };
   const isNight = Boolean(solar.isNight);
 
-  // Route Track / Outro Glowing Neon Overview
+  // Route Track / Outro Glowing Neon Overview (Mid-Transition Vehicle Swap at prog = 0.5!)
   const activeLegMetrics = getCumulativeLegMetrics(km, distFrac);
-  const curMode = activeLegMetrics.activeMode || state.routeMode;
+  const curMode = haltEvent
+    ? (haltEvent.prog < 0.5 ? (haltEvent.prevMode || state.routeMode) : (haltEvent.nextMode || state.routeMode))
+    : (activeLegMetrics.activeMode || state.routeMode);
   if (isEnd && state.outro?.showNeon !== false && outroElapsed >= 0.75) {
     setTrackModeVisibility('none');
     drawNeonLaser(ctx, map, state.routeTable.coords, 1, neonCol, w, h);
@@ -1645,11 +1741,20 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   const legState = getCumulativeLegMetrics(km, distFrac);
   if (haltEvent) {
-    const beforeHaltMins = currentClockMins - haltEvent.haltMins;
+    const sched = computeStageClockSchedule();
+    const prevSc = sched[haltEvent.stageIdx - 1];
+    const nextSc = sched[haltEvent.stageIdx];
+    const beforeHaltMins = prevSc ? prevSc.endMins : (currentClockMins - haltEvent.haltMins);
+    const afterHaltMins = nextSc ? nextSc.startMins : (beforeHaltMins + haltEvent.haltMins);
+    const waitLabel = haltEvent.haltMins > 0
+      ? `⏳ ${haltEvent.haltMins}m Wait • ${haltEvent.placeName}`
+      : `⚡ Next Stage • ${haltEvent.placeName}`;
     if (haltEvent.effect === 'title_cut') {
-      drawHaltBadge(ctx, w, h, `⏳ ${haltEvent.haltMins}m Wait • ${haltEvent.placeName}`);
+      drawHaltBadge(ctx, w, h, waitLabel, haltEvent.prog);
+    } else if (haltEvent.effect === 'zoom_swap') {
+      // Pure cinematic -1.8 Zoom Out/In + Vehicle Swap at 50% (map stays clear!)
     } else {
-      drawCenterHaltClock(ctx, w, h, beforeHaltMins, currentClockMins, haltEvent.prog, `⏳ ${haltEvent.haltMins}m Wait • ${haltEvent.placeName}`);
+      drawCenterHaltClock(ctx, w, h, beforeHaltMins, afterHaltMins, haltEvent.prog, waitLabel);
       if (playing && state.camera.soundOn && !exporting) {
         try { soundEngine.playClockTick(); } catch {}
       }
@@ -1909,7 +2014,7 @@ $('inp-trip-dur').addEventListener('input', (e) => {
   markDirty();
   refreshSpeedProfile(); renderKeyframes(); renderFrame(curSec, true, 0.033);
 });
-$('inp-time-label').addEventListener('input', (e) => { state.trip.timeLabel = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-time-label').addEventListener('input', (e) => { state.trip.timeLabel = e.target.value; if (state.legs?.length) renderLegsList(); renderFrame(curSec, true, 0.033); });
 $('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.target.value) || 0; renderFrame(curSec, true, 0.033); });
 $('inp-cta').addEventListener('input', (e) => { state.trip.cta = e.target.value; renderFrame(curSec, true, 0.033); });
 $('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; renderFrame(curSec, true, 0.033); });
@@ -2182,7 +2287,7 @@ $('sel-bgm-mode')?.addEventListener('change', (e) => {
 
 $('chk-hud-on')?.addEventListener('change', (e) => { state.hud.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-title')?.addEventListener('change', (e) => { state.hud.showTitle = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
-$('inp-hud-title')?.addEventListener('input', (e) => { state.hud.title = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-hud-title')?.addEventListener('input', (e) => { hudTitleManuallyEdited = Boolean(e.target.value.trim()); state.hud.title = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-hud-title-color')?.addEventListener('input', (e) => { state.hud.titleColor = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-hud-title-size')?.addEventListener('input', (e) => {
   state.hud.titleFontSize = parseInt(e.target.value, 10) || 16;
@@ -2325,6 +2430,22 @@ function syncStage1Accordion() {
   if (metaEl) metaEl.textContent = `${state.trip.durationSec}s • ₹${state.trip.cost || 0}`;
 }
 
+function refreshAllStageTimeInputs() {
+  const sched = computeStageClockSchedule();
+  document.querySelectorAll('#legs-list .stage-group').forEach((grp, i) => {
+    const sc = sched[i + 1];
+    if (!sc) return;
+    const stInp = grp.querySelector('[data-act="stageStartTime"]');
+    if (stInp && document.activeElement !== stInp) {
+      stInp.value = formatMinutesToHHMM(sc.startMins);
+    }
+    const hmInp = grp.querySelector('[data-k="haltMins"]');
+    if (hmInp && document.activeElement !== hmInp) {
+      hmInp.value = state.legs[i]?.haltMins ?? 0;
+    }
+  });
+}
+
 function renderLegsList() {
   syncStage1Accordion();
   const el = $('legs-list');
@@ -2332,27 +2453,30 @@ function renderLegsList() {
   el.innerHTML = '';
   if (!state.legs || !state.legs.length) return;
   const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
+  const sched = computeStageClockSchedule();
   state.legs.forEach((lg, idx) => {
+    if (!lg.realTime) lg.realTime = '30m';
     const stageNum = idx + 2;
     const isOpen = openStageIdx === idx + 1;
     const prevName = idx === 0 ? state.end.name : (state.legs[idx - 1]?.name || `Stage ${idx + 1}`);
+    const sc = sched[idx + 1] || { startMins: parseStartClockMinutes(state.clock.startTime) + 60 };
+    const startHHMM = formatMinutesToHHMM(sc.startMins);
     const wrap = document.createElement('div');
     wrap.className = `stage-group mode-${lg.mode || 'road'}`;
     wrap.innerHTML = `
-      ${(lg.haltMins >= 0) ? `
       <div class="halt-connector">
         <span>⏳ Wait before S${stageNum}:</span>
-        <input type="number" data-k="haltMins" value="${lg.haltMins ?? 0}" style="width:48px;padding:2px 4px;font-size:11px;" title="Wait minutes" />
+        <input type="number" min="0" data-k="haltMins" value="${lg.haltMins ?? 0}" style="width:50px;padding:2px 4px;font-size:11px;" title="Wait minutes before Stage ${stageNum}" />
         <span>m</span>
         <select data-k="haltEffect" style="flex:1;padding:2px 4px;font-size:10px;">
           <option value="clock_spin" ${(!lg.haltEffect || lg.haltEffect === 'clock_spin') ? 'selected' : ''}>🕰️ Center Clock Spin</option>
           <option value="zoom_swap" ${lg.haltEffect === 'zoom_swap' ? 'selected' : ''}>⚡ Zoom Swap</option>
           <option value="title_cut" ${lg.haltEffect === 'title_cut' ? 'selected' : ''}>🎬 Title Cut</option>
         </select>
-      </div>` : ''}
+      </div>
       <div class="acc-head stage-col-${(idx + 1) % 4} ${isOpen ? 'open' : ''}" data-act="acc">
         <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}</span>
-        <span class="acc-meta">${lg.durSec || 12}s • ₹${lg.cost || 0}</span>
+        <span class="acc-meta">${Math.round(lg.durSec || 12)}s • ₹${lg.cost || 0}</span>
       </div>
       <div class="stop-card acc-body ${isOpen ? '' : 'collapsed'}">
         <div class="stop-head">
@@ -2362,21 +2486,37 @@ function renderLegsList() {
             <button class="btn-xs btn-danger" data-act="del">✕</button>
           </div>
         </div>
-        <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Stage ${stageNum} End Name..." style="margin-top:4px" />
-        <input type="text" data-act="legcoords" value="${Number(lg.lat).toFixed(5)}, ${Number(lg.lng).toFixed(5)}" placeholder="End Lat, Lng (e.g. 25.70, 82.50)" style="margin-top:4px;font-size:11px;" />
-        <div class="row" style="margin-top:4px;gap:4px">
-          <select data-k="mode" style="flex:1">
-            <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Road</option>
-            <option value="walk" ${lg.mode === 'walk' ? 'selected' : ''}>🚶 Walk</option>
-            <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
-            <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
-          </select>
-          <input type="number" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Stage Fare (₹)" style="width:56px;" />
-          <input type="number" data-k="haltMins" value="${lg.haltMins ?? 0}" placeholder="Wait m" title="Halt Wait (mins)" style="width:60px;" />
+        <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">End Location Name
+          <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Stage ${stageNum} End Name..." style="margin-top:2px" />
+        </label>
+        <label style="display:block;font-size:10px;color:#94a3b8;margin-top:4px;">End Coordinates (Lat, Lng)
+          <input type="text" data-act="legcoords" value="${Number(lg.lat).toFixed(5)}, ${Number(lg.lng).toFixed(5)}" placeholder="End Lat, Lng (e.g. 25.70, 82.50)" style="margin-top:2px;font-size:11px;" />
+        </label>
+        <div class="row" style="margin-top:6px;gap:6px">
+          <label style="flex:1;font-size:10px;color:#94a3b8;">Mode
+            <select data-k="mode" style="width:100%;margin-top:2px">
+              <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Car / Road</option>
+              <option value="walk" ${lg.mode === 'walk' ? 'selected' : ''}>🚶 Walk</option>
+              <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
+              <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
+            </select>
+          </label>
+          <label style="width:86px;font-size:10px;color:#94a3b8;">₹ Cost
+            <input type="number" min="0" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Stage Fare (₹)" style="width:100%;margin-top:2px;" />
+          </label>
         </div>
-        <label class="slider-lbl" style="margin-top:4px">⏱️ Stage Video Sec <strong>${lg.durSec || 12}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${lg.durSec || 12}" /></label>
+        <div class="row" style="margin-top:6px;gap:6px">
+          <label style="flex:1;font-size:10px;color:#94a3b8;">Start Time (HH:MM)
+            <input type="time" data-act="stageStartTime" value="${startHHMM}" style="width:100%;margin-top:2px;" title="Auto-synced with Wait mins" />
+          </label>
+          <label style="flex:1;font-size:10px;color:#94a3b8;">Real Journey Time
+            <input type="text" data-k="realTime" value="${lg.realTime || '30m'}" placeholder="e.g. 45m, 1h 20m" style="width:100%;margin-top:2px;" title="Actual travel duration for live clock" />
+          </label>
+        </div>
+        <label class="slider-lbl" style="margin-top:6px">⏱️ Reel Video Sec (Video me kitne second dikhe) <strong>${Math.round(lg.durSec || 12)}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${Math.round(lg.durSec || 12)}" /></label>
         <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
         <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
+        <button type="button" class="btn-primary" data-act="apply" style="width:100%;margin-top:8px;padding:7px 10px;font-size:12px;">✓ Apply & Update Route</button>
       </div>
     `;
     wrap.querySelector('[data-act="acc"]').addEventListener('click', () => {
@@ -2394,6 +2534,7 @@ function renderLegsList() {
     wrap.querySelector('[data-act="del"]').addEventListener('click', () => {
       state.legs.splice(idx, 1);
       openStageIdx = 0;
+      syncAutoHudTitle();
       markDirty(); renderLegsList(); rebuildRoute();
     });
     wrap.querySelector('[data-act="legmedia"]')?.addEventListener('change', (e) => {
@@ -2402,17 +2543,52 @@ function renderLegsList() {
       const im = new Image(); im.onload = () => renderFrame(curSec, true, 0.033); im.src = url;
       lg.mediaEl = im; markDirty(); toast('✓ Stage End Pin Photo attached!');
     });
+    // 2-Way Smart Time Sync: Start Time (HH:MM) -> Wait mins
+    wrap.querySelector('[data-act="stageStartTime"]')?.addEventListener('input', (e) => {
+      const val = e.target.value;
+      if (!val || !val.includes(':')) return;
+      const curSched = computeStageClockSchedule();
+      const prevEnd = curSched[idx]?.endMins ?? parseStartClockMinutes(state.clock.startTime);
+      const prevMod = ((Math.round(prevEnd) % 1440) + 1440) % 1440;
+      const chosenMins = parseStartClockMinutes(val);
+      let diff = chosenMins - prevMod;
+      if (diff < 0) diff += 1440;
+      lg.haltMins = diff;
+      refreshAllStageTimeInputs();
+      markDirty();
+      renderFrame(curSec, true, 0.033);
+    });
+    // Explicit Apply & Update Route button
+    wrap.querySelector('[data-act="apply"]')?.addEventListener('click', async () => {
+      syncAutoHudTitle();
+      markDirty();
+      await rebuildRoute();
+      autoSaveCurrentJourney();
+      toast('✓ Stage Updated & Applied');
+    });
     wrap.querySelectorAll('[data-k]').forEach((inp) => {
       const k = inp.dataset.k;
       const evt = inp.tagName === 'SELECT' ? 'change' : 'input';
       inp.addEventListener(evt, (e) => {
         if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize') {
-          lg[k] = parseFloat(e.target.value) || 0;
+          lg[k] = Math.max(0, parseFloat(e.target.value) || 0);
+          if (k === 'durSec') lg[k] = Math.round(lg[k]);
           if (inp.type === 'range') {
             const stLbl = inp.parentElement.querySelector('strong');
-            if (stLbl) stLbl.textContent = k === 'pinSize' ? `${lg[k].toFixed(1)}x` : `${lg[k]}s`;
+            if (stLbl) stLbl.textContent = k === 'pinSize' ? `${lg[k].toFixed(1)}x` : `${Math.round(lg[k])}s`;
           }
-        } else lg[k] = e.target.value;
+          if (k === 'haltMins') refreshAllStageTimeInputs();
+        } else {
+          lg[k] = e.target.value;
+          if (k === 'realTime') refreshAllStageTimeInputs();
+          if (k === 'name') {
+            const headSpan = wrap.querySelector('[data-act="acc"] > span:first-child');
+            if (headSpan) headSpan.textContent = `${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}`;
+            syncAutoHudTitle();
+          }
+        }
+        const metaSpan = wrap.querySelector('.acc-meta');
+        if (metaSpan) metaSpan.textContent = `${Math.round(lg.durSec || 12)}s • ₹${lg.cost || 0}`;
         markDirty();
         if (k === 'mode') rebuildRoute();
         else renderFrame(curSec, true, 0.033);
@@ -2433,11 +2609,13 @@ $('btn-add-leg')?.addEventListener('click', () => {
     mode: 'road',
     cost: 100,
     haltMins: 0,
+    realTime: '30m',
     haltEffect: 'clock_spin',
     durSec: 12,
     pinSize: 1.2
   });
   openStageIdx = state.legs.length; // Auto-collapse previous stages & open the new Stage card!
+  syncAutoHudTitle();
   markDirty();
   renderLegsList();
   rebuildRoute();
@@ -2447,6 +2625,7 @@ $('btn-add-leg')?.addEventListener('click', () => {
 $('inp-start-time')?.addEventListener('input', (e) => {
   state.clock.startTime = e.target.value || '06:30';
   if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime;
+  if (state.legs?.length) refreshAllStageTimeInputs();
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
