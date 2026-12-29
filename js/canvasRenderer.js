@@ -835,7 +835,7 @@ export function drawDraggableCircleLogo(ctx, w, h, brand, logoImg) {
 // ==============================================================================
 // 8. SCREENSHOT-STYLE ROUTE PROGRESS HUD (Optional Title, Start/End Pins, Draggable!)
 // ==============================================================================
-export function drawLiveHud(ctx, w, h, kmDone, totalKm, timeLabel, totalCost, frac, routeMode = 'road', hudCfg = {}) {
+export function drawLiveHud(ctx, w, h, kmDone, totalKm, timeLabel, totalCost, frac, routeMode = 'road', hudCfg = {}, milestones = []) {
   if (hudCfg.enabled === false) return null;
 
   const pad = 12;
@@ -938,6 +938,35 @@ export function drawLiveHud(ctx, w, h, kmDone, totalKm, timeLabel, totalCost, fr
     ctx.fill();
     ctx.restore();
   };
+  // Milestone Dots for Enabled Stops & Intermediate Stage Junctions
+  if (Array.isArray(milestones) && milestones.length) {
+    milestones.forEach((m) => {
+      const df = Number(m?.frac);
+      if (!Number.isFinite(df) || df <= 0.025 || df >= 0.975) return;
+      const mx = barX + barW * df;
+      const crossed = clampedFrac >= df;
+      const isStage = m.kind === 'stage';
+      const rDot = isStage ? (crossed ? 4.8 : 4.0) : (crossed ? 3.8 : 3.2);
+      ctx.save();
+      if (crossed) {
+        ctx.shadowColor = isStage ? '#facc15' : '#22c55e';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = isStage ? '#fde047' : '#4ade80';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+      } else {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = isStage ? '#facc15' : 'rgba(226, 232, 240, 0.85)';
+        ctx.lineWidth = 1.4;
+      }
+      ctx.beginPath();
+      ctx.arc(mx, barY, rDot, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
   drawMiniPin(barX, barY - 2, '#22c55e');
   drawMiniPin(barX + barW, barY - 2, '#ef4444');
 

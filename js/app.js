@@ -1,4 +1,4 @@
-import { JAUNPUR_CONFIG } from './config.js';
+import { JAUNPUR_CONFIG, CHANNEL_PRESETS } from './config.js';
 import { vaultSet, vaultGet, vaultDel } from './vault.js';
 import { createGlbEngine } from './glbEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
@@ -54,7 +54,16 @@ const MAP_TILES = {
   hybrid_sat: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
 };
 
+const savedChannelId = (() => {
+  try {
+    const c = localStorage.getItem('ms_active_channel');
+    return (c && CHANNEL_PRESETS[c]) ? c : 'jaunpur';
+  } catch { return 'jaunpur'; }
+})();
+const initChPreset = CHANNEL_PRESETS[savedChannelId] || CHANNEL_PRESETS.jaunpur;
+
 const state = {
+  channel: savedChannelId,
   supabaseReady: false,
   journeyId: null,
   journeyName: 'Shahi Pul → Mungra',
@@ -1761,7 +1770,22 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
   }
   const hideForPromo = Boolean((orbitShop && orbitShop.hideHud !== false) || haltEvent);
-  lastHudRect = hideForPromo ? null : drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud);
+  const hudMilestones = [];
+  const hudTotalKm = Math.max(0.01, state.routeTable?.totalKm || 1);
+  if (Array.isArray(state.stops)) {
+    state.stops.forEach((st) => {
+      if (st.enabled !== false && Number.isFinite(st.km)) {
+        hudMilestones.push({ frac: st.km / hudTotalKm, kind: 'stop' });
+      }
+    });
+  }
+  if (Array.isArray(state.legSegments) && state.legSegments.length > 1) {
+    for (let mi = 1; mi < state.legSegments.length; mi++) {
+      const sk = state.legSegments[mi]?.kmStart;
+      if (Number.isFinite(sk)) hudMilestones.push({ frac: sk / hudTotalKm, kind: 'stage' });
+    }
+  }
+  lastHudRect = hideForPromo ? null : drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud, hudMilestones);
   if (!isEnd && !hideForPromo) {
     lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
     lastCostRect = drawStatChip(ctx, w, h, '💰', `₹${Math.round(legState.liveCost)}`, state.costChip, '#facc15');
@@ -1923,8 +1947,8 @@ async function refreshSavedRoutes() {
   const list = $('saved-routes-list'); list.innerHTML = '';
   let routes = [];
   if (state.supabaseReady) {
-    try { const r = await fetch('/api/routes?channel=jaunpur', { credentials: 'include' }); const d = await r.json(); if (d.ok) routes = d.routes || []; } catch {}
-  } else routes = (await vaultGet('jaunpur_local_routes')) || [];
+    try { const r = await fetch(`/api/routes?channel=${encodeURIComponent(state.channel || 'jaunpur')}`, { credentials: 'include' }); const d = await r.json(); if (d.ok) routes = d.routes || []; } catch {}
+  } else routes = (await vaultGet(`routes_local_${state.channel || 'jaunpur'}`)) || [];
   routes.forEach((row) => {
     const el = document.createElement('div'); el.className = 'stop-row';
     el.innerHTML = `<button type="button" class="link-btn">${row.name}</button><button type="button" class="btn-mini btn-del">✕</button>`;
@@ -1941,7 +1965,7 @@ async function refreshSavedRoutes() {
     });
     el.querySelector('.btn-del').addEventListener('click', async () => {
       if (state.supabaseReady) await fetch(`/api/routes?id=${encodeURIComponent(row.id)}`, { method: 'DELETE', credentials: 'include' });
-      else { const c = (await vaultGet('jaunpur_local_routes')) || []; await vaultSet('jaunpur_local_routes', c.filter((x) => x.id !== row.id)); }
+      else { const c = (await vaultGet(`routes_local_${state.channel || 'jaunpur'}`)) || []; await vaultSet(`routes_local_${state.channel || 'jaunpur'}`, c.filter((x) => x.id !== row.id)); }
       refreshSavedRoutes();
     });
     list.appendChild(el);
@@ -1956,7 +1980,7 @@ $('btn-save-route').addEventListener('click', async () => {
     hook: state.hook, trip: state.trip, camera: state.camera, stops: state.stops, keyframes: state.keyframes
   };
   if (state.supabaseReady) {
-    const r = await fetch('/api/routes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ channel: 'jaunpur', name, summary_meta: { cost: state.trip.cost }, payload }) });
+    const r = await fetch('/api/routes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ channel: state.channel || 'jaunpur', name, summary_meta: { cost: state.trip.cost }, payload }) });
     const d = await r.json();
     if (r.ok && d.ok) {
       toast('☁ Saved to Supabase!');
@@ -1967,9 +1991,9 @@ $('btn-save-route').addEventListener('click', async () => {
       toast(`Supabase Error: ${errMsg}`, 5000);
     }
   } else {
-    const c = (await vaultGet('jaunpur_local_routes')) || [];
+    const c = (await vaultGet(`routes_local_${state.channel || 'jaunpur'}`)) || [];
     c.unshift({ id: `loc_${Date.now()}`, name, payload });
-    await vaultSet('jaunpur_local_routes', c);
+    await vaultSet(`routes_local_${state.channel || 'jaunpur'}`, c);
     toast('💾 Saved locally!'); refreshSavedRoutes();
   }
 });
@@ -2252,7 +2276,7 @@ $('inp-end-pzoom')?.addEventListener('input', (e) => {
 $('inp-veh-speed')?.addEventListener('input', (e) => {
   const spd = parseFloat(e.target.value) || 120;
   state.trip.speedKmh = spd;
-  $('val-veh-speed').textContent = `${Math.round(spd)} km/h`;
+  if ($('val-veh-speed')) $('val-veh-speed').textContent = `${Math.round(spd)} km/h`;
   if (state.routeTable && state.routeTable.totalKm > 0) {
     const dur = Math.max(5, Math.min(300, Math.round((state.routeTable.totalKm / spd) * 3600 / 25)));
     state.trip.durationSec = dur;
@@ -2925,7 +2949,7 @@ async function autoSaveCurrentJourney() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ id: state.journeyId, channel: 'jaunpur', name, summary_meta, payload })
+      body: JSON.stringify({ id: state.journeyId, channel: state.channel || 'jaunpur', name, summary_meta, payload })
     });
     const d = await r.json();
     if (r.ok && d.ok && d.route?.id) {
@@ -2955,7 +2979,7 @@ async function loadHomeJourneys() {
   let list = [];
   if (state.supabaseReady) {
     try {
-      const r = await fetch('/api/routes?channel=jaunpur', { credentials: 'include' });
+      const r = await fetch(`/api/routes?channel=${encodeURIComponent(state.channel || 'jaunpur')}`, { credentials: 'include' });
       const d = await r.json();
       if (d.ok && Array.isArray(d.routes)) list = d.routes;
     } catch {}
@@ -2998,7 +3022,7 @@ async function loadHomeJourneys() {
       if (!nn || !nn.trim()) return;
       await fetch('/api/routes', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ id: rt.id, channel: 'jaunpur', name: nn.trim(), summary_meta: rt.summary_meta || {}, payload: rt.payload || {} })
+        body: JSON.stringify({ id: rt.id, channel: state.channel || 'jaunpur', name: nn.trim(), summary_meta: rt.summary_meta || {}, payload: rt.payload || {} })
       });
       loadHomeJourneys();
       toast('✓ Journey renamed!');
@@ -3034,16 +3058,70 @@ $('btn-home-logout')?.addEventListener('click', async () => {
   await fetch('/api/auth', { method: 'DELETE', credentials: 'include' });
   location.reload();
 });
+// Unified Stage 1 Apply & Update Route button
+$('btn-apply-stage1')?.addEventListener('click', async () => {
+  syncAutoHudTitle();
+  syncStage1Accordion();
+  markDirty();
+  await rebuildRoute();
+  autoSaveCurrentJourney();
+  toast('✓ Stage 1 Updated & Applied');
+});
+
+// Multi-Channel Switcher (4 Channels: Jaunpur / UP / Bharat / Route Math)
+function getChannelPreset(chId = state.channel) {
+  return CHANNEL_PRESETS[chId] || CHANNEL_PRESETS.jaunpur;
+}
+
+function syncChannelUI() {
+  const preset = getChannelPreset();
+  if ($('sel-home-channel')) $('sel-home-channel').value = preset.id;
+  if ($('sel-studio-channel')) $('sel-studio-channel').value = preset.id;
+  if ($('lbl-home-badge')) $('lbl-home-badge').textContent = preset.badge;
+  state.brand.accent = preset.accent;
+  document.documentElement.style.setProperty('--accent', preset.accent);
+}
+
+async function switchChannel(chId) {
+  const preset = getChannelPreset(chId);
+  state.channel = preset.id;
+  try { localStorage.setItem('ms_active_channel', preset.id); } catch {}
+  syncChannelUI();
+  if ($('home-view') && !$('home-view').classList.contains('hidden')) {
+    await loadHomeJourneys();
+  }
+  if ($('saved-routes-list')) {
+    await refreshSavedRoutes();
+  }
+  toast(`📺 Switched to ${preset.name}`);
+}
+
+$('sel-home-channel')?.addEventListener('change', (e) => switchChannel(e.target.value));
+$('sel-studio-channel')?.addEventListener('change', (e) => switchChannel(e.target.value));
+syncChannelUI();
+
 $('btn-new-journey')?.addEventListener('click', async () => {
-  const title = window.prompt('New Journey Name:', 'Jaunpur New Trip') || 'Jaunpur New Trip';
+  const preset = getChannelPreset();
+  const defTitle = `${preset.name} New Trip`;
+  const title = window.prompt('New Journey Name:', defTitle) || defTitle;
   state.journeyId = null;
   state.journeyName = title.trim();
+  state.start = { ...preset.defaultStart, mediaEl: null, pinSize: 1.0, photoZoom: 1.0 };
+  state.end = { ...preset.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 };
+  state.brand.accent = preset.accent;
+  state.hook.title = preset.defaultHook;
+  state.outro.cta = preset.defaultEndingCta;
+  hudTitleManuallyEdited = false;
+  syncAutoHudTitle();
   state.legs = [];
   state.stops = [];
   state.shops = [];
   state.overlays = [];
   if ($('inp-journey-title')) $('inp-journey-title').value = state.journeyName;
   openStudioView();
+  if (map && preset.defaultCenter) {
+    try { map.jumpTo({ center: preset.defaultCenter, zoom: preset.defaultZoom || 10 }); } catch {}
+  }
   syncInputs();
   renderLegsList();
   renderStopsList();
@@ -3052,7 +3130,7 @@ $('btn-new-journey')?.addEventListener('click', async () => {
   await rebuildRoute();
   renderMultiTrackTimeline();
   scheduleAutoSave();
-  toast(`✨ New Journey "${state.journeyName}" created!`);
+  toast(`✨ New ${preset.name} Journey "${state.journeyName}" created!`);
 });
 $('inp-journey-title')?.addEventListener('input', (e) => {
   state.journeyName = e.target.value;

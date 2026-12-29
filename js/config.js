@@ -36,3 +36,54 @@ export const POLYGON_PALETTE = [
   '#fb7185', '#14b8a6', '#eab308', '#6366f1',
   '#f97316', '#ec4899', '#84cc16', '#06b6d4'
 ];
+
+export const CHANNEL_PRESETS = {
+  jaunpur: {
+    id: 'jaunpur',
+    name: 'Jaunpur Ki Life',
+    badge: '🟠 Jaunpur Ki Life — Pro Studio',
+    accent: '#f59e0b',
+    defaultCenter: [82.685, 25.752],
+    defaultZoom: 11.2,
+    defaultStart: { name: 'जौनपुर शाही पुल', lat: 25.74944, lng: 82.68494 },
+    defaultEnd: { name: 'मुंगरा बादशाहपुर', lat: 25.6626, lng: 82.1955 },
+    defaultHook: 'शाही पुल → मुंगरा बादशाहपुर (कितना खर्च?)',
+    defaultEndingCta: 'अगला रूट कौन सा? 👇 कमेंट करें'
+  },
+  up: {
+    id: 'up',
+    name: 'UP Ki Life',
+    badge: '🔵 UP Ki Life — Pro Studio',
+    accent: '#38bdf8',
+    defaultCenter: [80.9462, 26.8467],
+    defaultZoom: 7.4,
+    defaultStart: { name: 'लखनऊ (चारबाग)', lat: 26.8318, lng: 80.9191 },
+    defaultEnd: { name: 'अयोध्या धाम', lat: 26.7996, lng: 82.1998 },
+    defaultHook: 'लखनऊ → अयोध्या धाम (कितना खर्च और समय?)',
+    defaultEndingCta: 'UP का अगला रूट कौन सा? 👇 कमेंट करें'
+  },
+  bharat: {
+    id: 'bharat',
+    name: 'Bharat Ki Life',
+    badge: '🟢 Bharat Ki Life — Pro Studio',
+    accent: '#10b981',
+    defaultCenter: [78.9629, 22.5937],
+    defaultZoom: 4.8,
+    defaultStart: { name: 'नई दिल्ली', lat: 28.6139, lng: 77.2090 },
+    defaultEnd: { name: 'मुंबई', lat: 19.0760, lng: 72.8777 },
+    defaultHook: 'दिल्ली → मुंबई (असली सफर और खर्च)',
+    defaultEndingCta: 'भारत का अगला रूट कौन सा? 👇 कमेंट करें'
+  },
+  routemath: {
+    id: 'routemath',
+    name: 'Route Math',
+    badge: '🟣 Route Math — Pro Studio',
+    accent: '#a855f7',
+    defaultCenter: [78.9629, 22.5937],
+    defaultZoom: 4.8,
+    defaultStart: { name: 'New Delhi', lat: 28.6139, lng: 77.2090 },
+    defaultEnd: { name: 'Bengaluru', lat: 12.9716, lng: 77.5946 },
+    defaultHook: 'Delhi → Bengaluru (Distance & Cost Math)',
+    defaultEndingCta: 'Comment the next route! 👇'
+  }
+};
