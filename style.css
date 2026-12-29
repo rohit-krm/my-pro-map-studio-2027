@@ -635,3 +635,76 @@ input[type="range"] {
   cursor: pointer;
   border: 1px solid #ffffff;
 }
+
+
+/* ==========================================================================
+   V16: TRUE STEP-BY-STEP GUIDED WIZARD LAYOUT
+   ========================================================================== */
+.wiz-hidden {
+  display: none !important;
+}
+.wizard-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: #080e1c;
+  border-bottom: 1px solid #1b2842;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.wiz-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #243554;
+  background: #0f172a;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+.wiz-pill:hover { border-color: #f59e0b; color: #f8fafc; }
+.wiz-pill.done {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+.wiz-pill.active {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  border-color: #fbbf24;
+  color: #0b1120;
+  font-weight: 800;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+}
+.wiz-arrow {
+  color: #475569;
+  font-size: 11px;
+  font-weight: 800;
+}
+.wizard-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 16px;
+  background: #080e1c;
+  border-top: 1px solid #1b2842;
+  flex-shrink: 0;
+}
+.wiz-step-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+}
+/* Clean inner sub-tabs when on Step 4 (Hook/Outro) or Step 5 (3D/Clock) */
+#studio-view[data-wizard-step="hook"] .sidebar-right .tab-bar button[data-rtab="vehicle"],
+#studio-view[data-wizard-step="hook"] .sidebar-right .tab-bar button[data-rtab="clock"],
+#studio-view[data-wizard-step="cam"] .sidebar-right .tab-bar button[data-rtab="hook"],
+#studio-view[data-wizard-step="cam"] .sidebar-right .tab-bar button[data-rtab="outro"],
+#studio-view[data-wizard-step="route"] .sidebar-left .tab-bar,
+#studio-view[data-wizard-step="stops"] .sidebar-left .tab-bar,
+#studio-view[data-wizard-step="promo"] .sidebar-left .tab-bar {
+  display: none !important;
+}

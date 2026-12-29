@@ -351,6 +351,8 @@ async function bootStudio() {
   wireSmartSearches();
   try { await refreshSavedRoutes(); } catch {}
   try { await rebuildRoute(); } catch (e) { toast('Route init error: ' + e.message, 4000); }
+  if (typeof applyWizardStep === 'function') applyWizardStep(0);
+  if (typeof applyWizardStep === 'function') applyWizardStep(0);
 }
 
 function syncInputs() {
@@ -1249,7 +1251,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
     map.jumpTo({ center: camCenter, zoom: camZ, pitch: camPitch, bearing: camBear, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     const sPt = map.project([state.start.lng, state.start.lat]);
-    if (isEnd && Array.isArray(state.legSegments) && state.legSegments.length > 1) {
+    if (Array.isArray(state.legSegments) && state.legSegments.length > 1) {
     for (let i = 0; i < state.legSegments.length - 1; i++) {
       const sg = state.legSegments[i];
       if (sg.mode === 'walk' || !sg.endPt) continue;
@@ -2989,4 +2991,106 @@ function renderMultiTrackTimeline() {
   activeSpan.style.color = '#e0f2fe';
   activeSpan.textContent = 'Clock + HUD Active';
   hudBar.appendChild(activeSpan);
+}
+
+
+// ==============================================================================
+// V16: TRUE STEP-BY-STEP GUIDED WIZARD CONTROLLER
+// Only shows the active step's controls alongside the live preview (or fullscreen Preview & Export on Step 6!)
+// ==============================================================================
+const WIZARD_STEPS = [
+  { key: 'route',  label: '1. Route',       showLeft: true,  leftPane: 'lp-route',    showRight: false, rightPane: null },
+  { key: 'stops',  label: '2. Stops',       showLeft: true,  leftPane: 'lp-stops',    showRight: false, rightPane: null },
+  { key: 'promo',  label: '3. Promo',       showLeft: true,  leftPane: 'lp-promo',    showRight: false, rightPane: null },
+  { key: 'hook',   label: '4. Hook/Outro',  showLeft: false, leftPane: null,          showRight: true,  rightPane: 'rp-hook' },
+  { key: 'cam',    label: '5. 3D & Clock',  showLeft: false, leftPane: null,          showRight: true,  rightPane: 'rp-vehicle' },
+  { key: 'export', label: '6. Export',      showLeft: false, leftPane: null,          showRight: false, rightPane: null }
+];
+let curWizardIdx = 0;
+
+function applyWizardStep(idx) {
+  curWizardIdx = Math.max(0, Math.min(WIZARD_STEPS.length - 1, idx));
+  const step = WIZARD_STEPS[curWizardIdx];
+  const shell = $('studio-view');
+  if (!shell) return;
+
+  shell.dataset.wizardStep = step.key;
+
+  // Toggle Left & Right Sidebars strictly for this step!
+  const leftBar = shell.querySelector('.sidebar-left');
+  const rightBar = shell.querySelector('.sidebar-right');
+  const body = shell.querySelector('.studio-body-3col');
+
+  if (leftBar) leftBar.classList.toggle('wiz-hidden', !step.showLeft);
+  if (rightBar) rightBar.classList.toggle('wiz-hidden', !step.showRight);
+
+  if (body) {
+    if (step.showLeft && !step.showRight) {
+      body.style.gridTemplateColumns = '340px 1fr';
+    } else if (!step.showLeft && step.showRight) {
+      body.style.gridTemplateColumns = '1fr 340px';
+    } else {
+      body.style.gridTemplateColumns = '1fr';
+    }
+  }
+
+  // Activate the matching pane inside the visible sidebar
+  if (step.showLeft && step.leftPane) {
+    document.querySelectorAll('.ltab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== step.leftPane));
+    document.querySelectorAll('[data-ltab]').forEach((b) => b.classList.toggle('active', `lp-${b.dataset.ltab}` === step.leftPane));
+  }
+  if (step.showRight && step.rightPane) {
+    document.querySelectorAll('.rtab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== step.rightPane));
+    document.querySelectorAll('[data-rtab]').forEach((b) => b.classList.toggle('active', `rp-${b.dataset.rtab}` === step.rightPane));
+  }
+
+  // Update Top Wizard Step Bar pills
+  document.querySelectorAll('.wiz-pill').forEach((btn, i) => {
+    btn.classList.toggle('active', i === curWizardIdx);
+    btn.classList.toggle('done', i < curWizardIdx);
+  });
+
+  // Update Bottom Back / Next buttons
+  const btnPrev = $('btn-wiz-prev');
+  const btnNext = $('btn-wiz-next');
+  const lblStep = $('lbl-wiz-step');
+  if (btnPrev) btnPrev.disabled = (curWizardIdx === 0);
+  if (btnNext) {
+    if (curWizardIdx === WIZARD_STEPS.length - 1) {
+      btnNext.textContent = '↓ Export MP4';
+    } else {
+      btnNext.textContent = `Next: ${WIZARD_STEPS[curWizardIdx + 1].label} →`;
+    }
+  }
+  if (lblStep) lblStep.textContent = `Step ${curWizardIdx + 1} / ${WIZARD_STEPS.length}: ${step.label}`;
+
+  // Smoothly jump preview to relevant phase when stepping into Hook/Outro/Export
+  if (step.key === 'hook') { curSec = 0.8; }
+  else if (step.key === 'cam') { curSec = Math.min(getTotalSec() * 0.5, getHookDur() + 2.5); }
+
+  setTimeout(() => {
+    resizeCanvas();
+    if (state.routeTable) renderFrame(curSec, true, 0.033);
+    renderMultiTrackTimeline();
+  }, 55);
+}
+
+// Wire top wizard step pills
+document.querySelectorAll('.wiz-pill').forEach((btn, i) => {
+  btn.addEventListener('click', () => applyWizardStep(i));
+});
+
+$('btn-wiz-prev')?.addEventListener('click', () => applyWizardStep(curWizardIdx - 1));
+$('btn-wiz-next')?.addEventListener('click', () => {
+  if (curWizardIdx === WIZARD_STEPS.length - 1) {
+    $('btn-export-mp4')?.click();
+  } else {
+    applyWizardStep(curWizardIdx + 1);
+  }
+});
+
+// Initialize on Step 1 (Route) whenever studio boots or opens!
+const _v16OrigOpenStudio = typeof openStudioView === 'function' ? openStudioView : null;
+if (_v16OrigOpenStudio) {
+  setTimeout(() => { applyWizardStep(0); }, 180);
 }

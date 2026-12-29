@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v15</title>
+  <title>Jaunpur Ki Life — Pro Studio v16</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="home-view" class="home-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v15</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v16</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-home-cloud" class="cloud-pill">☁️ Supabase Ready</span>
@@ -54,18 +54,25 @@
         <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:175px;padding:4px 8px;font-size:12px;font-weight:700;" />
         <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
       </div>
-      <div class="readiness-bar" title="Auto-Checklist">
-        <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
-        <label id="chk-step-end" class="ready-pill"><input type="checkbox" disabled /> End</label>
-        <label id="chk-step-route" class="ready-pill"><input type="checkbox" disabled /> Route</label>
-        <label id="chk-step-time" class="ready-pill"><input type="checkbox" disabled /> Time</label>
-      </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
         <button id="btn-logout" type="button" class="btn-ghost">🔒 Lock</button>
       </div>
     </header>
 
+    <nav class="wizard-bar" aria-label="Studio Steps">
+      <button type="button" class="wiz-pill active" data-wiz="0">📍 1. Route</button>
+      <span class="wiz-arrow">→</span>
+      <button type="button" class="wiz-pill" data-wiz="1">🚩 2. Stops</button>
+      <span class="wiz-arrow">→</span>
+      <button type="button" class="wiz-pill" data-wiz="2">🏪 3. Promo</button>
+      <span class="wiz-arrow">→</span>
+      <button type="button" class="wiz-pill" data-wiz="3">⚡ 4. Hook/Outro</button>
+      <span class="wiz-arrow">→</span>
+      <button type="button" class="wiz-pill" data-wiz="4">🚗 5. 3D &amp; Clock</button>
+      <span class="wiz-arrow">→</span>
+      <button type="button" class="wiz-pill" data-wiz="5">🎬 6. Export</button>
+    </nav>
     <div class="studio-body-3col">
       <!-- LEFT SIDEBAR: DEDICATED ROUTE TAB + DEDICATED STOPS TAB -->
       <aside class="sidebar sidebar-left">
@@ -513,9 +520,14 @@
         </div>
       </aside>
     </div>
+    <footer class="wizard-footer">
+      <button id="btn-wiz-prev" type="button" class="btn-secondary" style="width:auto;padding:7px 16px;">← Back</button>
+      <span id="lbl-wiz-step" class="wiz-step-lbl">Step 1 / 6: 1. Route</span>
+      <button id="btn-wiz-next" type="button" class="btn-primary" style="width:auto;padding:7px 18px;">Next: 2. Stops →</button>
+    </footer>
   </section>
 
-    <div id="setup-alert-modal" class="alert-modal-overlay hidden">
+  <div id="setup-alert-modal" class="alert-modal-overlay hidden">
     <div class="alert-modal-card">
       <div class="alert-modal-head">⚡ Setup Complete Karein</div>
       <p class="alert-modal-sub">Play ya Export karne se pehle ye cheezein set karein:</p>
