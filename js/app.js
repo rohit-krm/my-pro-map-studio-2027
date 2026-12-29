@@ -24,6 +24,8 @@ import {
   drawLiveClock,
   drawStatChip,
   draw3DRoadsideShop,
+  draw3DPromoPin,
+  drawCelebrationBurst,
   drawHookTitle,
   drawHighwayStopBoard,
   drawPromoBillboard,
@@ -58,7 +60,7 @@ const state = {
     neonColor: '#00f0ff',
     titleOn: true,
     title: JAUNPUR_CONFIG.defaultHook,
-    boxStyle: 'clean_float',
+    boxStyle: 'frosted_glass',
     grad: 'blue_gold',
     customColorOn: false,
     customColor: '#facc15',
@@ -84,7 +86,7 @@ const state = {
     durationSec: 22,
     speedKmh: 120,
     glideSec: 0.55,
-    endHoldSec: 3.0,
+    endHoldSec: 3.5,
     timeLabel: '1h 15m',
     cost: 180,
     cta: JAUNPUR_CONFIG.defaultEndingCta
@@ -103,6 +105,7 @@ const state = {
   costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
   kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
+  outro: { style: 'pop_zoom_neon', fx: 'confetti', showNeon: true },
   shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
@@ -389,6 +392,10 @@ function syncInputs() {
   if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
   if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
   if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
+  if ($('sel-outro-style')) $('sel-outro-style').value = state.outro.style || 'pop_zoom_neon';
+  if ($('inp-outro-dur')) { $('inp-outro-dur').value = state.trip.endHoldSec || 3.5; $('val-outro-dur').textContent = `${(state.trip.endHoldSec || 3.5).toFixed(1)}s`; }
+  if ($('sel-outro-fx')) $('sel-outro-fx').value = state.outro.fx || 'confetti';
+  if ($('chk-outro-neon')) $('chk-outro-neon').checked = state.outro.showNeon !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -440,7 +447,11 @@ function initMap() {
     if (state.routeTable) {
       map.getSource('ms-road-full')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: state.routeTable.coords } });
     }
-    if (!pickTarget) renderFrame(curSec, true, 0.033);
+    if (pickTarget === 'stop' || pickTarget === 'shop' || pickTarget === 'leg') {
+      setTrackModeVisibility('road', state.routeTable ? state.routeTable.coords : []);
+    } else if (!pickTarget) {
+      renderFrame(curSec, true, 0.033);
+    }
   });
 
   map.on('move', () => {
@@ -626,7 +637,8 @@ function enterPickMode(target) {
     start: '🟢 Drag Map → Lock Start',
     end: '🔴 Drag Map → Lock End',
     stop: '🚩 Drag Map → Lock Stop',
-    promo: '📢 Drag Map → Lock Promo'
+    shop: '🏪 Drag Map → Pin Sponsor Shop',
+    leg: '🔗 Drag Map → Pin Leg Destination'
   };
   $('pick-title').textContent = labels[target] || '📌 Drag Map to Pin';
   $('inp-pick-search').value = '';
@@ -634,7 +646,8 @@ function enterPickMode(target) {
   $('preview-frame').classList.add('pick-expanded');
   $('pick-overlay').classList.remove('hidden');
   $('overlay-canvas').style.opacity = '0';
-  setTrackModeVisibility('none');
+  const showRouteInPicker = (target === 'stop' || target === 'shop' || target === 'leg');
+  setTrackModeVisibility(showRouteInPicker ? 'road' : 'none', showRouteInPicker && state.routeTable ? state.routeTable.coords : []);
   // Auto-enable Google Place Names during Map Pinning so villages/bazaars are easy to spot!
   state.pickShowLabels = true;
   syncPickLabelsBtn();
@@ -1178,16 +1191,75 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const kBear = 1 - Math.exp(-2.0 * dtHint);
 
   let activeBearing = smoothBearing;
+  const outroElapsed = isEnd ? Math.max(0, rawDriveSec - totalDriveWithOrbits) : 0;
   if (isEnd) {
-    const endK = easeInOutCubic(Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 1.2));
-    activeBearing = lerpAngle(smoothBearing, 0, endK);
-    map.jumpTo({
-      center: [pose.lng + (midLng - pose.lng) * endK, pose.lat + (midLat - pose.lat) * endK],
-      zoom: smoothZoom + (fitZ - smoothZoom) * endK,
-      pitch: smoothTilt * (1 - endK),
-      bearing: activeBearing,
-      padding: { top: Math.round(shiftDownPx * 2 * (1 - endK)), bottom: 0, left: 0, right: 0 }
-    });
+    const oStyle = state.outro?.style || 'pop_zoom_neon';
+    if (oStyle === 'hero_freeze') {
+      const zIn = easeOutBack(Math.min(1, outroElapsed / 0.65));
+      activeBearing = smoothBearing;
+      map.jumpTo({
+        center: [state.end.lng, state.end.lat],
+        zoom: Math.min(17.2, smoothZoom + zIn * 1.1),
+        pitch: Math.min(60, smoothTilt + zIn * 6),
+        bearing: activeBearing,
+        padding: { top: Math.round(shiftDownPx * 0.8), bottom: 0, left: 0, right: 0 }
+      });
+    } else if (oStyle === 'orbit_zoom_neon') {
+      if (outroElapsed < 1.35) {
+        const u = outroElapsed / 1.35;
+        activeBearing = smoothBearing + u * 110;
+        map.jumpTo({
+          center: [state.end.lng, state.end.lat],
+          zoom: Math.min(17.0, smoothZoom + Math.sin(u * Math.PI) * 1.2),
+          pitch: 56,
+          bearing: activeBearing,
+          padding: { top: Math.round(shiftDownPx * 0.6), bottom: 0, left: 0, right: 0 }
+        });
+      } else {
+        const endK = easeInOutCubic(Math.min(1, (outroElapsed - 1.35) / 1.1));
+        activeBearing = lerpAngle(smoothBearing + 110, 0, endK);
+        map.jumpTo({
+          center: [state.end.lng + (midLng - state.end.lng) * endK, state.end.lat + (midLat - state.end.lat) * endK],
+          zoom: smoothZoom + (fitZ - smoothZoom) * endK,
+          pitch: 56 * (1 - endK),
+          bearing: activeBearing,
+          padding: { top: Math.round(shiftDownPx * 0.6 * (1 - endK)), bottom: 0, left: 0, right: 0 }
+        });
+      }
+    } else if (oStyle === 'pop_zoom_neon') {
+      // Pattern 1 (Default): 0.95s Destination Pop-Zoom + Mega Confetti -> Crisp Jump/Zoom-Out to Full Neon Overview!
+      if (outroElapsed < 0.95) {
+        const u = easeOutBack(Math.min(1, outroElapsed / 0.55));
+        activeBearing = smoothBearing;
+        map.jumpTo({
+          center: [state.end.lng, state.end.lat],
+          zoom: Math.min(17.2, smoothZoom + u * 1.15),
+          pitch: Math.min(58, smoothTilt + u * 5),
+          bearing: activeBearing,
+          padding: { top: Math.round(shiftDownPx * 0.8), bottom: 0, left: 0, right: 0 }
+        });
+      } else {
+        const endK = easeInOutCubic(Math.min(1, (outroElapsed - 0.95) / 0.85));
+        activeBearing = lerpAngle(smoothBearing, 0, endK);
+        map.jumpTo({
+          center: [state.end.lng + (midLng - state.end.lng) * endK, state.end.lat + (midLat - state.end.lat) * endK],
+          zoom: Math.min(17.2, smoothZoom + 1.15) + (fitZ - Math.min(17.2, smoothZoom + 1.15)) * endK,
+          pitch: Math.min(58, smoothTilt + 5) * (1 - endK),
+          bearing: activeBearing,
+          padding: { top: Math.round(shiftDownPx * 0.8 * (1 - endK)), bottom: 0, left: 0, right: 0 }
+        });
+      }
+    } else {
+      const endK = easeInOutCubic(Math.min(1, outroElapsed / 1.15));
+      activeBearing = lerpAngle(smoothBearing, 0, endK);
+      map.jumpTo({
+        center: [pose.lng + (midLng - pose.lng) * endK, pose.lat + (midLat - pose.lat) * endK],
+        zoom: smoothZoom + (fitZ - smoothZoom) * endK,
+        pitch: smoothTilt * (1 - endK),
+        bearing: activeBearing,
+        padding: { top: Math.round(shiftDownPx * 2 * (1 - endK)), bottom: 0, left: 0, right: 0 }
+      });
+    }
   } else if (orbitShop) {
     // Cinematic 360° Orbit Zoom around the 3D Sponsor Shop!
     const bell = Math.sin(orbitProg * Math.PI); // 0 -> 1 -> 0 smooth zoom-in & out
@@ -1224,65 +1296,13 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
   doneCoords.push([pose.lng, pose.lat]);
-  // Live Clock & North/South-Aware Directional Sunlight!
-  const currentClockMins = startClockMins + tripRealMins * distFrac;
-  const solar = state.clock.sunlightOn
-    ? drawDirectionalSunlight(ctx, w, h, currentClockMins / 60, activeBearing)
-    : { isNight: false };
-  const isNight = Boolean(solar.isNight);
-
-  if (state.routeMode === 'road') {
-    setTrackModeVisibility('road', doneCoords);
-  } else if (state.routeMode === 'train') {
-    setTrackModeVisibility('train', doneCoords);
-  } else {
-    setTrackModeVisibility('none');
-    drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, neonCol, w, h);
-  }
-  // Stops & Promo Billboards: Appear immediately on entering viewport; COMPLETELY HIDDEN on Final Review!
-  if (state.stopsVisible && !isEnd) {
-    state.stops.forEach((st) => {
-      if (st.enabled === false) return;
-      const p = map.project([st.lng, st.lat]);
-      if (p.x < -35 || p.x > w + 35 || p.y < 12 || p.y > h + 28) return;
-      const topFade = Math.min(1, Math.max(0.18, (p.y - 12) / 52));
-      if (st.isPromo) drawPromoBillboard(ctx, p.x, p.y, st.name, accent, topFade);
-      else drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, km >= (st.km || 0), topFade);
-    });
-  }
-
-  // 3D Roadside Sponsor Shops (hidden on Final Review!)
-  if (!isEnd && Array.isArray(state.shops)) {
-    state.shops.forEach((sh) => {
-      if (sh.enabled === false) return;
-      const p = map.project([sh.lng, sh.lat]);
-      if (p.x < -70 || p.x > w + 70 || p.y < 10 || p.y > h + 70) return;
-      const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
-      draw3DRoadsideShop(ctx, p.x, p.y, sh, { scale: 1.0, isNight, isSpotlight: isSpot, sec: s });
-    });
-  }
-
-  // Start Pin (visible near start AND super-bold creative on Final Review!)
-  const sPt3 = map.project([state.start.lng, state.start.lat]);
-  if ((isEnd || km < 3.5) && sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
-    drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
-  }
-
-  // End Radar Pin (super-bold creative on Final Review!)
-  const ePt = map.project([state.end.lng, state.end.lat]);
-  if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
-    drawRadarPin(ctx, ePt.x, ePt.y, 17 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.2 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
-  }
-
-  // Vehicle with Exact Old-App Exponential Steering Smoothing (1 - exp(-7.5 * dt))
-  if (!isEnd && distFrac < 0.992) {
-    const arrivalAlpha = distFrac > 0.955 ? Math.max(0, 1 - (distFrac - 0.955) / 0.037) : 1;
-    ctx.save(); ctx.globalAlpha = arrivalAlpha;
-    const vp = map.project([pose.lng, pose.lat]);
-    const vpAhead = map.project([aheadPose.lng, aheadPose.lat]);
-    const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
-      ? Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2
-      : 0;
+  // Compute Vehicle Screen Pose FIRST (for real ground-illuminating headlights + clean Z-order!)
+  const vp = map.project([pose.lng, pose.lat]);
+  const vpAhead = map.project([aheadPose.lng, aheadPose.lat]);
+  const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
+    ? Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2
+    : 0;
+  if (!isEnd) {
     if (instant) {
       smoothAngle = rawAng;
       wheelSteer = 0;
@@ -1293,7 +1313,35 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       wheelSteer = wheelSteer * 0.7 + diff * 0.3;
       smoothAngle += diff * (1 - Math.exp(-7.5 * dtHint));
     }
+  }
 
+  // Live Clock & North/South-Aware Directional Sunlight WITH REAL GROUND-ILLUMINATING HEADLIGHT CUTOUT!
+  const currentClockMins = startClockMins + tripRealMins * distFrac;
+  const headlightCfg = (!isEnd && distFrac < 0.99 && state.routeMode !== 'flight')
+    ? { x: vp.x, y: vp.y, angRad: smoothAngle, scale: state.vehicle.size, isTrain: state.routeMode === 'train' }
+    : null;
+  const solar = state.clock.sunlightOn
+    ? drawDirectionalSunlight(ctx, w, h, currentClockMins / 60, activeBearing, headlightCfg)
+    : { isNight: false };
+  const isNight = Boolean(solar.isNight);
+
+  // Route Track / Outro Glowing Neon Overview
+  if (isEnd && state.outro?.showNeon !== false && outroElapsed >= 0.75) {
+    setTrackModeVisibility('none');
+    drawNeonLaser(ctx, map, state.routeTable.coords, 1, neonCol, w, h);
+  } else if (state.routeMode === 'road') {
+    setTrackModeVisibility('road', doneCoords);
+  } else if (state.routeMode === 'train') {
+    setTrackModeVisibility('train', doneCoords);
+  } else {
+    setTrackModeVisibility('none');
+    drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, neonCol, w, h);
+  }
+
+  // 1. DRAW VEHICLE FIRST -> Car naturally drives UNDERNEATH Highway Stop Boards!
+  if (!isEnd && distFrac < 0.992) {
+    const arrivalAlpha = distFrac > 0.955 ? Math.max(0, 1 - (distFrac - 0.955) / 0.037) : 1;
+    ctx.save(); ctx.globalAlpha = arrivalAlpha;
     const drawSize = Math.round(86 * state.vehicle.size);
 
     if (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb()) {
@@ -1305,7 +1353,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         animOn: true,
         animSpeed: state.vehicle.animSpeed,
         spdFactor: speedFactor,
-        isStopped: false
+        isStopped: Boolean(orbitShop)
       });
       if (snap) ctx.drawImage(snap, vp.x - drawSize / 2, vp.y - drawSize / 2, drawSize, drawSize);
     } else if (state.vehicle.customType === 'image' && state.vehicle.customImg) {
@@ -1336,16 +1384,77 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       try {
         soundEngine.updateLive(
           (state.camera.bgmMode && state.camera.bgmMode !== 'auto') ? state.camera.bgmMode : (state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car'),
-          speedFactor, s, dtHint, false
+          orbitShop ? 0.15 : speedFactor, s, dtHint, Boolean(orbitShop)
         );
       } catch {}
     }
     ctx.restore();
   }
 
+  // 2. DRAW STOPS OVER VEHICLE (Car drives UNDERNEATH!) + Short 1.6s Explosive Confetti/Balloons!
+  if (state.stopsVisible && !isEnd) {
+    const avgKmPerSec = state.routeTable.totalKm / Math.max(0.5, state.trip.durationSec);
+    state.stops.forEach((st) => {
+      if (st.enabled === false) return;
+      const p = map.project([st.lng, st.lat]);
+      if (p.x < -35 || p.x > w + 35 || p.y < 12 || p.y > h + 28) return;
+      const topFade = Math.min(1, Math.max(0.18, (p.y - 12) / 52));
+      const passed = km >= (st.km || 0);
+      drawHighwayStopBoard(ctx, p.x, p.y, st.name, st.color, passed, topFade);
+
+      // Short explosive celebration burst when car crosses this stop!
+      if (passed && st.fx && st.fx !== 'none') {
+        const sinceSec = (km - (st.km || 0)) / Math.max(0.1, avgKmPerSec);
+        if (sinceSec >= 0 && sinceSec <= 1.75) {
+          drawCelebrationBurst(ctx, p.x, p.y - 18, sinceSec, st.fx, st.fxIntensity || 'med');
+        }
+      }
+    });
+  }
+
+  // 3. DRAW 3D ROADSIDE SPONSOR SHOPS / MEDIA PINS (Auto Left/Right Roadside Offset — never blocking asphalt!)
+  if (!isEnd && Array.isArray(state.shops)) {
+    state.shops.forEach((sh) => {
+      if (sh.enabled === false) return;
+      const p = map.project([sh.lng, sh.lat]);
+      if (p.x < -80 || p.x > w + 80 || p.y < 10 || p.y > h + 80) return;
+
+      // Auto-detect Left vs Right side of road so shop sits cleanly beside asphalt!
+      const roadPose = sampleAtKm(state.routeTable, sh.km || 0);
+      const rp = map.project([roadPose.lng, roadPose.lat]);
+      const dx = p.x - rp.x;
+      const sideSign = Math.abs(dx) > 4 ? Math.sign(dx) : 1;
+      const minClear = 26;
+      const drawX = Math.abs(dx) < minClear ? rp.x + sideSign * minClear : p.x;
+      const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
+
+      if (sh.displayStyle === 'pin') {
+        draw3DPromoPin(ctx, drawX, p.y, sh, { scale: sh.scale || 1.0, isSpotlight: isSpot, sec: s, w });
+      } else {
+        draw3DRoadsideShop(ctx, drawX, p.y, sh, { scale: sh.scale || 1.0, isNight, isSpotlight: isSpot, sec: s });
+      }
+    });
+  }
+
+  // 4. START & END PINS + MEGA DESTINATION CELEBRATION BURST!
+  const sPt3 = map.project([state.start.lng, state.start.lat]);
+  if ((isEnd || km < 3.5) && sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
+    drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
+  }
+
+  const ePt = map.project([state.end.lng, state.end.lat]);
+  if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
+    drawRadarPin(ctx, ePt.x, ePt.y, 17 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
+    // MEGA Finale Celebration right as car arrives (clears in 1.6s before full zoom-out settles!)
+    if (isEnd && outroElapsed <= 1.75 && state.outro?.fx && state.outro.fx !== 'none') {
+      drawCelebrationBurst(ctx, ePt.x, ePt.y - 22, outroElapsed, state.outro.fx, 'mega');
+    }
+  }
+
   const legState = getCumulativeLegMetrics(km, distFrac);
-  lastHudRect = drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud);
-  if (!isEnd) {
+  const hideForPromo = Boolean(orbitShop && orbitShop.hideHud !== false);
+  lastHudRect = hideForPromo ? null : drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud);
+  if (!isEnd && !hideForPromo) {
     lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
     lastCostRect = drawStatChip(ctx, w, h, '💰', `₹${Math.round(legState.liveCost)}`, state.costChip, '#facc15');
     lastKmRect = drawStatChip(ctx, w, h, '📍', `${Math.round(km)} / ${Math.round(state.routeTable.totalKm)} km`, state.kmChip, '#38bdf8');
@@ -1674,6 +1783,25 @@ function renderOverlaysList() {
       </div>
       <div class="hint" style="margin-top:4px;opacity:0.7">✋ Preview screen par drag karke position set karein</div>
     `;
+    div.querySelector('[data-act="media"]')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const url = URL.createObjectURL(f);
+      if (f.type.startsWith('video/')) {
+        const v = document.createElement('video');
+        v.src = url; v.muted = true; v.loop = true; v.playsInline = true; v.play().catch(() => {});
+        sh.mediaEl = v;
+      } else {
+        const im = new Image();
+        im.onload = () => renderFrame(curSec, true, 0.033);
+        im.src = url;
+        sh.mediaEl = im;
+      }
+      sh.displayStyle = 'pin';
+      markDirty();
+      renderShopsList();
+      toast('✓ Promo Media attached to 3D Pin!');
+    });
     div.querySelector('[data-act="del"]').addEventListener('click', () => {
       state.overlays.splice(idx, 1);
       markDirty();
@@ -1690,6 +1818,10 @@ function renderOverlaysList() {
   if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
   if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
   if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
+  if ($('sel-outro-style')) $('sel-outro-style').value = state.outro.style || 'pop_zoom_neon';
+  if ($('inp-outro-dur')) { $('inp-outro-dur').value = state.trip.endHoldSec || 3.5; $('val-outro-dur').textContent = `${(state.trip.endHoldSec || 3.5).toFixed(1)}s`; }
+  if ($('sel-outro-fx')) $('sel-outro-fx').value = state.outro.fx || 'confetti';
+  if ($('chk-outro-neon')) $('chk-outro-neon').checked = state.outro.showNeon !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -1747,6 +1879,10 @@ $('btn-add-ov-counter')?.addEventListener('click', () => {
   if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
   if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
   if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
+  if ($('sel-outro-style')) $('sel-outro-style').value = state.outro.style || 'pop_zoom_neon';
+  if ($('inp-outro-dur')) { $('inp-outro-dur').value = state.trip.endHoldSec || 3.5; $('val-outro-dur').textContent = `${(state.trip.endHoldSec || 3.5).toFixed(1)}s`; }
+  if ($('sel-outro-fx')) $('sel-outro-fx').value = state.outro.fx || 'confetti';
+  if ($('chk-outro-neon')) $('chk-outro-neon').checked = state.outro.showNeon !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -1787,6 +1923,10 @@ $('btn-add-ov-text')?.addEventListener('click', () => {
   if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
   if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
   if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
+  if ($('sel-outro-style')) $('sel-outro-style').value = state.outro.style || 'pop_zoom_neon';
+  if ($('inp-outro-dur')) { $('inp-outro-dur').value = state.trip.endHoldSec || 3.5; $('val-outro-dur').textContent = `${(state.trip.endHoldSec || 3.5).toFixed(1)}s`; }
+  if ($('sel-outro-fx')) $('sel-outro-fx').value = state.outro.fx || 'confetti';
+  if ($('chk-outro-neon')) $('chk-outro-neon').checked = state.outro.showNeon !== false;
   renderLegsList();
   updateReadinessChecklist();
   updateReadinessChecklist();
@@ -1886,9 +2026,17 @@ function renderShopsList() {
       </div>
       <input type="text" data-k="name" value="${sh.name || ''}" placeholder="Shop / Sponsor Name..." style="margin-top:4px" />
       <input type="text" data-k="offer" value="${sh.offer || ''}" placeholder="Offer / Tagline (e.g. 20% OFF)" style="margin-top:4px" />
+      <div class="row" style="margin-top:4px;gap:4px">
+        <select data-k="displayStyle" style="flex:1;font-size:11px;">
+          <option value="shop" ${(!sh.displayStyle || sh.displayStyle === 'shop') ? 'selected' : ''}>🏪 3D Shop</option>
+          <option value="pin" ${sh.displayStyle === 'pin' ? 'selected' : ''}>📍 3D Media Pin</option>
+        </select>
+        <input type="color" data-k="color" value="${sh.color || '#facc15'}" style="width:28px;height:24px;border:none;padding:0;background:none;cursor:pointer;" />
+      </div>
+      <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Attach Photo / Video (for Pin) <input type="file" accept="image/*,video/*" class="hidden" data-act="media" /></label>
       <div class="row-between" style="margin-top:6px">
-        <label class="row" style="gap:4px"><input type="checkbox" ${sh.orbitZoom !== false ? 'checked' : ''} data-k="orbitZoom" /><span class="hint">🎥 360° Orbit Zoom</span></label>
-        <input type="color" data-k="color" value="${sh.color || '#facc15'}" style="width:26px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
+        <label class="row" style="gap:4px"><input type="checkbox" ${sh.orbitZoom !== false ? 'checked' : ''} data-k="orbitZoom" /><span class="hint">🎥 360° Orbit</span></label>
+        <label class="row" style="gap:4px"><input type="checkbox" ${sh.hideHud !== false ? 'checked' : ''} data-k="hideHud" /><span class="hint">Hide HUD</span></label>
       </div>
       <label class="slider-lbl" style="margin-top:4px">Orbit Pause <strong>${(sh.orbitSec || 3.2).toFixed(1)}s</strong><input type="range" data-k="orbitSec" min="1.5" max="6.0" step="0.5" value="${sh.orbitSec || 3.2}" /></label>
     `;
@@ -2108,6 +2256,32 @@ $('inp-km-color')?.addEventListener('input', (e) => {
 });
 $('chk-km-bg')?.addEventListener('change', (e) => {
   state.kmChip.showBg = e.target.checked;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
+
+// ==============================================================================
+// V12: DEDICATED OUTRO TAB LISTENERS
+// ==============================================================================
+$('sel-outro-style')?.addEventListener('change', (e) => {
+  state.outro.style = e.target.value;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-outro-dur')?.addEventListener('input', (e) => {
+  state.trip.endHoldSec = parseFloat(e.target.value) || 3.5;
+  $('val-outro-dur').textContent = `${state.trip.endHoldSec.toFixed(1)}s`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('sel-outro-fx')?.addEventListener('change', (e) => {
+  state.outro.fx = e.target.value;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-outro-neon')?.addEventListener('change', (e) => {
+  state.outro.showNeon = e.target.checked;
   markDirty();
   renderFrame(curSec, true, 0.033);
 });

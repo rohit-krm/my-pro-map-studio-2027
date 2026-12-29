@@ -611,16 +611,20 @@ export function drawHookTitle(ctx, w, h, title, {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const maxW = w * 0.86;
-  const words = title.trim().split(/\s+/);
+  const maxW = w * 0.88;
+  const rawParagraphs = String(title).split(/\r?\n/);
   const lines = [];
-  let cur = '';
-  for (const word of words) {
-    const test = cur ? `${cur} ${word}` : word;
-    if (ctx.measureText(test).width > maxW && cur) { lines.push(cur); cur = word; }
-    else cur = test;
+  for (const para of rawParagraphs) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    let cur = '';
+    for (const word of words) {
+      const test = cur ? `${cur} ${word}` : word;
+      if (ctx.measureText(test).width > maxW && cur) { lines.push(cur); cur = word; }
+      else cur = test;
+    }
+    if (cur) lines.push(cur);
   }
-  if (cur) lines.push(cur);
 
   const lineH = fSize * 1.28;
   const totalH = lines.length * lineH;
@@ -629,21 +633,39 @@ export function drawHookTitle(ctx, w, h, title, {
   const cx = w / 2;
   const cy = Math.max(boxH / 2 + 10, (yPct / 100) * h);
 
-  if (boxStyle === 'frosted') {
-    ctx.fillStyle = 'rgba(7, 13, 28, 0.72)';
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-    ctx.lineWidth = 1.2;
+  if (boxStyle === 'frosted' || boxStyle === 'frosted_glass') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    const bgG = ctx.createLinearGradient(cx - boxW / 2, cy - boxH / 2, cx + boxW / 2, cy + boxH / 2);
+    bgG.addColorStop(0, 'rgba(10, 18, 38, 0.84)');
+    bgG.addColorStop(1, 'rgba(5, 10, 24, 0.72)');
+    ctx.fillStyle = bgG;
     ctx.beginPath();
-    ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 16);
+    ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 18);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    const borderG = ctx.createLinearGradient(cx - boxW / 2, cy, cx + boxW / 2, cy);
+    borderG.addColorStop(0, 'rgba(56, 189, 248, 0.65)');
+    borderG.addColorStop(0.5, 'rgba(250, 204, 21, 0.75)');
+    borderG.addColorStop(1, 'rgba(56, 189, 248, 0.65)');
+    ctx.strokeStyle = borderG;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  } else if (boxStyle === 'minimal_pill' || boxStyle === 'ribbon') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = 'rgba(4, 9, 22, 0.88)';
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 999);
     ctx.fill();
     ctx.stroke();
-  } else if (boxStyle === 'ribbon') {
-    const rg = ctx.createLinearGradient(0, cy - boxH / 2 - 12, 0, cy + boxH / 2 + 16);
-    rg.addColorStop(0, 'rgba(4,9,20,0.86)');
-    rg.addColorStop(0.75, 'rgba(4,9,20,0.55)');
-    rg.addColorStop(1, 'rgba(4,9,20,0)');
-    ctx.fillStyle = rg;
-    ctx.fillRect(0, cy - boxH / 2 - 12, w, boxH + 28);
+    ctx.restore();
   }
 
   let fillVal;
@@ -844,8 +866,15 @@ export function drawLiveHud(ctx, w, h, kmDone, totalKm, timeLabel, totalCost, fr
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = 'rgba(0,0,0,0.9)';
     ctx.strokeText(hudCfg.title, bx + bw / 2, cursorY, bw - 20);
-    ctx.fillStyle = titleColor;
+    const htg = ctx.createLinearGradient(bx + 24, cursorY, bx + bw - 24, cursorY);
+    htg.addColorStop(0, '#fef08a');
+    htg.addColorStop(0.5, titleColor || '#facc15');
+    htg.addColorStop(1, '#7dd3fc');
+    ctx.shadowColor = 'rgba(250, 204, 21, 0.35)';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = htg;
     ctx.fillText(hudCfg.title, bx + bw / 2, cursorY, bw - 20);
+    ctx.shadowBlur = 0;
     cursorY += titleFontSize + 14;
   } else {
     cursorY += 4;
@@ -1137,13 +1166,13 @@ export function computeSolarState(hourFloat) {
   return { hour: h, darkness, warmth, sunAzimuthDeg, rayAlpha, isNight: darkness >= 0.28 };
 }
 
-export function drawDirectionalSunlight(ctx, w, h, hourFloat, mapBearingDeg = 0) {
+let _nightMaskCv = null;
+
+export function drawDirectionalSunlight(ctx, w, h, hourFloat, mapBearingDeg = 0, headlight = null) {
   const solar = computeSolarState(hourFloat);
 
   // 1. Directional Sunbeams from true East (morning) or West (evening) relative to camera bearing!
   if (solar.rayAlpha > 0.02) {
-    // Screen angle: mapBearingDeg = 0 means North is UP (-90deg in canvas).
-    // Azimuth clockwise from North -> screen angle = (sunAzimuthDeg - mapBearingDeg - 90) deg
     const screenRad = ((solar.sunAzimuthDeg - mapBearingDeg - 90) * Math.PI) / 180;
     const sunX = w * 0.5 + Math.cos(screenRad) * (Math.max(w, h) * 0.65);
     const sunY = h * 0.5 + Math.sin(screenRad) * (Math.max(w, h) * 0.65);
@@ -1164,12 +1193,80 @@ export function drawDirectionalSunlight(ctx, w, h, hourFloat, mapBearingDeg = 0)
     ctx.restore();
   }
 
-  // 2. Evening / Night atmospheric grading
+  // 2. Evening / Night atmospheric grading WITH REAL HEADLIGHT GROUND ILLUMINATION CUTOUT!
   if (solar.darkness > 0.01) {
-    ctx.save();
-    ctx.fillStyle = `rgba(5, 13, 36, ${solar.darkness})`;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
+    if (headlight && Number.isFinite(headlight.x) && Number.isFinite(headlight.y) && typeof document !== 'undefined') {
+      if (!_nightMaskCv) _nightMaskCv = document.createElement('canvas');
+      if (_nightMaskCv.width !== Math.round(w) || _nightMaskCv.height !== Math.round(h)) {
+        _nightMaskCv.width = Math.max(1, Math.round(w));
+        _nightMaskCv.height = Math.max(1, Math.round(h));
+      }
+      const mctx = _nightMaskCv.getContext('2d');
+      mctx.clearRect(0, 0, _nightMaskCv.width, _nightMaskCv.height);
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.fillStyle = `rgba(4, 11, 30, ${Math.min(0.68, solar.darkness + 0.08)})`;
+      mctx.fillRect(0, 0, _nightMaskCv.width, _nightMaskCv.height);
+
+      // Literally ERASE the dark night tint along the headlight cone so the real road & terrain shine brightly!
+      const sc = headlight.scale || 1;
+      const beamLen = (headlight.isTrain ? 235 : 195) * sc;
+      const spread = (headlight.isTrain ? 88 : 74) * sc;
+      const frontY = (headlight.isTrain ? -22 : -18) * sc;
+
+      mctx.save();
+      mctx.translate(headlight.x, headlight.y);
+      mctx.rotate(headlight.angRad || 0);
+      mctx.globalCompositeOperation = 'destination-out';
+
+      const cutG = mctx.createLinearGradient(0, frontY, 0, frontY - beamLen);
+      cutG.addColorStop(0, 'rgba(0,0,0,1)');
+      cutG.addColorStop(0.58, 'rgba(0,0,0,0.92)');
+      cutG.addColorStop(1, 'rgba(0,0,0,0)');
+      mctx.fillStyle = cutG;
+      mctx.beginPath();
+      mctx.moveTo(-10 * sc, frontY);
+      mctx.lineTo(-spread, frontY - beamLen);
+      mctx.lineTo(spread, frontY - beamLen);
+      mctx.lineTo(10 * sc, frontY);
+      mctx.closePath();
+      mctx.fill();
+
+      // Soft lit halo directly around the vehicle
+      const haloG = mctx.createRadialGradient(0, 0, 4, 0, 0, 48 * sc);
+      haloG.addColorStop(0, 'rgba(0,0,0,0.75)');
+      haloG.addColorStop(1, 'rgba(0,0,0,0)');
+      mctx.fillStyle = haloG;
+      mctx.beginPath();
+      mctx.arc(0, 0, 48 * sc, 0, Math.PI * 2);
+      mctx.fill();
+      mctx.restore();
+
+      ctx.drawImage(_nightMaskCv, 0, 0, w, h);
+
+      // Subtle warm golden road-surface reflection inside the illuminated cone
+      ctx.save();
+      ctx.translate(headlight.x, headlight.y);
+      ctx.rotate(headlight.angRad || 0);
+      ctx.globalCompositeOperation = 'screen';
+      const warmG = ctx.createLinearGradient(0, frontY, 0, frontY - beamLen * 0.9);
+      warmG.addColorStop(0, 'rgba(255, 248, 200, 0.36)');
+      warmG.addColorStop(0.45, 'rgba(254, 240, 138, 0.16)');
+      warmG.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = warmG;
+      ctx.beginPath();
+      ctx.moveTo(-8 * sc, frontY);
+      ctx.lineTo(-spread * 0.85, frontY - beamLen * 0.9);
+      ctx.lineTo(spread * 0.85, frontY - beamLen * 0.9);
+      ctx.lineTo(8 * sc, frontY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.fillStyle = `rgba(4, 11, 30, ${solar.darkness})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
   }
   return solar;
 }
@@ -1462,4 +1559,127 @@ export function drawStatChip(ctx, w, h, emoji, valueText, cfg = {}, fallbackAcce
 
   ctx.restore();
   return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+
+
+// ==============================================================================
+// 14. SHORT EXPLOSIVE CELEBRATION BURSTS (1.6s — Confetti, Balloons, Gold Sparkles)
+//     Deterministic physics -> identical in Live Preview & 30/60 FPS MP4 Export!
+// ==============================================================================
+export function drawCelebrationBurst(ctx, x, y, elapsedSec, type = 'confetti', intensity = 'med') {
+  if (!type || type === 'none' || elapsedSec < 0 || elapsedSec > 1.75) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+
+  const mult = intensity === 'mega' ? 2.1 : (intensity === 'high' ? 1.45 : (intensity === 'low' ? 0.65 : 1.0));
+  const count = Math.round((type === 'balloons' ? 14 : 34) * mult);
+  const t = elapsedSec / 1.75; // 0 -> 1
+  const alpha = t < 0.72 ? 1 : Math.max(0, 1 - (t - 0.72) / 0.28);
+  const colors = ['#facc15', '#38bdf8', '#22c55e', '#f43f5e', '#a855f7', '#fb923c', '#ffffff'];
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = alpha;
+
+  // Initial explosive flash ring (first 0.32s)
+  if (elapsedSec < 0.32) {
+    const f = elapsedSec / 0.32;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = Math.max(1, (1 - f) * 5 * mult);
+    ctx.globalAlpha = (1 - f) * 0.85;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12 + f * 75 * mult, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = alpha;
+  }
+
+  for (let i = 0; i < count; i++) {
+    // Deterministic pseudo-random per particle
+    const seed = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    const r1 = seed - Math.floor(seed);
+    const seed2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+    const r2 = seed2 - Math.floor(seed2);
+    const col = colors[i % colors.length];
+
+    if (type === 'balloons') {
+      const spreadX = (r1 - 0.5) * 140 * mult;
+      const riseY = -(elapsedSec * (95 + r2 * 95) * mult) - 10;
+      const sway = Math.sin(elapsedSec * 6 + i) * 8;
+      const bx = spreadX * Math.min(1, elapsedSec * 2.2) + sway;
+      const by = riseY;
+      const br = (7 + r2 * 5) * (intensity === 'mega' ? 1.25 : 1);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bx, by + br);
+      ctx.lineTo(bx - sway * 0.4, by + br + 14);
+      ctx.stroke();
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, br * 0.82, br, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.ellipse(bx - br * 0.25, by - br * 0.3, br * 0.22, br * 0.35, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === 'sparkles') {
+      const ang = (i / count) * Math.PI * 2 + r1 * 0.5;
+      const spd = (70 + r2 * 130) * mult;
+      const dist = spd * elapsedSec * (1 - elapsedSec * 0.35);
+      const px = Math.cos(ang) * dist;
+      const py = Math.sin(ang) * dist + 45 * elapsedSec * elapsedSec;
+      const sz = (3.5 + r1 * 4.5) * (1 - t * 0.5);
+      ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#38bdf8';
+      ctx.shadowColor = '#facc15';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(px, py, sz, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Explosive Confetti ribbons!
+      const ang = -Math.PI / 2 + (r1 - 0.5) * Math.PI * 1.75;
+      const spd = (95 + r2 * 145) * mult;
+      const px = Math.cos(ang) * spd * elapsedSec;
+      const py = Math.sin(ang) * spd * elapsedSec + 125 * elapsedSec * elapsedSec;
+      const rot = elapsedSec * (6 + r1 * 10);
+      const rw = (5 + r2 * 5) * (intensity === 'mega' ? 1.2 : 1);
+      const rh = rw * 0.55;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(rot);
+      ctx.fillStyle = col;
+      ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+// 3D Floating Promo Media Pin (like Start/End Pin with gentle 3D hover + custom Image/Video/Offer!)
+export function draw3DPromoPin(ctx, x, y, shop, { scale = 1, isSpotlight = false, sec = 0, w = 360 } = {}) {
+  const bobY = Math.sin(sec * 3.8) * 5; // Gentle 3D floating motion!
+  const col = shop.color || '#facc15';
+  const r = (isSpotlight ? 28 : 20) * scale;
+  drawRadarPin(ctx, x, y + bobY, r, shop.name || 'Sponsor', col, shop.mediaEl || null, 1, sec, '', w, {
+    photoZoom: shop.photoZoom || 1.0,
+    boldCreative: isSpotlight,
+    showSurveillance: true
+  });
+  if (shop.offer) {
+    ctx.save();
+    ctx.translate(x, y + bobY - r * 2.75);
+    ctx.font = `900 ${isSpotlight ? 13 : 11}px "Noto Sans Devanagari", "Inter", sans-serif`;
+    const tw = ctx.measureText(shop.offer).width;
+    const bw = tw + 18, bh = 22;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 999);
+    ctx.fill();
+    ctx.fillStyle = '#0b1220';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(shop.offer, 0, 1);
+    ctx.restore();
+  }
 }

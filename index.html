@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v11</title>
+  <title>Jaunpur Ki Life — Pro Studio v12</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v11</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v12</span>
       </div>
       <div class="readiness-bar" title="Auto-Checklist">
         <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
@@ -259,7 +259,8 @@
         <nav class="tab-bar tab-bar-4">
           <button class="tab-btn active" data-rtab="hook">⚡ Hook</button>
           <button class="tab-btn" data-rtab="vehicle">🚗 3D/Cam</button>
-          <button class="tab-btn" data-rtab="clock">☀️ Clock &amp; Save</button>
+          <button class="tab-btn" data-rtab="outro">🎬 Outro</button>
+          <button class="tab-btn" data-rtab="clock">☀️ Clock</button>
         </nav>
 
         <div class="tab-scroll">
@@ -293,7 +294,7 @@
                 <label class="lbl">✨ Hook Title Styling</label>
                 <input id="inp-hook-title-on" type="checkbox" checked />
               </div>
-              <input id="inp-hook-title" type="text" placeholder="Hook Title text..." />
+              <textarea id="inp-hook-title" rows="2" placeholder="Line 1 (Enter for Line 2)..." style="resize:vertical;min-height:46px;font-family:inherit;"></textarea>
               <select id="inp-hook-box-style">
                 <option value="clean_float">✨ Clean Floating (No Box — Premium)</option>
                 <option value="frosted_glass">🪟 Soft Frosted Glass</option>
@@ -356,7 +357,32 @@
             </div>
           </div>
 
-          <!-- RIGHT TAB 3: LIVE CLOCK, REAL SUNLIGHT, ROUTE BAR & CLOUD SAVE -->
+          <!-- RIGHT TAB 3: DEDICATED OUTRO & CELEBRATION TAB -->
+          <div id="rp-outro" class="rtab-pane hidden">
+            <div class="card card-gold">
+              <label class="lbl">🎬 Destination &amp; Outro Style</label>
+              <select id="sel-outro-style" style="margin-top:6px">
+                <option value="pop_zoom_neon" selected>🚀 Pop Zoom → Full Neon Overview</option>
+                <option value="orbit_zoom_neon">🎥 360° Orbit → Full Neon Overview</option>
+                <option value="smooth_neon">✨ Smooth Zoom-Out (Neon Route)</option>
+                <option value="hero_freeze">⚡ Instant Hero Freeze</option>
+              </select>
+              <label class="slider-lbl" style="margin-top:6px">Outro Hold <strong id="val-outro-dur">3.5s</strong><input id="inp-outro-dur" type="range" min="1.5" max="7.0" step="0.5" value="3.5" /></label>
+            </div>
+
+            <div class="card">
+              <label class="lbl">🎉 Destination Celebration</label>
+              <select id="sel-outro-fx" style="margin-top:6px">
+                <option value="confetti" selected>🎉 Mega Confetti Burst</option>
+                <option value="balloons">🎈 Balloons Pop</option>
+                <option value="sparkles">✨ Gold Sparkles</option>
+                <option value="none">None</option>
+              </select>
+              <label class="row-between" style="margin-top:8px"><span class="hint">⚡ Neon Route on Zoom-Out</span><input id="chk-outro-neon" type="checkbox" checked /></label>
+            </div>
+          </div>
+
+          <!-- RIGHT TAB 4: LIVE CLOCK, REAL SUNLIGHT, ROUTE BAR & CLOUD SAVE -->
           <div id="rp-clock" class="rtab-pane hidden">
             <div class="card card-gold">
               <div class="row-between">
