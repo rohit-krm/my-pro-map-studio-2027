@@ -223,11 +223,27 @@ export function sampleRouteAt(table, frac) {
 
 // Exact Old-App Look-Ahead Bearing (0.24 - 0.65 km ahead for butter-smooth camera flow)
 export function getLookAheadBearing(table, km) {
-  const lookKm = Math.min(0.65, Math.max(0.24, table.totalKm * 0.035));
+  const lookKm = Math.min(1.1, Math.max(0.45, table.totalKm * 0.055));
   const pNow = sampleAtKm(table, km);
-  const pFar = sampleAtKm(table, Math.min(table.totalKm, km + lookKm));
-  if (haversineKm(pNow.lat, pNow.lng, pFar.lat, pFar.lng) < 0.01) return pNow.bearing;
-  return bearingDeg(pNow.lng, pNow.lat, pFar.lng, pFar.lat);
+  const samples = [
+    { dist: lookKm * 0.45, w: 0.25 },
+    { dist: lookKm * 0.85, w: 0.45 },
+    { dist: lookKm * 1.25, w: 0.30 }
+  ];
+  let sumSin = 0;
+  let sumCos = 0;
+  let totalW = 0;
+  for (const sp of samples) {
+    const pTarget = sampleAtKm(table, Math.min(table.totalKm, km + sp.dist));
+    const d = haversineKm(pNow.lat, pNow.lng, pTarget.lat, pTarget.lng);
+    const b = d < 0.01 ? pNow.bearing : bearingDeg(pNow.lng, pNow.lat, pTarget.lng, pTarget.lat);
+    const rad = (b * Math.PI) / 180;
+    sumSin += Math.sin(rad) * sp.w;
+    sumCos += Math.cos(rad) * sp.w;
+    totalW += sp.w;
+  }
+  if (totalW <= 0) return pNow.bearing;
+  return ((Math.atan2(sumSin, sumCos) * 180) / Math.PI + 360) % 360;
 }
 
 export function computeFitZoom(start, end, viewportW = 340, viewportH = 600) {

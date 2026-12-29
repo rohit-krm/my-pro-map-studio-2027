@@ -1513,8 +1513,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const aheadPose = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, km + 0.05));
   const braking = !isEnd && (speedFactor < 0.70 || Boolean(orbitShop));
 
-  const kZoom = 1 - Math.exp(-3.4 * dtHint);
-  const kBear = 1 - Math.exp(-2.0 * dtHint);
+  const kZoom = 1 - Math.exp(-1.8 * dtHint);
+  const kBear = 1 - Math.exp(-0.95 * dtHint);
 
   let activeBearing = smoothBearing;
   const outroElapsed = isEnd ? Math.max(0, rawDriveSec - totalDriveWithOrbits) : 0;
@@ -1621,7 +1621,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     smoothZoom = instant ? targetZ : smoothZoom + (targetZ - smoothZoom) * kZoom;
     smoothTilt = instant ? state.camera.driveTilt : smoothTilt + (state.camera.driveTilt - smoothTilt) * kZoom;
     const targetBearing = state.camera.mode === 'steady_north' ? 0 : getLookAheadBearing(state.routeTable, km);
-    smoothBearing = instant ? targetBearing : lerpAngle(smoothBearing, targetBearing, kBear);
+    if (instant) {
+      smoothBearing = targetBearing;
+    } else {
+      const desiredBear = lerpAngle(smoothBearing, targetBearing, kBear);
+      let deltaBear = ((desiredBear - smoothBearing + 540) % 360) - 180;
+      const maxDeltaDeg = 32 * Math.max(0.008, dtHint);
+      if (deltaBear > maxDeltaDeg) deltaBear = maxDeltaDeg;
+      else if (deltaBear < -maxDeltaDeg) deltaBear = -maxDeltaDeg;
+      smoothBearing = (smoothBearing + deltaBear + 360) % 360;
+    }
 
     const kfCam = sampleCameraKeyframe(s, smoothZoom, smoothTilt, smoothBearing);
     activeBearing = kfCam.bear;
@@ -1744,9 +1753,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       ctx.restore();
     } else if (curMode === 'train') {
       const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
-      const metersPerPx = (156543.03392 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
-      const coachPxLen = 56 * state.vehicle.size * 0.88;
-      const spacingKm = Math.max(0.014, (coachPxLen * metersPerPx) / 1000);
+      // MapLibre 512px-tile exact metersPerPx so coaches lock tightly end-to-end with zero gap!
+      const metersPerPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
+      const coachPxLen = 47.5 * state.vehicle.size * 0.88;
+      const spacingKm = Math.max(0.010, (coachPxLen * metersPerPx) / 1000);
       for (let c = coaches - 1; c >= 0; c--) {
         const cKm = Math.max(0, km - c * spacingKm);
         const cp = sampleAtKm(state.routeTable, cKm);
@@ -2221,10 +2231,17 @@ $('btn-s1-glb-rot')?.addEventListener('click', () => {
   renderFrame(curSec, true, 0.033);
   toast('↻ Stage 1 3D .GLB rotated 90°');
 });
-$('chk-outro-km')?.addEventListener('change', (e) => { state.outro.showKm = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
-$('chk-outro-time')?.addEventListener('change', (e) => { state.outro.showTime = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
-$('chk-outro-cost')?.addEventListener('change', (e) => { state.outro.showCost = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
-$('inp-outro-custom')?.addEventListener('input', (e) => { state.outro.customSummary = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+function jumpToOutroPreview() {
+  stopPlayback();
+  const outroStart = getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + state.trip.durationSec + getSponsorOrbitTotalSec();
+  curSec = Math.min(getTotalSec(), outroStart + 1.1);
+  renderFrame(curSec, true, 0.033);
+}
+$('btn-preview-outro')?.addEventListener('click', jumpToOutroPreview);
+$('chk-outro-km')?.addEventListener('change', (e) => { state.outro.showKm = e.target.checked; markDirty(); jumpToOutroPreview(); });
+$('chk-outro-time')?.addEventListener('change', (e) => { state.outro.showTime = e.target.checked; markDirty(); jumpToOutroPreview(); });
+$('chk-outro-cost')?.addEventListener('change', (e) => { state.outro.showCost = e.target.checked; markDirty(); jumpToOutroPreview(); });
+$('inp-outro-custom')?.addEventListener('input', (e) => { state.outro.customSummary = e.target.value; markDirty(); jumpToOutroPreview(); });
 $('inp-train-coaches')?.addEventListener('input', (e) => { state.trainCoaches = Number(e.target.value) || 5; $('val-train-coaches').textContent = String(state.trainCoaches); renderFrame(curSec, true, 0.033); });
 
 $('btn-pick-start').addEventListener('click', () => enterPickMode('start'));

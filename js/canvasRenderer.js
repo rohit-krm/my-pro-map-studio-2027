@@ -422,104 +422,81 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50, braking
 export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false, nightMode = false, tiltDeg = 50) {
   if (isEngine && nightMode) drawVehicleHeadlights(ctx, x, y, angRad, scale, true);
 
+  const depth = Math.max(2.6, Math.min(9.5, ((Number(tiltDeg) || 48) / 60) * 8.4));
+  const liftX = Math.sin(angRad) * depth * 0.42;
+  const liftY = -Math.cos(angRad) * depth * 0.42;
+
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angRad);
   ctx.scale(scale, scale);
 
-  // Grounded dual-layer rail contact shadow (tight under-chassis)
-  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  // 1. Tight dark rail contact shadow directly under wheels
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
   ctx.beginPath();
-  ctx.roundRect(-11.2, -26, 23.4, 53, 6);
+  ctx.roundRect(-10.8, -25.5, 22.8, 52.5, 5.5);
   ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.70)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
   ctx.beginPath();
-  ctx.roundRect(-9.8, -24, 19.6, 49, 5);
+  ctx.roundRect(-9.6, -24.0, 19.2, 49.0, 4.5);
   ctx.fill();
+
+  // 2. Dark Flexible Accordion Vestibule / Coupler (locks coaches tightly end-to-end!)
+  ctx.fillStyle = '#0f172a';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 0.9;
+  if (isEngine) {
+    ctx.fillRect(-6.8, 21.5, 13.6, 5.5);
+    ctx.strokeRect(-6.8, 21.5, 13.6, 5.5);
+  } else {
+    ctx.fillRect(-6.8, -27.0, 13.6, 5.5);
+    ctx.strokeRect(-6.8, -27.0, 13.6, 5.5);
+    ctx.fillRect(-6.8, 21.5, 13.6, 5.5);
+    ctx.strokeRect(-6.8, 21.5, 13.6, 5.5);
+  }
+
+  // 3. 3D Extruded Lower Body / Side Walls (gives real 3D height & perspective depth!)
+  const wallGrad = ctx.createLinearGradient(-10, 0, 10, 0);
+  wallGrad.addColorStop(0, '#0f172a');
+  wallGrad.addColorStop(0.18, '#1e3a8a');
+  wallGrad.addColorStop(0.5, '#1d4ed8');
+  wallGrad.addColorStop(0.82, '#1e3a8a');
+  wallGrad.addColorStop(1, '#0b132b');
+  ctx.fillStyle = wallGrad;
+  ctx.strokeStyle = '#020617';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  if (isEngine) {
+    ctx.moveTo(-9.8, 23.5);
+    ctx.lineTo(-9.8, -13.5);
+    ctx.quadraticCurveTo(-9.8, -26.5, 0, -29.5);
+    ctx.quadraticCurveTo(9.8, -26.5, 9.8, -13.5);
+    ctx.lineTo(9.8, 23.5);
+    ctx.closePath();
+  } else {
+    ctx.roundRect(-9.6, -23.5, 19.2, 47.0, 3.2);
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing side windows along extruded 3D side walls
+  ctx.fillStyle = nightMode ? '#fde047' : '#93c5fd';
+  if (nightMode) {
+    ctx.shadowColor = '#facc15';
+    ctx.shadowBlur = 5;
+  }
+  for (let wy = -17.5; wy <= 16; wy += 6.2) {
+    ctx.fillRect(-9.5, wy, 1.5, 3.8);
+    ctx.fillRect(8.0, wy, 1.5, 3.8);
+  }
+  ctx.shadowBlur = 0;
+
+  // 4. Elevated 3D Beveled Metallic Roof (shifted slightly by tilt depth for true 3D volume!)
+  ctx.save();
+  ctx.translate(liftX * 0.45, liftY * 0.45 - depth * 0.35);
 
   if (isEngine) {
-    // Gangway coupler at rear of locomotive
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-6.5, 22, 13, 5);
-
-    // Aerodynamic Vande Bharat / Indian Express Locomotive Shell
-    const roofGrad = ctx.createLinearGradient(-10, 0, 10, 0);
-    roofGrad.addColorStop(0, '#94a3b8');
-    roofGrad.addColorStop(0.28, '#f8fafc');
-    roofGrad.addColorStop(0.72, '#e2e8f0');
-    roofGrad.addColorStop(1, '#64748b');
-
-    ctx.fillStyle = roofGrad;
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-9.5, 23);
-    ctx.lineTo(-9.5, -14);
-    ctx.quadraticCurveTo(-9.5, -26, 0, -29); // Aerodynamic bullet/express nose
-    ctx.quadraticCurveTo(9.5, -26, 9.5, -14);
-    ctx.lineTo(9.5, 23);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Saffron + Royal Blue Indian Express / Vande Bharat racing stripes
-    ctx.fillStyle = '#f97316';
-    ctx.fillRect(-9.2, -13, 2.4, 35);
-    ctx.fillRect(6.8, -13, 2.4, 35);
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(-6.8, -12, 1.3, 34);
-    ctx.fillRect(5.5, -12, 1.3, 34);
-
-    // Curved reflective driver cab windshield
-    const glassG = ctx.createLinearGradient(0, -23, 0, -13);
-    glassG.addColorStop(0, '#0f172a');
-    glassG.addColorStop(0.5, '#1e3a8a');
-    glassG.addColorStop(1, '#38bdf8');
-    ctx.fillStyle = glassG;
-    ctx.beginPath();
-    ctx.moveTo(-6.8, -14);
-    ctx.quadraticCurveTo(0, -24, 6.8, -14);
-    ctx.lineTo(5.8, -11.5);
-    ctx.quadraticCurveTo(0, -16, -5.8, -11.5);
-    ctx.closePath();
-    ctx.fill();
-
-    // Rooftop Pantograph & Electrical Insulators
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-5, 2); ctx.lineTo(5, 2);
-    ctx.moveTo(-4, 7); ctx.lineTo(4, 7);
-    ctx.moveTo(-3, 2); ctx.lineTo(0, 12); ctx.lineTo(3, 2);
-    ctx.stroke();
-
-    // Rooftop AC vent housing
-    ctx.fillStyle = '#cbd5e1';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.roundRect(-4.5, -8, 9, 7, 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Dual LED Headlights on nose
-    ctx.fillStyle = '#fef9c3';
-    ctx.shadowColor = '#fde047';
-    ctx.shadowBlur = nightMode ? 14 : 6;
-    ctx.beginPath();
-    ctx.arc(-4.2, -22.5, 2.0, 0, Math.PI * 2);
-    ctx.arc(4.2, -22.5, 2.0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-  } else {
-    // Realistic Passenger Coach with Gangway Vestibules + AC Pods + Side Windows
-    // Front & rear dark accordion couplers
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-6.2, -26, 12.4, 4);
-    ctx.fillRect(-6.2, 22, 12.4, 4);
-
-    // Metallic 3D rounded roof shell
-    const roofGrad = ctx.createLinearGradient(-9.5, 0, 9.5, 0);
+    const roofGrad = ctx.createLinearGradient(-9.2, 0, 9.2, 0);
     roofGrad.addColorStop(0, '#64748b');
     roofGrad.addColorStop(0.24, '#f8fafc');
     roofGrad.addColorStop(0.5, '#ffffff');
@@ -528,42 +505,114 @@ export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false, n
 
     ctx.fillStyle = roofGrad;
     ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.roundRect(-9.2, -23, 18.4, 46, 3.2);
+    ctx.moveTo(-9.0, 22.5);
+    ctx.lineTo(-9.0, -13.5);
+    ctx.quadraticCurveTo(-9.0, -25.2, 0, -28.2);
+    ctx.quadraticCurveTo(9.0, -25.2, 9.0, -13.5);
+    ctx.lineTo(9.0, 22.5);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Saffron/Blue Livery Side Bands
+    // Indian Express Saffron + Royal Blue aerodynamic racing stripes
     ctx.fillStyle = '#f97316';
-    ctx.fillRect(-9.0, -21, 2.2, 42);
-    ctx.fillRect(6.8, -21, 2.2, 42);
+    ctx.fillRect(-8.8, -12.5, 2.2, 34);
+    ctx.fillRect(6.6, -12.5, 2.2, 34);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-6.6, -11.5, 1.2, 33);
+    ctx.fillRect(5.4, -11.5, 1.2, 33);
 
-    // Subtle side window ticks (warm glow in night mode!)
-    ctx.fillStyle = nightMode ? '#fde047' : '#1e293b';
-    for (let wy = -17; wy <= 15; wy += 6.5) {
-      ctx.fillRect(-8.8, wy, 1.3, 4);
-      ctx.fillRect(7.5, wy, 1.3, 4);
-    }
+    // Curved reflective driver cab windshield
+    const glassG = ctx.createLinearGradient(0, -22.5, 0, -12.5);
+    glassG.addColorStop(0, '#0f172a');
+    glassG.addColorStop(0.5, '#1e3a8a');
+    glassG.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = glassG;
+    ctx.beginPath();
+    ctx.moveTo(-6.6, -13.5);
+    ctx.quadraticCurveTo(0, -23.5, 6.6, -13.5);
+    ctx.lineTo(5.6, -11.0);
+    ctx.quadraticCurveTo(0, -15.5, -5.6, -11.0);
+    ctx.closePath();
+    ctx.fill();
 
-    // Twin Rooftop AC Pods + Center Rib
+    // Rooftop AC Pod with 3D drop shadow
+    ctx.fillStyle = 'rgba(15,23,42,0.45)';
+    ctx.beginPath(); ctx.roundRect(-4.1, -7.2, 9.2, 7.2, 2); ctx.fill();
     ctx.fillStyle = '#cbd5e1';
-    ctx.strokeStyle = '#64748b';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.roundRect(-4.5, -8.2, 9.0, 7.0, 2); ctx.fill(); ctx.stroke();
+
+    // Rooftop Pantograph
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-5, 2.5); ctx.lineTo(5, 2.5);
+    ctx.moveTo(-4, 7.5); ctx.lineTo(4, 7.5);
+    ctx.moveTo(-3, 2.5); ctx.lineTo(0, 12.5); ctx.lineTo(3, 2.5);
+    ctx.stroke();
+
+    // Twin LED Nose Headlights
+    ctx.fillStyle = '#fef9c3';
+    ctx.shadowColor = '#fde047';
+    ctx.shadowBlur = nightMode ? 16 : 7;
+    ctx.beginPath();
+    ctx.arc(-4.1, -21.8, 2.1, 0, Math.PI * 2);
+    ctx.arc(4.1, -21.8, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  } else {
+    const roofGrad = ctx.createLinearGradient(-8.8, 0, 8.8, 0);
+    roofGrad.addColorStop(0, '#475569');
+    roofGrad.addColorStop(0.22, '#f8fafc');
+    roofGrad.addColorStop(0.5, '#ffffff');
+    roofGrad.addColorStop(0.78, '#e2e8f0');
+    roofGrad.addColorStop(1, '#334155');
+
+    ctx.fillStyle = roofGrad;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.roundRect(-8.8, -22.5, 17.6, 45.0, 3.0);
+    ctx.fill();
+    ctx.stroke();
+
+    // Saffron + Blue Roof-Edge Livery Stripes
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(-8.6, -21, 2.0, 42);
+    ctx.fillRect(6.6, -21, 2.0, 42);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-6.6, -20.5, 1.0, 41);
+    ctx.fillRect(5.6, -20.5, 1.0, 41);
+
+    // Twin 3D Rooftop AC Pods with drop shadows
+    ctx.fillStyle = 'rgba(15,23,42,0.42)';
+    ctx.beginPath();
+    ctx.roundRect(-4.2, -14.2, 9.2, 10.2, 2);
+    ctx.roundRect(-4.2, 5.8, 9.2, 10.2, 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.strokeStyle = '#475569';
     ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.roundRect(-4.6, -15, 9.2, 10, 2);
-    ctx.roundRect(-4.6, 5, 9.2, 10, 2);
+    ctx.roundRect(-4.6, -15.2, 9.2, 10.0, 2);
+    ctx.roundRect(-4.6, 4.8, 9.2, 10.0, 2);
     ctx.fill();
     ctx.stroke();
 
-    // Roof vent lines
+    // Subtle metallic roof seam
     ctx.strokeStyle = 'rgba(15,23,42,0.22)';
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(0, -21); ctx.lineTo(0, 21);
     ctx.stroke();
   }
 
+  ctx.restore();
   ctx.restore();
 }
 
