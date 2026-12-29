@@ -118,11 +118,54 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
   const sharedLoader = new GLTFLoader();
   const sharedCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
 
-  // Main Vehicle Scene
+  // Auto-detect emissive headlights & taillights in any uploaded .glb
+  function detectLightMaterials(root) {
+    const headlights = [];
+    const taillights = [];
+    if (!root) return { headlights, taillights };
+    const seen = new Set();
+    root.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const meshName = String(obj.name || '').toLowerCase();
+      for (const m of mats) {
+        if (!m || seen.has(m) || !m.emissive) continue;
+        const matName = String(m.name || '').toLowerCase();
+        const tag = `${meshName} ${matName}`;
+        const c = m.emissive;
+        const hasEmissiveColor = (c.r + c.g + c.b) > 0.05;
+        const isHeadByName = /head|front|beam|foglight|drl/.test(tag);
+        const isTailByName = /tail|brake|rear|stop_light|stoplight/.test(tag);
+        const isRed = c.r > 0.45 && c.r > c.g * 1.55 && c.r > c.b * 1.55;
+        if (isTailByName || (hasEmissiveColor && isRed)) {
+          if (!hasEmissiveColor) m.emissive.setHex(0xff1e1e);
+          taillights.push(m);
+          seen.add(m);
+        } else if (isHeadByName || hasEmissiveColor) {
+          if (!hasEmissiveColor) m.emissive.setHex(0xfff4cc);
+          headlights.push(m);
+          seen.add(m);
+        }
+      }
+    });
+    return { headlights, taillights };
+  }
+
+  function applyAutoLights(lights, isNight, braking) {
+    if (!lights) return;
+    const headIntensity = isNight ? 3.2 : 0.2;
+    const tailIntensity = braking ? 3.4 : (isNight ? 2.6 : 0.2);
+    for (const m of lights.headlights) m.emissiveIntensity = headIntensity;
+    for (const m of lights.taillights) m.emissiveIntensity = tailIntensity;
+  }
+
+  // Main Vehicle Scene + Per-Stage .GLB Registry
   const mainStudio = createStudioScene(true);
   let mainRoot = null;
   let mainMixer = null;
+  let mainLights = null;
   let mainClockPrev = 0;
+  const stageGlbs = new Map(); // stageKey -> { studio, root, mixer, lights, clockPrev, name }
 
   // Happy Kids Scene
   const kidsStudio = createStudioScene(true);
@@ -144,6 +187,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
         const wrapper = normalizeModelIntoWrapper(model, 2.05, mainStudio.shadowMesh);
         mainStudio.scene.add(wrapper);
         mainRoot = wrapper;
+        mainLights = detectLightMaterials(model);
 
         mainMixer = null;
         if (gltf.animations && gltf.animations.length > 0) {
@@ -268,28 +312,88 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     }
   }
 
-  function renderMainSnapshot({ angRad, sec, tiltDeg, rotOffset, animOn, animSpeed, spdFactor, isStopped }) {
-    if (!mainRoot) return null;
-    mainRoot.rotation.set(0, -angRad + rotOffset, 0);
+  function loadStageGlb(stageKey, file, onLoaded) {
+    if (!stageKey || !file) return;
+    const url = URL.createObjectURL(file);
+    sharedLoader.load(
+      url,
+      (gltf) => {
+        clearStageGlb(stageKey);
+        const studio = createStudioScene(true);
+        const model = gltf.scene;
+        const wrapper = normalizeModelIntoWrapper(model, 2.05, studio.shadowMesh);
+        studio.scene.add(wrapper);
+        const lights = detectLightMaterials(model);
+        let mixer = null;
+        if (gltf.animations && gltf.animations.length > 0) {
+          mixer = new THREE.AnimationMixer(model);
+          gltf.animations.forEach((clip) => {
+            try { mixer.clipAction(clip).play(); } catch {}
+          });
+        }
+        stageGlbs.set(stageKey, { studio, root: wrapper, mixer, lights, clockPrev: 0, name: file.name || 'model.glb' });
+        URL.revokeObjectURL(url);
+        if (onLoaded) onLoaded({ hasAnim: Boolean(mixer), name: file.name || 'model.glb' });
+      },
+      undefined,
+      () => {
+        onToast('Stage GLB लोड नहीं हो सका — valid .glb/.gltf फ़ाइल चुनें।');
+        URL.revokeObjectURL(url);
+      }
+    );
+  }
 
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(15, Math.min(75, tiltDeg)));
+  function clearStageGlb(stageKey) {
+    const entry = stageGlbs.get(stageKey);
+    if (!entry) return;
+    try {
+      entry.studio.scene.remove(entry.root);
+      disposeObject3D(entry.root);
+    } catch {}
+    stageGlbs.delete(stageKey);
+  }
+
+  function hasStageGlb(stageKey) {
+    return Boolean(stageKey && stageGlbs.has(stageKey));
+  }
+
+  function getStageGlbName(stageKey) {
+    return stageGlbs.get(stageKey)?.name || '';
+  }
+
+  function renderMainSnapshot({ angRad, sec, tiltDeg, rotOffset, animOn, animSpeed, spdFactor, isStopped, isNight = false, braking = false, stageKey = null }) {
+    const stEntry = stageKey ? stageGlbs.get(stageKey) : null;
+    const activeRoot = stEntry ? stEntry.root : mainRoot;
+    const activeStudio = stEntry ? stEntry.studio : mainStudio;
+    const activeMixer = stEntry ? stEntry.mixer : mainMixer;
+    const activeLights = stEntry ? stEntry.lights : mainLights;
+    if (!activeRoot) return null;
+
+    activeRoot.rotation.set(0, -angRad + rotOffset, 0);
+    applyAutoLights(activeLights, Boolean(isNight), Boolean(braking));
+
+    // Exact MapLibre pitch sync (0° top-down -> 65° low oblique)
+    const clampedTilt = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
+    const tiltRad = THREE.MathUtils.degToRad(Math.max(2, clampedTilt));
     const dist = 3.7;
     sharedCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
     sharedCamera.lookAt(0, 0, 0);
 
-    if (mainMixer && animOn) {
-      const dt = Math.min(0.1, Math.max(0, sec - mainClockPrev));
+    const prevT = stEntry ? stEntry.clockPrev : mainClockPrev;
+    if (activeMixer && animOn) {
+      const dt = Math.min(0.1, Math.max(0, sec - prevT));
       if (isStopped || spdFactor < 0.04) {
-        mainMixer.setTime(0);
+        activeMixer.setTime(0);
       } else {
         const speedMul = Math.max(0.18, spdFactor);
-        mainMixer.update(dt * animSpeed * speedMul);
+        activeMixer.update(dt * animSpeed * speedMul);
       }
     }
-    mainClockPrev = sec;
+    if (stEntry) stEntry.clockPrev = sec;
+    else mainClockPrev = sec;
 
     renderer.clear();
-    renderer.render(mainStudio.scene, sharedCamera);
+    renderer.render(activeStudio.scene, sharedCamera);
     return renderer.domElement;
   }
 
@@ -341,6 +445,10 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
 
   return {
     loadMainGlb,
+    loadStageGlb,
+    clearStageGlb,
+    hasStageGlb,
+    getStageGlbName,
     loadKidsGlb,
     loadPropAsset,
     disposeProp,

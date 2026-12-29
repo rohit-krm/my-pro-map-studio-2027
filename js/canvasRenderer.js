@@ -427,10 +427,14 @@ export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false, n
   ctx.rotate(angRad);
   ctx.scale(scale, scale);
 
-  // Soft 3D ground contact shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.52)';
+  // Grounded dual-layer rail contact shadow (tight under-chassis)
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
   ctx.beginPath();
-  ctx.roundRect(-10.5, -25, 24, 52, 6);
+  ctx.roundRect(-11.2, -26, 23.4, 53, 6);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.70)';
+  ctx.beginPath();
+  ctx.roundRect(-9.8, -24, 19.6, 49, 5);
   ctx.fill();
 
   if (isEngine) {
@@ -1558,8 +1562,38 @@ export function draw3DRoadsideShop(ctx, x, y, shop, { scale = 1, isNight = false
     ctx.fillText(offer, 0, by + 28);
   }
 
+  if (isSpotlight) {
+    drawBouncingSpotlightArrow(ctx, 0, by - 18, sec);
+  }
+
   ctx.restore();
 }
+
+function drawBouncingSpotlightArrow(ctx, x, y, sec = 0) {
+  const bounce = Math.abs(Math.sin((sec || 0) * 6.2)) * 11;
+  const ay = y - bounce;
+  ctx.save();
+  ctx.translate(x, ay);
+  ctx.shadowColor = '#facc15';
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = '#fde047';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 12);
+  ctx.lineTo(-11, -5);
+  ctx.lineTo(-4.5, -5);
+  ctx.lineTo(-4.5, -16);
+  ctx.lineTo(4.5, -16);
+  ctx.lineTo(4.5, -5);
+  ctx.lineTo(11, -5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 
 
 // ==============================================================================
@@ -1729,6 +1763,10 @@ export function draw3DPromoPin(ctx, x, y, shop, { scale = 1, isSpotlight = false
     ctx.textBaseline = 'middle';
     ctx.fillText(shop.offer, 0, 1);
     ctx.restore();
+  }
+  if (isSpotlight) {
+    const topY = shop.offer ? (y - r * 2.75 - 24) : (y - r * 2.35 - 14);
+    drawBouncingSpotlightArrow(ctx, x, topY, sec);
   }
 }
 

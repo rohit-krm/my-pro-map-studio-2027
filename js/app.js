@@ -39,6 +39,7 @@ import {
   drawCustomOverlays,
   drawMinimalEnding,
   drawSleekSUV,
+  drawVehicleHeadlights,
   drawTrainCoach,
   drawAirplane,
   parseTimeToMinutes,
@@ -285,7 +286,7 @@ function getHaltPauseTotalSec() {
 }
 
 function getSponsorOrbitTotalSec() {
-  const shopSec = (state.shops || []).reduce((acc, sh) => acc + (sh.enabled !== false && sh.orbitZoom ? (sh.orbitSec || 3.2) : 0), 0);
+  const shopSec = (state.shops || []).reduce((acc, sh) => acc + (sh.enabled !== false && sh.orbitZoom ? Math.max(1.5, Math.min(2.5, sh.orbitSec || 2.0)) : 0), 0);
   return shopSec + getHaltPauseTotalSec();
 }
 
@@ -302,7 +303,7 @@ function resolveDriveWithSponsorOrbits(rawDriveSec) {
   for (const sh of activeShops) {
     const shopFrac = Math.max(0.02, Math.min(0.98, sh.km / Math.max(0.01, totalKm)));
     const arriveTime = shopFrac * baseDur + pausedBefore;
-    const pauseDur = Math.max(1.5, Math.min(6.0, sh.orbitSec || 3.2));
+    const pauseDur = Math.max(1.5, Math.min(2.5, sh.orbitSec || 2.0));
     if (elapsed >= arriveTime && elapsed <= arriveTime + pauseDur) {
       return {
         driveT: shopFrac * baseDur,
@@ -617,21 +618,21 @@ function ensureTrackLayers() {
     map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 6, 'line-opacity': 0.78 } });
   }
 
-  // FULL CONTINUOUS WEBGL RAILWAY TRACK
+  // CRISP REALISTIC WEBGL RAILWAY TRACK (Dark Gravel + Prominent Horizontal Sleepers + 2 Metallic Silver Rails)
   if (!map.getLayer('ms-rail-ballast')) {
-    map.addLayer({ id: 'ms-rail-ballast', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#334155', 'line-width': 14, 'line-opacity': 0.85 } });
+    map.addLayer({ id: 'ms-rail-ballast', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e293b', 'line-width': 16, 'line-opacity': 0.92 } });
   }
   if (!map.getLayer('ms-rail-ties')) {
-    map.addLayer({ id: 'ms-rail-ties', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#92400e', 'line-width': 11, 'line-dasharray': [0.35, 0.75] } });
+    map.addLayer({ id: 'ms-rail-ties', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#e2e8f0', 'line-width': 13.5, 'line-dasharray': [0.32, 0.68], 'line-opacity': 0.95 } });
   }
   if (!map.getLayer('ms-rail-steel-outer')) {
-    map.addLayer({ id: 'ms-rail-steel-outer', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#e2e8f0', 'line-width': 6.4 } });
+    map.addLayer({ id: 'ms-rail-steel-outer', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f1f5f9', 'line-width': 7.2 } });
   }
   if (!map.getLayer('ms-rail-steel-inner')) {
-    map.addLayer({ id: 'ms-rail-steel-inner', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e293b', 'line-width': 3.4 } });
+    map.addLayer({ id: 'ms-rail-steel-inner', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': 4.0 } });
   }
   if (!map.getLayer('ms-rail-done-glow')) {
-    map.addLayer({ id: 'ms-rail-done-glow', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#38bdf8', 'line-width': 3.0, 'line-opacity': 0.85 } });
+    map.addLayer({ id: 'ms-rail-done-glow', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#38bdf8', 'line-width': 2.8, 'line-opacity': 0.85 } });
   }
   if (!map.getSource('ms-pick-guide-src')) {
     map.addSource('ms-pick-guide-src', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } } });
@@ -714,7 +715,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1';
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -739,7 +740,8 @@ async function rebuildRoute() {
       coords: lc,
       durSec: Math.max(3, Number(lg.durSec) || 12),
       stageZoom: Number(lg.stageZoom) || 14.2,
-      roadWidth: Number(lg.roadWidth) || 1.0
+      roadWidth: Number(lg.roadWidth) || 1.0,
+      stageKey: lg.id
     });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
@@ -1310,11 +1312,11 @@ function applyRoadWidthScale(scale = 1.0) {
     ['ms-road-asphalt', 9.5 * s],
     ['ms-road-dash', 1.8 * s],
     ['ms-road-done-line', 6 * s],
-    ['ms-rail-ballast', 14 * s],
-    ['ms-rail-ties', 11 * s],
-    ['ms-rail-steel-outer', 6.4 * s],
-    ['ms-rail-steel-inner', 3.4 * s],
-    ['ms-rail-done-glow', 3.0 * s]
+    ['ms-rail-ballast', 16 * s],
+    ['ms-rail-ties', 13.5 * s],
+    ['ms-rail-steel-outer', 7.2 * s],
+    ['ms-rail-steel-inner', 4.0 * s],
+    ['ms-rail-done-glow', 2.8 * s]
   ];
   for (const [lid, wVal] of widths) {
     if (map.getLayer(lid)) {
@@ -1575,20 +1577,21 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       });
     }
   } else if (orbitShop) {
-    // Cinematic 360° Orbit Zoom around the 3D Sponsor Shop!
-    const bell = Math.sin(orbitProg * Math.PI); // 0 -> 1 -> 0 smooth zoom-in & out
-    const orbitZoom = Math.min(17.8, state.camera.driveZoom + bell * 2.1);
-    const orbitPitch = Math.min(62, state.camera.driveTilt + bell * 12);
-    const orbitSweep = (orbitProg * 140 - 70) * bell; // Smooth sweeping orbit around the storefront
+    // Sprint 4A: Calm Center-Locked Promo Spotlight (+0.9 max zoom, ±24° calm sweep, exact screen center!)
+    const bell = Math.sin(orbitProg * Math.PI);
+    const lockK = Math.min(1, bell * 1.45);
+    const orbitZoom = Math.min(17.2, smoothZoom + bell * 0.9);
+    const orbitPitch = Math.min(58, smoothTilt + bell * 6);
+    const orbitSweep = Math.sin(orbitProg * Math.PI * 2) * 24 * bell;
     activeBearing = smoothBearing + orbitSweep;
-    const cLng = pose.lng + (orbitShop.lng - pose.lng) * bell * 0.85;
-    const cLat = pose.lat + (orbitShop.lat - pose.lat) * bell * 0.85;
+    const cLng = pose.lng + (orbitShop.lng - pose.lng) * lockK;
+    const cLat = pose.lat + (orbitShop.lat - pose.lat) * lockK;
     map.jumpTo({
       center: [cLng, cLat],
       zoom: orbitZoom,
       pitch: orbitPitch,
       bearing: activeBearing,
-      padding: { top: Math.round(shiftDownPx * 2 * (1 - bell * 0.65)), bottom: 0, left: 0, right: 0 }
+      padding: { top: Math.round(shiftDownPx * 2 * (1 - lockK)), bottom: 0, left: 0, right: 0 }
     });
   } else if (haltEvent && haltEvent.effect === 'zoom_swap') {
     // Sprint 3A: Zoom Swap — smooth -1.8 zoom-out & back in while vehicle swaps at 50%!
@@ -1704,7 +1707,13 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     ctx.save();
     const drawSize = Math.round(86 * state.vehicle.size);
 
-    if (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb()) {
+    const activeStageKey = activeSegNow?.stageKey || 's1';
+    const hasStageCustomGlb = glbEngine.hasStageGlb(activeStageKey);
+    const useGlbVehicle = hasStageCustomGlb || (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb());
+    if (useGlbVehicle) {
+      if (isNight) {
+        drawVehicleHeadlights(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, curMode === 'train');
+      }
       const snap = glbEngine.renderMainSnapshot({
         angRad: smoothAngle,
         sec: s,
@@ -1713,7 +1722,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         animOn: true,
         animSpeed: state.vehicle.animSpeed,
         spdFactor: speedFactor,
-        isStopped: Boolean(orbitShop)
+        isStopped: Boolean(orbitShop || haltEvent),
+        isNight,
+        braking,
+        stageKey: hasStageCustomGlb ? activeStageKey : null
       });
       if (snap) ctx.drawImage(snap, vp.x - drawSize / 2, vp.y - drawSize / 2, drawSize, drawSize);
     } else if (state.vehicle.customType === 'image' && state.vehicle.customImg) {
@@ -1722,7 +1734,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       ctx.restore();
     } else if (curMode === 'train') {
       const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
-      const spacingKm = Math.min(0.45, Math.max(0.08, 1200 / Math.pow(2, smoothZoom)));
+      const metersPerPx = (156543.03392 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
+      const coachPxLen = 56 * state.vehicle.size * 0.88;
+      const spacingKm = Math.max(0.014, (coachPxLen * metersPerPx) / 1000);
       for (let c = coaches - 1; c >= 0; c--) {
         const cKm = Math.max(0, km - c * spacingKm);
         const cp = sampleAtKm(state.routeTable, cKm);
@@ -1786,9 +1800,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const rp = map.project([roadPose.lng, roadPose.lat]);
       const dx = p.x - rp.x;
       const sideSign = Math.abs(dx) > 4 ? Math.sign(dx) : 1;
-      const minClear = 26;
-      const drawX = Math.abs(dx) < minClear ? rp.x + sideSign * minClear : p.x;
       const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
+      const minClear = 26;
+      const drawX = isSpot ? p.x : (Math.abs(dx) < minClear ? rp.x + sideSign * minClear : p.x);
 
       if (sh.displayStyle === 'pin') {
         draw3DPromoPin(ctx, drawX, p.y, sh, { scale: sh.scale || 1.0, isSpotlight: isSpot, sec: s, w });
@@ -2635,6 +2649,10 @@ function renderLegsList() {
         </div>
         <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
         <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
+        <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
+          <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span>${glbEngine.hasStageGlb(lg.id) ? glbEngine.getStageGlbName(lg.id).slice(0, 18) : 'Custom 3D .GLB'}</span> <input type="file" accept=".glb,.gltf" class="hidden" data-act="leg-glb" /></label>
+          <button type="button" class="btn-xs btn-danger ${glbEngine.hasStageGlb(lg.id) ? '' : 'hidden'}" data-act="leg-glb-clear" title="Remove Stage .GLB">✕</button>
+        </div>
         <button type="button" class="btn-primary" data-act="apply" style="width:100%;margin-top:8px;padding:7px 10px;font-size:12px;">✓ Apply & Update Route</button>
       </div>
     `;
@@ -2661,6 +2679,20 @@ function renderLegsList() {
       const url = URL.createObjectURL(f);
       const im = new Image(); im.onload = () => renderFrame(curSec, true, 0.033); im.src = url;
       lg.mediaEl = im; markDirty(); toast('✓ Stage End Pin Photo attached!');
+    });
+    wrap.querySelector('[data-act="leg-glb"]')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0]; if (!f) return;
+      glbEngine.loadStageGlb(lg.id, f, ({ name }) => {
+        renderLegsList();
+        renderFrame(curSec, true, 0.033);
+        toast(`✓ Stage ${stageNum} 3D .GLB loaded: ${name}`);
+      });
+    });
+    wrap.querySelector('[data-act="leg-glb-clear"]')?.addEventListener('click', () => {
+      glbEngine.clearStageGlb(lg.id);
+      renderLegsList();
+      renderFrame(curSec, true, 0.033);
+      toast(`✓ Stage ${stageNum} 3D .GLB removed`);
     });
     // 2-Way Smart Time Sync: Start Time (HH:MM) -> Wait mins
     wrap.querySelector('[data-act="stageStartTime"]')?.addEventListener('input', (e) => {
@@ -3164,6 +3196,25 @@ $('btn-home-logout')?.addEventListener('click', async () => {
   await fetch('/api/auth', { method: 'DELETE', credentials: 'include' });
   location.reload();
 });
+// Stage 1 Custom 3D .GLB Upload / Clear
+$('inp-s1-glb')?.addEventListener('change', (e) => {
+  const f = e.target.files?.[0]; if (!f) return;
+  glbEngine.loadStageGlb('s1', f, ({ name }) => {
+    if ($('lbl-s1-glb')) $('lbl-s1-glb').textContent = name.slice(0, 18);
+    $('btn-s1-glb-clear')?.classList.remove('hidden');
+    renderFrame(curSec, true, 0.033);
+    toast(`✓ Stage 1 3D .GLB loaded: ${name}`);
+  });
+});
+$('btn-s1-glb-clear')?.addEventListener('click', () => {
+  glbEngine.clearStageGlb('s1');
+  if ($('lbl-s1-glb')) $('lbl-s1-glb').textContent = 'Custom 3D .GLB';
+  if ($('inp-s1-glb')) $('inp-s1-glb').value = '';
+  $('btn-s1-glb-clear')?.classList.add('hidden');
+  renderFrame(curSec, true, 0.033);
+  toast('✓ Stage 1 3D .GLB removed');
+});
+
 // Unified Stage 1 Apply & Update Route button
 $('btn-apply-stage1')?.addEventListener('click', async () => {
   syncAutoHudTitle();

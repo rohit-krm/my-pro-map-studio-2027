@@ -31,19 +31,24 @@ export function parseGoogleCoords(str) {
 }
 
 // Exact Old-App 65m Resample + 3-Pass Chaikin Corner-Cutting (silky sweeping turns, zero sharp cuts)
-export function smoothRoadCoords(raw) {
+export function smoothRoadCoords(raw, mode = 'road') {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
+  const isTrain = mode === 'train';
+  const minStepKm = isTrain ? 0.22 : 0.11;
+  const passes = isTrain ? 5 : 4;
+  const maxPts = isTrain ? 5600 : 4800;
+
   const resampled = [raw[0]];
   let last = raw[0];
   for (let i = 1; i < raw.length - 1; i++) {
-    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= 0.065) {
+    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= minStepKm) {
       resampled.push(raw[i]);
       last = raw[i];
     }
   }
   resampled.push(raw[raw.length - 1]);
   let pts = resampled;
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < passes; pass++) {
     const next = [pts[0]];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
@@ -52,7 +57,7 @@ export function smoothRoadCoords(raw) {
     }
     next.push(pts[pts.length - 1]);
     pts = next;
-    if (pts.length > 4200) break;
+    if (pts.length > maxPts) break;
   }
   return pts;
 }
@@ -86,7 +91,7 @@ export async function fetchRouteCoords(start, end, mode = 'road') {
     const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`);
     const j = await r.json();
     const coords = j?.routes?.[0]?.geometry?.coordinates;
-    if (Array.isArray(coords) && coords.length >= 2) return smoothRoadCoords(coords);
+    if (Array.isArray(coords) && coords.length >= 2) return smoothRoadCoords(coords, mode);
   } catch {}
   return buildFlightArc(start, end, 60);
 }
