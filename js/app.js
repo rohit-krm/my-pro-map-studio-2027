@@ -451,7 +451,10 @@ function initMap() {
       map.getSource('ms-road-full')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: state.routeTable.coords } });
     }
     if (pickTarget === 'stop' || pickTarget === 'shop' || pickTarget === 'leg') {
-      setTrackModeVisibility('road', state.routeTable ? state.routeTable.coords : []);
+      const gc = getSelectedStageCoords(pickTarget === 'shop' ? 'sel-promo-stage' : 'sel-stop-stage');
+      map.getSource('ms-pick-guide-src')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: gc } });
+      if (map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'visible');
+      if (map.getLayer('ms-pick-guide-core')) map.setLayoutProperty('ms-pick-guide-core', 'visibility', 'visible');
     } else if (!pickTarget) {
       renderFrame(curSec, true, 0.033);
     }
@@ -502,6 +505,15 @@ function ensureTrackLayers() {
   }
   if (!map.getLayer('ms-rail-done-glow')) {
     map.addLayer({ id: 'ms-rail-done-glow', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#38bdf8', 'line-width': 3.0, 'line-opacity': 0.85 } });
+  }
+  if (!map.getSource('ms-pick-guide-src')) {
+    map.addSource('ms-pick-guide-src', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } } });
+  }
+  if (!map.getLayer('ms-pick-guide-glow')) {
+    map.addLayer({ id: 'ms-pick-guide-glow', type: 'line', source: 'ms-pick-guide-src', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#00f0ff', 'line-width': 9, 'line-opacity': 0.45 } });
+  }
+  if (!map.getLayer('ms-pick-guide-core')) {
+    map.addLayer({ id: 'ms-pick-guide-core', type: 'line', source: 'ms-pick-guide-src', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#facc15', 'line-width': 4, 'line-opacity': 1 } });
   }
   if (state.routeTable && state.routeTable.coords && map.getSource('ms-road-full')) {
     map.getSource('ms-road-full').setData({
@@ -570,7 +582,7 @@ async function rebuildRoute() {
   // Extra Stages (2, 3, ...): Sums cost cumulatively AND tracks Halt/Wait minutes!
   let prevPt = { lat: state.end.lat, lng: state.end.lng, name: state.end.name };
   let haltCursor = 0;
-  segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
+  segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0; segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -585,7 +597,9 @@ async function rebuildRoute() {
       haltMins: hMins,
       haltBeforeMins: haltCursor,
       startPt: { ...prevPt },
-      endPt: { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End' }
+      endPt: { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End', mediaEl: lg.mediaEl || null, pinSize: lg.pinSize || 1.2 },
+      coords: lc,
+      durSec: Math.max(3, Number(lg.durSec) || 12)
     });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
@@ -665,16 +679,20 @@ function enterPickMode(target) {
   const showRouteInPicker = (target === 'stop' || target === 'shop' || target === 'leg');
   if (map) {
     if (showRouteInPicker) {
-      // STAY on the exact same map with ONLY the bright Route visible (no jarring style wipe or jump!)
+      // STAY on the exact same map with ONLY the bright Selected-Stage Route visible (NO new map!)
       state.pickShowLabels = (state.mapStyle === 'hybrid_sat');
       syncPickLabelsBtn();
       ensureTrackLayers();
-      setTrackModeVisibility('road', state.routeTable ? state.routeTable.coords : []);
-      const c = map.getCenter();
-      $('pick-coords-live').textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+      setTrackModeVisibility('none');
+      const guideCoords = getSelectedStageCoords(target === 'shop' ? 'sel-promo-stage' : 'sel-stop-stage');
+      map.getSource('ms-pick-guide-src')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: guideCoords } });
+      if (map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'visible');
+      if (map.getLayer('ms-pick-guide-core')) map.setLayoutProperty('ms-pick-guide-core', 'visibility', 'visible');
+      const midPt = guideCoords.length ? guideCoords[Math.floor(guideCoords.length / 2)] : [state.start.lng, state.start.lat];
+      $('pick-coords-live').textContent = `${midPt[1].toFixed(5)}, ${midPt[0].toFixed(5)}`;
       setTimeout(() => {
         map.resize();
-        map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 250 });
+        map.easeTo({ center: midPt, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 280 });
       }, 35);
     } else {
       setTrackModeVisibility('none');
@@ -702,6 +720,8 @@ function exitPickMode() {
   $('preview-frame').classList.remove('pick-expanded');
   $('pick-overlay').classList.add('hidden');
   $('overlay-canvas').style.opacity = '1';
+  if (map && map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'none');
+  if (map && map.getLayer('ms-pick-guide-core')) map.setLayoutProperty('ms-pick-guide-core', 'visibility', 'none');
   if (map && state.pickShowLabels && state.mapStyle !== 'hybrid_sat') {
     map.setStyle(buildMapStyleSpec(state.mapStyle));
   }
@@ -729,7 +749,8 @@ $('btn-pick-lock').addEventListener('click', () => {
       state.legs[pickLegIndex].lng = lng;
       pickLegIndex = -1;
     } else {
-      state.legs.push({ id: `leg_${Date.now()}`, name: `Leg ${state.legs.length + 2} Stop`, lat, lng, mode: 'road', cost: 100 });
+      state.legs.push({ id: `leg_${Date.now()}`, name: `Stage ${state.legs.length + 2} End`, lat, lng, mode: 'road', cost: 100, haltMins: 0, durSec: 12, pinSize: 1.2 });
+      openStageIdx = state.legs.length;
     }
     markDirty();
     renderLegsList();
@@ -1025,6 +1046,7 @@ previewFrame.addEventListener('pointermove', (e) => {
 previewFrame.addEventListener('pointerup', () => {
   draggingClock = false; draggingCost = false; draggingKm = false; draggingHud = false; draggingOverlayId = null;
 });
+let openStopIdx = -1;
 function renderStopsList() {
   const wrap = $('stops-list'); wrap.innerHTML = '';
   if (!state.stops.length) {
@@ -1035,14 +1057,16 @@ function renderStopsList() {
     const div = document.createElement('div');
     div.className = 'stop-card';
     const on = st.enabled !== false;
+    const isOpen = (openStopIdx === idx) || (openStopIdx === -1 && idx === state.stops.length - 1);
     div.innerHTML = `
-      <div class="stop-head">
+      <div class="stop-head" data-act="acc" style="cursor:pointer;">
         <label class="row" style="font-size:11px;gap:5px;cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} data-act="toggle" /> 🚩 Stop (${(st.km || 0).toFixed(1)} km)</label>
         <div style="display:flex;gap:4px">
           <button type="button" class="btn-xs" data-act="move" title="Move Stop on Map">📍 Move</button>
           <button type="button" class="btn-xs btn-danger" data-act="del">✕</button>
         </div>
       </div>
+      <div class="acc-body ${isOpen ? '' : 'collapsed'}">
       <input type="text" value="${st.name || ''}" data-act="name" placeholder="Stop Name..." style="margin-top:4px" />
       <input type="text" value="${Number(st.lat).toFixed(5)}, ${Number(st.lng).toFixed(5)}" data-act="coords" placeholder="Lat, Lng (e.g. 25.7397, 82.6484)" style="margin-top:4px;font-size:11px;" />
       <div class="row" style="margin-top:4px;gap:4px">
@@ -1058,7 +1082,9 @@ function renderStopsList() {
           <option value="high" ${st.fxIntensity === 'high' ? 'selected' : ''}>High</option>
         </select>
       </div>
+      </div>
     `;
+    div.querySelector('[data-act="acc"]').addEventListener('click', (ev) => { if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'BUTTON') return; openStopIdx = isOpen ? -2 : idx; renderStopsList(); });
     div.querySelector('[data-act="toggle"]').addEventListener('change', (e) => { st.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
     div.querySelector('[data-act="move"]').addEventListener('click', () => { pickStopIndex = idx; enterPickMode('stop'); });
     div.querySelector('[data-act="del"]').addEventListener('click', () => { state.stops.splice(idx, 1); markDirty(); renderStopsList(); renderFrame(curSec, true, 0.033); });
@@ -1140,10 +1166,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   const startClockMins = parseStartClockMinutes(state.clock.startTime);
   const tripRealMins = parseTimeToMinutes(state.trip.timeLabel) || 60;
-  const midLng = (state.start.lng + state.end.lng) / 2;
-  const midLat = (state.start.lat + state.end.lat) / 2;
+  const finalEnd = getFinalDestination();
+  const midLng = (state.start.lng + finalEnd.lng) / 2;
+  const midLat = (state.start.lat + finalEnd.lat) / 2;
   const accent = state.brand.accent || '#38bdf8';
-  const fitZ = computeFitZoom(state.start, state.end, w, h);
+  const fitZ = computeFitZoom(state.start, finalEnd, w, h);
   const overviewBaseZ = state.hook.autoFit ? fitZ : state.hook.overviewZoom;
 
   // PHASE 1: 4 CREATIVE CINEMATIC OPENING HOOKS (Big Bold Pop Title, ZERO Clock Overlap!)
@@ -1186,7 +1213,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
     map.jumpTo({ center: camCenter, zoom: camZ, pitch: camPitch, bearing: camBear, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     const sPt = map.project([state.start.lng, state.start.lat]);
-    const ePt = map.project([state.end.lng, state.end.lat]);
+    const ePt = map.project([finalEnd.lng, finalEnd.lat]);
 
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
     const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, neonCol, w, h);
@@ -1196,7 +1223,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     const startPop = easeOutBack(Math.min(1, s / 0.22));
     drawRadarPin(ctx, sPt.x, sPt.y, 21 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, startPop, s, '', w, { photoZoom: state.start.photoZoom });
     if (endPop > 0.01) {
-      drawRadarPin(ctx, ePt.x, ePt.y, 23 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, endPop, s, state.end.bigText, w, { photoZoom: state.end.photoZoom });
+      drawRadarPin(ctx, ePt.x, ePt.y, 23 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, endPop, s, state.end.bigText, w, { photoZoom: state.end.photoZoom });
     }
     if (state.hook.titleOn) {
       const titlePop = easeOutBack(Math.min(1, s / 0.35));
@@ -1452,10 +1479,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
           ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
           : smoothAngle;
-        drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.88, c === 0, isNight);
+        drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.88, c === 0, isNight, smoothTilt);
       }
     } else if (curMode === 'walk') {
-      drawWalkingHuman(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size * 1.05, s);
+      drawWalkingHuman(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size * 1.05, s, smoothTilt);
     } else if (curMode === 'flight') {
       drawAirplane(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, Math.sin(distFrac * Math.PI));
     } else {
@@ -1524,9 +1551,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
   }
 
-  const ePt = map.project([state.end.lng, state.end.lat]);
+  const ePt = map.project([finalEnd.lng, finalEnd.lat]);
   if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
-    drawRadarPin(ctx, ePt.x, ePt.y, 17 * state.end.pinSize, state.end.name, '#ef4444', state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
+    drawRadarPin(ctx, ePt.x, ePt.y, 17 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
     // MEGA Finale Celebration right as car arrives (clears in 1.6s before full zoom-out settles!)
     if (isEnd && outroElapsed <= 1.75 && state.outro?.fx && state.outro.fx !== 'none') {
       drawCelebrationBurst(ctx, ePt.x, ePt.y - 22, outroElapsed, state.outro.fx, 'mega');
@@ -1835,8 +1862,9 @@ function renderOverlaysList() {
     const div = document.createElement('div');
     div.className = 'stop-card';
     const isCounter = ov.type === 'counter';
+    const isOpen = (openStopIdx === idx) || (openStopIdx === -1 && idx === state.stops.length - 1);
     div.innerHTML = `
-      <div class="stop-head">
+      <div class="stop-head" data-act="acc" style="cursor:pointer;">
         <label class="row" style="font-size:11px;gap:5px"><input type="checkbox" ${ov.enabled !== false ? 'checked' : ''} data-k="enabled" /> ${isCounter ? '🔢 Animated Counter' : '📝 Custom Text'}</label>
         <button class="btn-xs btn-danger" data-act="del">✕</button>
       </div>
@@ -2068,6 +2096,7 @@ $('chk-hud-bg')?.addEventListener('change', (e) => { state.hud.showBg = e.target
 // ==============================================================================
 // V7: DEDICATED 🏪 PROMO (3D SPONSOR SHOP) + LIVE CLOCK & SUNLIGHT LISTENERS
 // ==============================================================================
+let openShopIdx = -1;
 function renderShopsList() {
   const el = $('shops-list');
   if (!el) return;
@@ -2079,14 +2108,16 @@ function renderShopsList() {
   state.shops.forEach((sh, idx) => {
     const div = document.createElement('div');
     div.className = 'stop-card';
+    const isOpen = (openStopIdx === idx) || (openStopIdx === -1 && idx === state.stops.length - 1);
     div.innerHTML = `
-      <div class="stop-head">
+      <div class="stop-head" data-act="acc" style="cursor:pointer;">
         <label class="row" style="font-size:11px;gap:5px"><input type="checkbox" ${sh.enabled !== false ? 'checked' : ''} data-k="enabled" /> 🏪 3D Shop (${(sh.km || 0).toFixed(1)} km)</label>
         <div style="display:flex;gap:4px">
           <button class="btn-xs" data-act="move" title="Move 3D Shop on Map">📍 Move</button>
           <button class="btn-xs btn-danger" data-act="del">✕</button>
         </div>
       </div>
+      <div class="acc-body ${isOpen ? '' : 'collapsed'}">
       <input type="text" data-k="name" value="${sh.name || ''}" placeholder="Shop / Sponsor Name..." style="margin-top:4px" />
       <input type="text" data-k="offer" value="${sh.offer || ''}" placeholder="Offer / Tagline (e.g. 20% OFF)" style="margin-top:4px" />
       <div class="row" style="margin-top:4px;gap:4px">
@@ -2104,7 +2135,9 @@ function renderShopsList() {
       <input type="text" data-act="coords" value="${Number(sh.lat).toFixed(5)}, ${Number(sh.lng).toFixed(5)}" placeholder="Lat, Lng..." style="margin-top:4px;font-size:11px;" />
       <label class="slider-lbl" style="margin-top:4px">Pin/Shop Size <strong>${(sh.scale || 1.0).toFixed(1)}x</strong><input type="range" data-k="scale" min="0.5" max="2.2" step="0.1" value="${sh.scale || 1.0}" /></label>
       <label class="slider-lbl" style="margin-top:4px">Orbit Pause <strong>${(sh.orbitSec || 3.2).toFixed(1)}s</strong><input type="range" data-k="orbitSec" min="1.5" max="6.0" step="0.5" value="${sh.orbitSec || 3.2}" /></label>
+      </div>
     `;
+    div.querySelector('[data-act="acc"]').addEventListener('click', (ev) => { if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'BUTTON') return; openShopIdx = isOpen ? -2 : idx; renderShopsList(); });
     div.querySelector('[data-act="move"]').addEventListener('click', () => {
       pickShopIndex = idx;
       enterPickMode('shop');
@@ -2175,57 +2208,94 @@ $('chk-sunlight-on')?.addEventListener('change', (e) => { state.clock.sunlightOn
 // ==============================================================================
 // V9: MULTI-LEG JOURNEY (CUMULATIVE ₹ COST), CLOCK SIZE, START TIME & DRAGGABLE CHIPS
 // ==============================================================================
+let openStageIdx = 0; // 0 = Stage 1, 1+ = extra stages
+function syncStage1Accordion() {
+  const head = $('stage1-acc-head'), body = $('stage1-acc-body');
+  if (!head || !body) return;
+  const isOpen = openStageIdx === 0;
+  head.classList.toggle('open', isOpen);
+  body.classList.toggle('collapsed', !isOpen);
+  const titleEl = $('stage1-acc-title'), metaEl = $('stage1-acc-meta');
+  const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
+  if (titleEl) titleEl.textContent = `${isOpen ? '▾' : '▸'} Stage 1: ${icons[state.routeMode] || '🚗'} ${state.start.name} → ${state.end.name}`;
+  if (metaEl) metaEl.textContent = `${state.trip.durationSec}s • ₹${state.trip.cost || 0}`;
+}
+
 function renderLegsList() {
+  syncStage1Accordion();
   const el = $('legs-list');
   if (!el) return;
   el.innerHTML = '';
   if (!state.legs || !state.legs.length) return;
+  const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
   state.legs.forEach((lg, idx) => {
-    const div = document.createElement('div');
-    div.className = 'stop-card';
-    div.innerHTML = `
-      <div class="stop-head">
-        <span style="font-size:11px;font-weight:700;color:#38bdf8;">Leg ${idx + 2}</span>
-        <div style="display:flex;gap:4px">
-          <button class="btn-xs" data-act="pin" title="Pin Leg Destination on Map">📌 Map</button>
-          <button class="btn-xs btn-danger" data-act="del">✕</button>
-        </div>
+    const stageNum = idx + 2;
+    const isOpen = openStageIdx === idx + 1;
+    const prevName = idx === 0 ? state.end.name : (state.legs[idx - 1]?.name || `Stage ${idx + 1}`);
+    const wrap = document.createElement('div');
+    wrap.style.marginBottom = '6px';
+    wrap.innerHTML = `
+      <div class="acc-head ${isOpen ? 'open' : ''}" data-act="acc">
+        <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}</span>
+        <span class="acc-meta">${lg.durSec || 12}s • ₹${lg.cost || 0}</span>
       </div>
-      <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Destination..." style="margin-top:4px" />
-      <div class="row" style="margin-top:4px;gap:4px">
-        <select data-k="mode" style="flex:1">
-          <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Road</option>
-          <option value="walk" ${lg.mode === 'walk' ? 'selected' : ''}>🚶 Walk</option>
-          <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
-          <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
-        </select>
-        <input type="number" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Fare (₹)" style="width:58px;" />
-        <input type="number" data-k="haltMins" value="${lg.haltMins ?? 0}" placeholder="Wait m" title="Halt / Wait (mins)" style="width:62px;" />
+      <div class="stop-card acc-body ${isOpen ? '' : 'collapsed'}">
+        <div class="stop-head">
+          <span class="hint">From: <strong>${prevName}</strong></span>
+          <div style="display:flex;gap:4px">
+            <button class="btn-xs" data-act="pin" title="Pin on Map">📌 Map</button>
+            <button class="btn-xs btn-danger" data-act="del">✕</button>
+          </div>
+        </div>
+        <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Stage ${stageNum} End Name..." style="margin-top:4px" />
+        <div class="row" style="margin-top:4px;gap:4px">
+          <select data-k="mode" style="flex:1">
+            <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Road</option>
+            <option value="walk" ${lg.mode === 'walk' ? 'selected' : ''}>🚶 Walk</option>
+            <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
+            <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
+          </select>
+          <input type="number" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Stage Fare (₹)" style="width:56px;" />
+          <input type="number" data-k="haltMins" value="${lg.haltMins ?? 0}" placeholder="Wait m" title="Halt Wait (mins)" style="width:60px;" />
+        </div>
+        <label class="slider-lbl" style="margin-top:4px">⏱️ Stage Video Sec <strong>${lg.durSec || 12}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${lg.durSec || 12}" /></label>
+        <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
+        <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
       </div>
     `;
-    div.querySelector('[data-act="pin"]').addEventListener('click', () => {
-      pickLegIndex = idx;
-      enterPickMode('leg');
-    });
-    div.querySelector('[data-act="del"]').addEventListener('click', () => {
-      state.legs.splice(idx, 1);
-      markDirty();
+    wrap.querySelector('[data-act="acc"]').addEventListener('click', () => {
+      openStageIdx = (openStageIdx === idx + 1) ? -1 : (idx + 1);
       renderLegsList();
-  updateReadinessChecklist();
-  updateReadinessChecklist();
-      rebuildRoute();
     });
-    div.querySelectorAll('[data-k]').forEach((inp) => {
+    wrap.querySelector('[data-act="pin"]').addEventListener('click', () => { pickLegIndex = idx; enterPickMode('leg'); });
+    wrap.querySelector('[data-act="del"]').addEventListener('click', () => {
+      state.legs.splice(idx, 1);
+      openStageIdx = 0;
+      markDirty(); renderLegsList(); rebuildRoute();
+    });
+    wrap.querySelector('[data-act="legmedia"]')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0]; if (!f) return;
+      const url = URL.createObjectURL(f);
+      const im = new Image(); im.onload = () => renderFrame(curSec, true, 0.033); im.src = url;
+      lg.mediaEl = im; markDirty(); toast('✓ Stage End Pin Photo attached!');
+    });
+    wrap.querySelectorAll('[data-k]').forEach((inp) => {
       const k = inp.dataset.k;
       const evt = inp.tagName === 'SELECT' ? 'change' : 'input';
       inp.addEventListener(evt, (e) => {
-        lg[k] = (k === 'cost' || k === 'haltMins') ? (parseFloat(e.target.value) || 0) : e.target.value;
+        if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize') {
+          lg[k] = parseFloat(e.target.value) || 0;
+          if (inp.type === 'range') {
+            const stLbl = inp.parentElement.querySelector('strong');
+            if (stLbl) stLbl.textContent = k === 'pinSize' ? `${lg[k].toFixed(1)}x` : `${lg[k]}s`;
+          }
+        } else lg[k] = e.target.value;
         markDirty();
         if (k === 'mode') rebuildRoute();
         else renderFrame(curSec, true, 0.033);
       });
     });
-    el.appendChild(div);
+    el.appendChild(wrap);
   });
 }
 
@@ -2397,7 +2467,7 @@ function getCumulativeHaltMins(km) {
   return total;
 }
 
-function syncStopStageSelector(segs) {
+let syncStopStageSelector = function(segs) {
   const sel = $('sel-stop-stage');
   if (!sel || !Array.isArray(segs)) return;
   const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
@@ -2405,3 +2475,41 @@ function syncStopStageSelector(segs) {
     `<option value="${i}">Stage ${i + 1}: ${icons[sg.mode] || '🚗'} ${sg.startPt?.name || 'Start'} → ${sg.endPt?.name || 'End'}</option>`
   ).join('');
 }
+
+
+// ==============================================================================
+// V14: ACCORDION STAGE 1 HEADER + FINAL DESTINATION + SELECTED STAGE GUIDE COORDS
+// ==============================================================================
+$('stage1-acc-head')?.addEventListener('click', () => {
+  openStageIdx = (openStageIdx === 0) ? -1 : 0;
+  renderLegsList();
+});
+
+function getFinalDestination() {
+  if (state.legs && state.legs.length > 0) {
+    const last = state.legs[state.legs.length - 1];
+    if (Number.isFinite(last.lat) && Number.isFinite(last.lng)) return last;
+  }
+  return state.end;
+}
+
+function getSelectedStageCoords(selectId) {
+  const sIdx = parseInt($(selectId)?.value || '0', 10) || 0;
+  if (state.legSegments && state.legSegments[sIdx] && state.legSegments[sIdx].coords?.length >= 2) {
+    return state.legSegments[sIdx].coords;
+  }
+  return state.routeTable ? state.routeTable.coords : [];
+}
+
+// Keep both Stops & Promo Stage Selectors synced!
+const _origSyncStopSel = syncStopStageSelector;
+syncStopStageSelector = function(segs) {
+  _origSyncStopSel(segs);
+  const pSel = $('sel-promo-stage');
+  if (pSel && Array.isArray(segs)) {
+    const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
+    pSel.innerHTML = segs.map((sg, i) =>
+      `<option value="${i}">Stage ${i + 1}: ${icons[sg.mode] || '🚗'} ${sg.startPt?.name || 'Start'} → ${sg.endPt?.name || 'End'}</option>`
+    ).join('');
+  }
+};

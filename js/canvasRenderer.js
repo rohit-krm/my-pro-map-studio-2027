@@ -344,8 +344,11 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50, braking
 
   ctx.save();
   ctx.translate(x, y);
+  // True 3D Map-Pitch Perspective Foreshortening!
+  const pitchSquash = Math.max(0.62, Math.cos((Math.max(0, Math.min(65, tiltDeg)) * 0.72 * Math.PI) / 180));
+  ctx.scale(1, pitchSquash);
   ctx.rotate(angRad);
-  const s = scale * (1 + (tiltDeg / 60) * 0.08);
+  const s = scale * (1 + (tiltDeg / 65) * 0.10);
   ctx.scale(s, s);
 
   ctx.fillStyle = 'rgba(0,0,0,0.48)';
@@ -404,11 +407,13 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50, braking
 }
 
 // REALISTIC 3D-SHADED INDIAN EXPRESS / VANDE BHARAT TRAIN ENGINE & COACHES
-export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false, nightMode = false) {
+export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false, nightMode = false, tiltDeg = 50) {
   if (isEngine && nightMode) drawVehicleHeadlights(ctx, x, y, angRad, scale, true);
 
   ctx.save();
   ctx.translate(x, y);
+  const pitchSquash = Math.max(0.62, Math.cos((Math.max(0, Math.min(65, tiltDeg)) * 0.72 * Math.PI) / 180));
+  ctx.scale(1, pitchSquash);
   ctx.rotate(angRad);
   ctx.scale(scale, scale);
 
@@ -645,7 +650,10 @@ export function drawHookTitle(ctx, w, h, title, {
     ctx.beginPath();
     ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 18);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
     const borderG = ctx.createLinearGradient(cx - boxW / 2, cy, cx + boxW / 2, cy);
     borderG.addColorStop(0, 'rgba(56, 189, 248, 0.65)');
     borderG.addColorStop(0.5, 'rgba(250, 204, 21, 0.75)');
@@ -664,6 +672,9 @@ export function drawHookTitle(ctx, w, h, title, {
     ctx.beginPath();
     ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 999);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.stroke();
     ctx.restore();
   }
@@ -1712,9 +1723,11 @@ export function drawWalkFootpath(ctx, map, coords, progress = 1) {
   ctx.restore();
 }
 
-export function drawWalkingHuman(ctx, x, y, angRad, scale = 1, sec = 0) {
+export function drawWalkingHuman(ctx, x, y, angRad, scale = 1, sec = 0, tiltDeg = 50) {
   ctx.save();
   ctx.translate(x, y);
+  const pitchSquash = Math.max(0.65, Math.cos((Math.max(0, Math.min(65, tiltDeg)) * 0.65 * Math.PI) / 180));
+  ctx.scale(1, pitchSquash);
   ctx.rotate(angRad);
   ctx.scale(scale, scale);
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v13</title>
+  <title>Jaunpur Ki Life — Pro Studio v14</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v13</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v14</span>
       </div>
       <div class="readiness-bar" title="Auto-Checklist">
         <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
@@ -52,8 +52,13 @@
         </nav>
 
         <div class="tab-scroll">
-          <!-- LEFT TAB 1: CLEAN ROUTE SETUP -->
+          <!-- LEFT TAB 1: STAGE-BASED ACCORDION ROUTE BUILDER -->
           <div id="lp-route" class="ltab-pane">
+            <div id="stage1-acc-head" class="acc-head open" title="Click to Expand / Collapse Stage 1">
+              <span id="stage1-acc-title">▾ Stage 1: Start → End</span>
+              <span id="stage1-acc-meta" class="acc-meta">22s</span>
+            </div>
+            <div id="stage1-acc-body" class="acc-body">
             <div class="card">
               <div class="seg-4">
                 <button type="button" class="seg-btn active" data-mode="road">🚗 Road</button>
@@ -118,7 +123,8 @@
               </div>
             </div>
 
-            <!-- MULTI-LEG JOURNEY (PER-LEG FARE ₹ AUTO-SUM) -->
+            </div>
+            <!-- MULTI-LEG JOURNEY (PER-STAGE ACCORDION) -->
             <div class="card">
               <div class="row-between">
                 <label class="lbl">🔗 Journey Stages (+ Halt/₹)</label>
@@ -159,7 +165,7 @@
 
             <div class="card">
               <div class="row-between">
-                <label class="lbl">🚩 Manual Stops &amp; 📢 Promo</label>
+                <label class="lbl">🚩 Manual Stops</label>
                 <label class="row"><span class="hint">Show</span><input id="inp-stops-visible" type="checkbox" checked /></label>
               </div>
               <div class="row">
@@ -173,7 +179,10 @@
           <div id="lp-promo" class="ltab-pane hidden">
             <div class="card card-gold">
               <label class="lbl">🏪 3D Sponsor Shop &amp; Orbit Zoom</label>
-              <button id="btn-add-shop" type="button" class="btn-promo" style="width:100%;">🏪 + Pin 3D Sponsor Shop on Map</button>
+              <select id="sel-promo-stage" style="margin:4px 0 6px;font-size:11px;">
+                <option value="0">Stage 1 (Start → End)</option>
+              </select>
+              <button id="btn-add-shop" type="button" class="btn-promo" style="width:100%;">🏪 + Pin Sponsor on Stage</button>
               <div id="shops-list" class="stops-list" style="margin-top:8px;"></div>
             </div>
           </div>

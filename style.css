@@ -464,3 +464,36 @@ input[type="range"] {
 
 .seg-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .seg-4 .seg-btn { padding: 6px 2px; font-size: 11px; }
+
+
+/* v14: Clean Accordion Cards for Stages, Stops & Promos */
+.acc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: #111c33;
+  border: 1px solid #243656;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 6px;
+  user-select: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.acc-head:hover { border-color: #f59e0b; }
+.acc-head.open {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.10);
+  color: #fde68a;
+}
+.acc-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+.acc-body.collapsed {
+  display: none !important;
+}
