@@ -1658,17 +1658,16 @@ export function drawCelebrationBurst(ctx, x, y, elapsedSec, type = 'confetti', i
 
 // 3D Floating Promo Media Pin (like Start/End Pin with gentle 3D hover + custom Image/Video/Offer!)
 export function draw3DPromoPin(ctx, x, y, shop, { scale = 1, isSpotlight = false, sec = 0, w = 360 } = {}) {
-  const bobY = Math.sin(sec * 3.8) * 5; // Gentle 3D floating motion!
   const col = shop.color || '#facc15';
-  const r = (isSpotlight ? 28 : 20) * scale;
-  drawRadarPin(ctx, x, y + bobY, r, shop.name || 'Sponsor', col, shop.mediaEl || null, 1, sec, '', w, {
+  const r = (isSpotlight ? 28 : 21) * scale;
+  drawRadarPin(ctx, x, y, r, shop.name || 'Sponsor', col, shop.mediaEl || null, 1, sec, '', w, {
     photoZoom: shop.photoZoom || 1.0,
     boldCreative: isSpotlight,
     showSurveillance: true
   });
   if (shop.offer) {
     ctx.save();
-    ctx.translate(x, y + bobY - r * 2.75);
+    ctx.translate(x, y - r * 2.75);
     ctx.font = `900 ${isSpotlight ? 13 : 11}px "Noto Sans Devanagari", "Inter", sans-serif`;
     const tw = ctx.measureText(shop.offer).width;
     const bw = tw + 18, bh = 22;
@@ -1682,4 +1681,102 @@ export function draw3DPromoPin(ctx, x, y, shop, { scale = 1, isSpotlight = false
     ctx.fillText(shop.offer, 0, 1);
     ctx.restore();
   }
+}
+
+
+// ==============================================================================
+// 15. ANIMATED WALKING HUMAN (🚶 Walk Mode) + STRAIGHT FOOTPATH + HALT WAIT BADGE
+// ==============================================================================
+export function drawWalkFootpath(ctx, map, coords, progress = 1) {
+  if (!coords || coords.length < 2) return;
+  const pts = coords.map((c) => map.project(c)).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+  if (pts.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.setLineDash([7, 7]);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.stroke();
+
+  const endIdx = Math.max(1, Math.floor((pts.length - 1) * Math.min(1, progress)));
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i <= endIdx; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawWalkingHuman(ctx, x, y, angRad, scale = 1, sec = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angRad);
+  ctx.scale(scale, scale);
+
+  const stride = Math.sin(sec * 11) * 6;
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 11, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated stepping feet
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.ellipse(-4.5, -stride, 3.2, 5.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(4.5, stride, 3.2, 5.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Swinging arms + Shoulders (bright jacket)
+  ctx.fillStyle = '#f97316';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(-10, -5, 20, 10, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Head
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(0, -1, 6.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Hair cap
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.arc(0, 0.5, 5.6, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export function drawHaltBadge(ctx, w, h, text) {
+  if (!text) return;
+  ctx.save();
+  ctx.font = '900 15px "Noto Sans Devanagari", "Inter", sans-serif';
+  const tw = ctx.measureText(text).width;
+  const bw = tw + 30, bh = 36;
+  const cx = w / 2, cy = h * 0.42;
+  ctx.shadowColor = 'rgba(0,0,0,0.72)';
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = 'rgba(7, 13, 28, 0.92)';
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - bw / 2, cy - bh / 2, bw, bh, 999);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fef08a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, cy + 1);
+  ctx.restore();
 }

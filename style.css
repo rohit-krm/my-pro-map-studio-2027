@@ -461,3 +461,6 @@ input[type="range"] {
   border-radius: 8px;
   padding: 7px 10px;
 }
+
+.seg-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.seg-4 .seg-btn { padding: 6px 2px; font-size: 11px; }

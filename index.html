@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v12</title>
+  <title>Jaunpur Ki Life — Pro Studio v13</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -27,7 +27,7 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v12</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v13</span>
       </div>
       <div class="readiness-bar" title="Auto-Checklist">
         <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
@@ -55,8 +55,9 @@
           <!-- LEFT TAB 1: CLEAN ROUTE SETUP -->
           <div id="lp-route" class="ltab-pane">
             <div class="card">
-              <div class="seg-3">
+              <div class="seg-4">
                 <button type="button" class="seg-btn active" data-mode="road">🚗 Road</button>
+                <button type="button" class="seg-btn" data-mode="walk">🚶 Walk</button>
                 <button type="button" class="seg-btn" data-mode="train">🚆 Train</button>
                 <button type="button" class="seg-btn" data-mode="flight">✈️ Flight</button>
               </div>
@@ -120,8 +121,8 @@
             <!-- MULTI-LEG JOURNEY (PER-LEG FARE ₹ AUTO-SUM) -->
             <div class="card">
               <div class="row-between">
-                <label class="lbl">🔗 Extra Legs (Auto ₹ Sum)</label>
-                <button id="btn-add-leg" type="button" class="btn-xs" class="btn-mini btn-accent-mini">+ Add Leg</button>
+                <label class="lbl">🔗 Journey Stages (+ Halt/₹)</label>
+                <button id="btn-add-leg" type="button" class="btn-xs" class="btn-mini btn-accent-mini">+ Add Stage</button>
               </div>
               <div id="legs-list" class="stops-list" style="margin-top:6px;"></div>
             </div>
@@ -147,7 +148,10 @@
           <div id="lp-stops" class="ltab-pane hidden">
             <div class="card card-gold">
               <div class="row-between">
-                <label class="lbl">✨ AI Auto Stops Generator</label>
+                <label class="lbl">✨ AI Auto Stops (By Stage)</label>
+              <select id="sel-stop-stage" style="margin:4px 0 6px;font-size:11px;">
+                <option value="0">Stage 1 (Start → End)</option>
+              </select>
               </div>
               <input id="inp-ai-stops-prompt" type="text" placeholder="Optional instruction (e.g. famous markets, temples)..." />
               <button id="btn-ai-stops" type="button" class="btn-primary">✨ Generate Stops with AI</button>

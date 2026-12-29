@@ -26,6 +26,9 @@ import {
   draw3DRoadsideShop,
   draw3DPromoPin,
   drawCelebrationBurst,
+  drawWalkingHuman,
+  drawWalkFootpath,
+  drawHaltBadge,
   drawHookTitle,
   drawHighwayStopBoard,
   drawPromoBillboard,
@@ -564,19 +567,32 @@ async function rebuildRoute() {
   kmCursor = leg1Tbl.totalKm;
   costCursor = leg1Cost;
 
-  // Extra Legs (2, 3, ...): Each sums its own cost cumulatively on top of previous legs!
-  let prevPt = { lat: state.end.lat, lng: state.end.lng };
+  // Extra Stages (2, 3, ...): Sums cost cumulatively AND tracks Halt/Wait minutes!
+  let prevPt = { lat: state.end.lat, lng: state.end.lng, name: state.end.name };
+  let haltCursor = 0;
+  segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
     const lt = buildRouteTable(lc);
     const lCost = Number(lg.cost) || 0;
-    segs.push({ kmStart: kmCursor, kmEnd: kmCursor + lt.totalKm, costStart: costCursor, costEnd: costCursor + lCost, mode: lg.mode || 'road' });
+    const hMins = Math.max(0, Number(lg.haltMins) || 0);
+    haltCursor += hMins;
+    segs.push({
+      kmStart: kmCursor, kmEnd: kmCursor + lt.totalKm,
+      costStart: costCursor, costEnd: costCursor + lCost,
+      mode: lg.mode || 'road',
+      haltMins: hMins,
+      haltBeforeMins: haltCursor,
+      startPt: { ...prevPt },
+      endPt: { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End' }
+    });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
     costCursor += lCost;
-    prevPt = { lat: lg.lat, lng: lg.lng };
+    prevPt = { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End' };
   }
+  syncStopStageSelector(segs);
 
   state.legSegments = segs;
   const coords = allCoords;
@@ -647,18 +663,31 @@ function enterPickMode(target) {
   $('pick-overlay').classList.remove('hidden');
   $('overlay-canvas').style.opacity = '0';
   const showRouteInPicker = (target === 'stop' || target === 'shop' || target === 'leg');
-  setTrackModeVisibility(showRouteInPicker ? 'road' : 'none', showRouteInPicker && state.routeTable ? state.routeTable.coords : []);
-  // Auto-enable Google Place Names during Map Pinning so villages/bazaars are easy to spot!
-  state.pickShowLabels = true;
-  syncPickLabelsBtn();
   if (map) {
-    map.setStyle(buildMapStyleSpec('hybrid_sat'));
-    const focus = target === 'end' ? state.end : state.start;
-    $('pick-coords-live').textContent = `${focus.lat.toFixed(5)}, ${focus.lng.toFixed(5)}`;
-    setTimeout(() => {
-      map.resize();
-      map.easeTo({ center: [focus.lng, focus.lat], zoom: Math.max(13.2, map.getZoom()), pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 300 });
-    }, 45);
+    if (showRouteInPicker) {
+      // STAY on the exact same map with ONLY the bright Route visible (no jarring style wipe or jump!)
+      state.pickShowLabels = (state.mapStyle === 'hybrid_sat');
+      syncPickLabelsBtn();
+      ensureTrackLayers();
+      setTrackModeVisibility('road', state.routeTable ? state.routeTable.coords : []);
+      const c = map.getCenter();
+      $('pick-coords-live').textContent = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+      setTimeout(() => {
+        map.resize();
+        map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 250 });
+      }, 35);
+    } else {
+      setTrackModeVisibility('none');
+      state.pickShowLabels = true;
+      syncPickLabelsBtn();
+      map.setStyle(buildMapStyleSpec('hybrid_sat'));
+      const focus = target === 'end' ? state.end : state.start;
+      $('pick-coords-live').textContent = `${focus.lat.toFixed(5)}, ${focus.lng.toFixed(5)}`;
+      setTimeout(() => {
+        map.resize();
+        map.easeTo({ center: [focus.lng, focus.lat], zoom: Math.max(13.2, map.getZoom()), pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 300 });
+      }, 45);
+    }
   }
 }
 
@@ -673,8 +702,9 @@ function exitPickMode() {
   $('preview-frame').classList.remove('pick-expanded');
   $('pick-overlay').classList.add('hidden');
   $('overlay-canvas').style.opacity = '1';
-  // Restore user's chosen crisp video map style (Esri HD / Clean Sat / Hybrid)
-  if (map) map.setStyle(buildMapStyleSpec(state.mapStyle));
+  if (map && state.pickShowLabels && state.mapStyle !== 'hybrid_sat') {
+    map.setStyle(buildMapStyleSpec(state.mapStyle));
+  }
   setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 80);
 }
 
@@ -1002,12 +1032,48 @@ function renderStopsList() {
     return;
   }
   state.stops.forEach((st, idx) => {
-    const row = document.createElement('div'); row.className = 'stop-row';
+    const div = document.createElement('div');
+    div.className = 'stop-card';
     const on = st.enabled !== false;
-    row.innerHTML = `<label class="row" style="flex:1;cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} /><span>${st.isPromo ? '📢' : '🚩'} ${st.name}</span></label><button type="button" class="btn-mini btn-del">✕</button>`;
-    row.querySelector('input').addEventListener('change', (e) => { st.enabled = e.target.checked; renderFrame(curSec, true, 0.033); });
-    row.querySelector('.btn-del').addEventListener('click', () => { state.stops.splice(idx, 1); renderStopsList(); renderFrame(curSec, true, 0.033); });
-    wrap.appendChild(row);
+    div.innerHTML = `
+      <div class="stop-head">
+        <label class="row" style="font-size:11px;gap:5px;cursor:pointer;"><input type="checkbox" ${on ? 'checked' : ''} data-act="toggle" /> 🚩 Stop (${(st.km || 0).toFixed(1)} km)</label>
+        <div style="display:flex;gap:4px">
+          <button type="button" class="btn-xs" data-act="move" title="Move Stop on Map">📍 Move</button>
+          <button type="button" class="btn-xs btn-danger" data-act="del">✕</button>
+        </div>
+      </div>
+      <input type="text" value="${st.name || ''}" data-act="name" placeholder="Stop Name..." style="margin-top:4px" />
+      <input type="text" value="${Number(st.lat).toFixed(5)}, ${Number(st.lng).toFixed(5)}" data-act="coords" placeholder="Lat, Lng (e.g. 25.7397, 82.6484)" style="margin-top:4px;font-size:11px;" />
+      <div class="row" style="margin-top:4px;gap:4px">
+        <select data-act="fx" style="flex:1;font-size:11px;">
+          <option value="none" ${(!st.fx || st.fx === 'none') ? 'selected' : ''}>No Burst</option>
+          <option value="confetti" ${st.fx === 'confetti' ? 'selected' : ''}>🎉 Confetti</option>
+          <option value="balloons" ${st.fx === 'balloons' ? 'selected' : ''}>🎈 Balloons</option>
+          <option value="sparkles" ${st.fx === 'sparkles' ? 'selected' : ''}>✨ Sparkles</option>
+        </select>
+        <select data-act="fxInt" style="width:74px;font-size:11px;">
+          <option value="low" ${st.fxIntensity === 'low' ? 'selected' : ''}>Low</option>
+          <option value="med" ${(!st.fxIntensity || st.fxIntensity === 'med') ? 'selected' : ''}>Med</option>
+          <option value="high" ${st.fxIntensity === 'high' ? 'selected' : ''}>High</option>
+        </select>
+      </div>
+    `;
+    div.querySelector('[data-act="toggle"]').addEventListener('change', (e) => { st.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+    div.querySelector('[data-act="move"]').addEventListener('click', () => { pickStopIndex = idx; enterPickMode('stop'); });
+    div.querySelector('[data-act="del"]').addEventListener('click', () => { state.stops.splice(idx, 1); markDirty(); renderStopsList(); renderFrame(curSec, true, 0.033); });
+    div.querySelector('[data-act="name"]').addEventListener('input', (e) => { st.name = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+    div.querySelector('[data-act="coords"]').addEventListener('change', (e) => {
+      const parsed = parseGoogleCoords(e.target.value);
+      if (parsed) {
+        st.lat = parsed.lat; st.lng = parsed.lng;
+        st.km = state.routeTable ? findNearestKmOnRoute(state.routeTable, parsed.lat, parsed.lng) : 0;
+        markDirty(); renderStopsList(); renderFrame(curSec, true, 0.033); toast('✓ Stop exact Lat, Lng updated!');
+      }
+    });
+    div.querySelector('[data-act="fx"]').addEventListener('change', (e) => { st.fx = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+    div.querySelector('[data-act="fxInt"]').addEventListener('change', (e) => { st.fxIntensity = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
+    wrap.appendChild(div);
   });
 }
 
@@ -1016,7 +1082,16 @@ $('btn-ai-stops').addEventListener('click', async () => {
   try {
     const r = await fetch('/api/ai-stops', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-      body: JSON.stringify({ mode: state.routeMode, query: $('inp-ai-stops-prompt').value.trim(), start: state.start.name, end: state.end.name })
+      body: JSON.stringify((() => {
+        const sIdx = parseInt($('sel-stop-stage')?.value || '0', 10) || 0;
+        const seg = (state.legSegments && state.legSegments[sIdx]) ? state.legSegments[sIdx] : null;
+        return {
+          mode: seg ? seg.mode : state.routeMode,
+          query: $('inp-ai-stops-prompt').value.trim(),
+          start: seg?.startPt?.name || state.start.name,
+          end: seg?.endPt?.name || state.end.name
+        };
+      })())
     });
     const d = await r.json();
     if (d.ok && Array.isArray(d.stops)) {
@@ -1316,7 +1391,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   }
 
   // Live Clock & North/South-Aware Directional Sunlight WITH REAL GROUND-ILLUMINATING HEADLIGHT CUTOUT!
-  const currentClockMins = startClockMins + tripRealMins * distFrac;
+  const haltAddedMins = getCumulativeHaltMins(km);
+  const currentClockMins = startClockMins + tripRealMins * distFrac + haltAddedMins;
   const headlightCfg = (!isEnd && distFrac < 0.99 && state.routeMode !== 'flight')
     ? { x: vp.x, y: vp.y, angRad: smoothAngle, scale: state.vehicle.size, isTrain: state.routeMode === 'train' }
     : null;
@@ -1326,22 +1402,26 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const isNight = Boolean(solar.isNight);
 
   // Route Track / Outro Glowing Neon Overview
+  const activeLegMetrics = getCumulativeLegMetrics(km, distFrac);
+  const curMode = activeLegMetrics.activeMode || state.routeMode;
   if (isEnd && state.outro?.showNeon !== false && outroElapsed >= 0.75) {
     setTrackModeVisibility('none');
     drawNeonLaser(ctx, map, state.routeTable.coords, 1, neonCol, w, h);
-  } else if (state.routeMode === 'road') {
+  } else if (curMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
-  } else if (state.routeMode === 'train') {
+  } else if (curMode === 'train') {
     setTrackModeVisibility('train', doneCoords);
+  } else if (curMode === 'walk') {
+    setTrackModeVisibility('none');
+    drawWalkFootpath(ctx, map, state.routeTable.coords, distFrac);
   } else {
     setTrackModeVisibility('none');
     drawNeonLaser(ctx, map, state.routeTable.coords, distFrac, neonCol, w, h);
   }
 
   // 1. DRAW VEHICLE FIRST -> Car naturally drives UNDERNEATH Highway Stop Boards!
-  if (!isEnd && distFrac < 0.992) {
-    const arrivalAlpha = distFrac > 0.955 ? Math.max(0, 1 - (distFrac - 0.955) / 0.037) : 1;
-    ctx.save(); ctx.globalAlpha = arrivalAlpha;
+  if (!isEnd) {
+    ctx.save();
     const drawSize = Math.round(86 * state.vehicle.size);
 
     if (state.vehicle.customType === 'glb' && glbEngine.hasMainGlb()) {
@@ -1360,7 +1440,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       ctx.save(); ctx.translate(vp.x, vp.y); ctx.rotate(smoothAngle);
       ctx.drawImage(state.vehicle.customImg, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
       ctx.restore();
-    } else if (state.routeMode === 'train') {
+    } else if (curMode === 'train') {
       const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
       const spacingKm = Math.min(0.45, Math.max(0.08, 1200 / Math.pow(2, smoothZoom)));
       for (let c = coaches - 1; c >= 0; c--) {
@@ -1374,7 +1454,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           : smoothAngle;
         drawTrainCoach(ctx, p1.x, p1.y, cAng, state.vehicle.size * 0.88, c === 0, isNight);
       }
-    } else if (state.routeMode === 'flight') {
+    } else if (curMode === 'walk') {
+      drawWalkingHuman(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size * 1.05, s);
+    } else if (curMode === 'flight') {
       drawAirplane(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, Math.sin(distFrac * Math.PI));
     } else {
       drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, state.vehicle.size, smoothTilt, braking, wheelSteer, isNight);
@@ -1783,25 +1865,6 @@ function renderOverlaysList() {
       </div>
       <div class="hint" style="margin-top:4px;opacity:0.7">✋ Preview screen par drag karke position set karein</div>
     `;
-    div.querySelector('[data-act="media"]')?.addEventListener('change', (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const url = URL.createObjectURL(f);
-      if (f.type.startsWith('video/')) {
-        const v = document.createElement('video');
-        v.src = url; v.muted = true; v.loop = true; v.playsInline = true; v.play().catch(() => {});
-        sh.mediaEl = v;
-      } else {
-        const im = new Image();
-        im.onload = () => renderFrame(curSec, true, 0.033);
-        im.src = url;
-        sh.mediaEl = im;
-      }
-      sh.displayStyle = 'pin';
-      markDirty();
-      renderShopsList();
-      toast('✓ Promo Media attached to 3D Pin!');
-    });
     div.querySelector('[data-act="del"]').addEventListener('click', () => {
       state.overlays.splice(idx, 1);
       markDirty();
@@ -2038,11 +2101,41 @@ function renderShopsList() {
         <label class="row" style="gap:4px"><input type="checkbox" ${sh.orbitZoom !== false ? 'checked' : ''} data-k="orbitZoom" /><span class="hint">🎥 360° Orbit</span></label>
         <label class="row" style="gap:4px"><input type="checkbox" ${sh.hideHud !== false ? 'checked' : ''} data-k="hideHud" /><span class="hint">Hide HUD</span></label>
       </div>
+      <input type="text" data-act="coords" value="${Number(sh.lat).toFixed(5)}, ${Number(sh.lng).toFixed(5)}" placeholder="Lat, Lng..." style="margin-top:4px;font-size:11px;" />
+      <label class="slider-lbl" style="margin-top:4px">Pin/Shop Size <strong>${(sh.scale || 1.0).toFixed(1)}x</strong><input type="range" data-k="scale" min="0.5" max="2.2" step="0.1" value="${sh.scale || 1.0}" /></label>
       <label class="slider-lbl" style="margin-top:4px">Orbit Pause <strong>${(sh.orbitSec || 3.2).toFixed(1)}s</strong><input type="range" data-k="orbitSec" min="1.5" max="6.0" step="0.5" value="${sh.orbitSec || 3.2}" /></label>
     `;
     div.querySelector('[data-act="move"]').addEventListener('click', () => {
       pickShopIndex = idx;
       enterPickMode('shop');
+    });
+    div.querySelector('[data-act="coords"]')?.addEventListener('change', (e) => {
+      const parsed = parseGoogleCoords(e.target.value);
+      if (parsed) {
+        sh.lat = parsed.lat; sh.lng = parsed.lng;
+        sh.km = state.routeTable ? findNearestKmOnRoute(state.routeTable, parsed.lat, parsed.lng) : 0;
+        markDirty(); renderFrame(curSec, true, 0.033); toast('✓ Promo exact Lat, Lng updated!');
+      }
+    });
+    div.querySelector('[data-act="media"]')?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const url = URL.createObjectURL(f);
+      if (f.type.startsWith('video/')) {
+        const v = document.createElement('video');
+        v.src = url; v.muted = true; v.loop = true; v.playsInline = true; v.play().catch(() => {});
+        sh.mediaEl = v;
+      } else {
+        const im = new Image();
+        im.onload = () => renderFrame(curSec, true, 0.033);
+        im.src = url;
+        sh.mediaEl = im;
+      }
+      sh.displayStyle = 'pin';
+      markDirty();
+      renderShopsList();
+      renderFrame(curSec, true, 0.033);
+      toast('✓ Business Photo/Video Pin ready!');
     });
     div.querySelector('[data-act="del"]').addEventListener('click', () => {
       state.shops.splice(idx, 1);
@@ -2058,7 +2151,7 @@ function renderShopsList() {
         else if (inp.type === 'range') {
           sh[k] = parseFloat(e.target.value) || 3.2;
           const lbl = inp.parentElement.querySelector('strong');
-          if (lbl) lbl.textContent = `${sh[k].toFixed(1)}s`;
+          if (lbl) lbl.textContent = k === 'scale' ? `${sh[k].toFixed(1)}x` : `${sh[k].toFixed(1)}s`;
         } else sh[k] = e.target.value;
         markDirty();
         renderFrame(curSec, true, 0.033);
@@ -2102,10 +2195,12 @@ function renderLegsList() {
       <div class="row" style="margin-top:4px;gap:4px">
         <select data-k="mode" style="flex:1">
           <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Road</option>
+          <option value="walk" ${lg.mode === 'walk' ? 'selected' : ''}>🚶 Walk</option>
           <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
           <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
         </select>
-        <input type="number" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹ Fare" style="width:76px;" />
+        <input type="number" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Fare (₹)" style="width:58px;" />
+        <input type="number" data-k="haltMins" value="${lg.haltMins ?? 0}" placeholder="Wait m" title="Halt / Wait (mins)" style="width:62px;" />
       </div>
     `;
     div.querySelector('[data-act="pin"]').addEventListener('click', () => {
@@ -2124,7 +2219,7 @@ function renderLegsList() {
       const k = inp.dataset.k;
       const evt = inp.tagName === 'SELECT' ? 'change' : 'input';
       inp.addEventListener(evt, (e) => {
-        lg[k] = k === 'cost' ? (parseFloat(e.target.value) || 0) : e.target.value;
+        lg[k] = (k === 'cost' || k === 'haltMins') ? (parseFloat(e.target.value) || 0) : e.target.value;
         markDirty();
         if (k === 'mode') rebuildRoute();
         else renderFrame(curSec, true, 0.033);
@@ -2285,3 +2380,28 @@ $('chk-outro-neon')?.addEventListener('change', (e) => {
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
+
+
+// ==============================================================================
+// V13: MULTI-STAGE HALT TIME + STAGE SELECTOR FOR STOPS
+// ==============================================================================
+function getCumulativeHaltMins(km) {
+  const segs = state.legSegments;
+  if (!Array.isArray(segs) || segs.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < segs.length; i++) {
+    if (km >= segs[i].kmStart - 0.05) {
+      total += Number(segs[i].haltMins) || 0;
+    }
+  }
+  return total;
+}
+
+function syncStopStageSelector(segs) {
+  const sel = $('sel-stop-stage');
+  if (!sel || !Array.isArray(segs)) return;
+  const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
+  sel.innerHTML = segs.map((sg, i) =>
+    `<option value="${i}">Stage ${i + 1}: ${icons[sg.mode] || '🚗'} ${sg.startPt?.name || 'Start'} → ${sg.endPt?.name || 'End'}</option>`
+  ).join('');
+}

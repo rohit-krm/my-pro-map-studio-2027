@@ -71,6 +71,15 @@ export function buildFlightArc(start, end, steps = 110) {
   return pts;
 }
 
+export function buildWalkPath(start, end, steps = 40) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    pts.push([start.lng + (end.lng - start.lng) * t, start.lat + (end.lat - start.lat) * t]);
+  }
+  return pts;
+}
+
 export async function fetchRouteCoords(start, end, mode = 'road') {
   if (mode === 'flight' || mode === 'heli') return buildFlightArc(start, end, 110);
   try {
