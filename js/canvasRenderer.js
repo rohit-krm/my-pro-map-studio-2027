@@ -1793,3 +1793,114 @@ export function drawHaltBadge(ctx, w, h, text) {
   ctx.fillText(text, cx, cy + 1);
   ctx.restore();
 }
+
+
+// ==============================================================================
+// 16. CENTER FAST-FORWARD HALT CLOCK + MINI WAYPOINT DOTS (Intro/Outro)
+// ==============================================================================
+export function drawCenterHaltClock(ctx, w, h, fromMins, toMins, prog, label = '') {
+  const p = Math.max(0, Math.min(1, prog));
+  const fadeIn = Math.min(1, p / 0.16);
+  const fadeOut = Math.min(1, (1 - p) / 0.18);
+  const alpha = Math.min(fadeIn, fadeOut);
+  if (alpha <= 0.01) return;
+
+  const curMins = fromMins + (toMins - fromMins) * easeInOutCubic(p);
+  const mDay = ((curMins % 1440) + 1440) % 1440;
+  const h24 = mDay / 60;
+  const mins = mDay % 60;
+  const digitalStr = formatClockAmPm(curMins);
+  const cx = w / 2, cy = h * 0.48;
+  const r = Math.round(Math.min(w, h) * 0.155);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Smooth dim backdrop so center clock commands 100% focus!
+  ctx.fillStyle = 'rgba(4, 9, 22, 0.72)';
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer radial golden glow
+  const glow = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, r * 2.1);
+  glow.addColorStop(0, 'rgba(250, 204, 21, 0.35)');
+  glow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Big Center Analog Clock Dial
+  ctx.shadowColor = '#facc15';
+  ctx.shadowBlur = 22;
+  ctx.fillStyle = 'rgba(7, 13, 28, 0.94)';
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+    const major = i % 3 === 0;
+    ctx.strokeStyle = major ? '#ffffff' : 'rgba(148,163,184,0.65)';
+    ctx.lineWidth = major ? 2.4 : 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (r - (major ? 12 : 7)), cy + Math.sin(a) * (r - (major ? 12 : 7)));
+    ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
+    ctx.stroke();
+  }
+
+  // Rapidly Spinning Hour & Minute Needles!
+  const hAng = (((h24 % 12) / 12) * Math.PI * 2) - Math.PI / 2;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(hAng) * (r * 0.54), cy + Math.sin(hAng) * (r * 0.54));
+  ctx.stroke();
+
+  const mAng = ((mins / 60) * Math.PI * 2) - Math.PI / 2;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3.0;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(mAng) * (r * 0.80), cy + Math.sin(mAng) * (r * 0.80));
+  ctx.stroke();
+
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Digital Live Time + Wait Label below big clock
+  ctx.font = '900 18px "Inter", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(digitalStr, cx, cy + r + 24);
+
+  if (label) {
+    ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif';
+    ctx.fillStyle = '#fde047';
+    ctx.fillText(label, cx, cy + r + 48);
+  }
+  ctx.restore();
+}
+
+export function drawMiniWaypointDot(ctx, x, y, color = '#facc15') {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v14</title>
+  <title>Jaunpur Ki Life — Pro Studio v15</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
@@ -23,11 +23,36 @@
     </div>
   </section>
 
+  <!-- HOMEPAGE: MY JOURNEYS DASHBOARD (SUPABASE AUTO-SAVE) -->
+  <section id="home-view" class="home-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v15</span>
+      </div>
+      <div class="topbar-right">
+        <span id="lbl-home-cloud" class="cloud-pill">☁️ Supabase Ready</span>
+        <button id="btn-home-logout" type="button" class="btn-ghost">🔒 Lock</button>
+      </div>
+    </header>
+    <div class="home-body">
+      <div class="home-hero">
+        <div>
+          <h2 style="margin:0;font-size:20px;color:#f8fafc;">🗺️ My Saved Journeys</h2>
+          <p style="margin:4px 0 0;font-size:12px;color:#94a3b8;">Har step automatically Supabase me JSON format me save hota rahega — kabhi bhi open karke turant export karein.</p>
+        </div>
+        <button id="btn-new-journey" type="button" class="btn-primary" style="width:auto;padding:10px 18px;font-size:13px;">➕ Create New Journey</button>
+      </div>
+      <div id="home-journeys-grid" class="journeys-grid"></div>
+    </div>
+  </section>
+
   <!-- MAIN 3-COLUMN PRO FUSION STUDIO v4 -->
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
-      <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v14</span>
+      <div class="topbar-left" style="gap:8px;">
+        <button id="btn-go-home" type="button" class="btn-ghost" title="My Journeys Home">🏠 Journeys</button>
+        <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:175px;padding:4px 8px;font-size:12px;font-weight:700;" />
+        <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
       </div>
       <div class="readiness-bar" title="Auto-Checklist">
         <label id="chk-step-start" class="ready-pill"><input type="checkbox" disabled /> Start</label>
@@ -54,6 +79,14 @@
         <div class="tab-scroll">
           <!-- LEFT TAB 1: STAGE-BASED ACCORDION ROUTE BUILDER -->
           <div id="lp-route" class="ltab-pane">
+            <div class="card card-gold" style="margin-bottom:8px;">
+              <div class="row-between" style="margin-bottom:4px;">
+                <label class="lbl">✨ AI Magic Trip Builder</label>
+                <button id="btn-ai-mic" type="button" class="btn-xs btn-accent-mini" title="Speak in Hindi / Hinglish">🎤 Mic</button>
+              </div>
+              <textarea id="inp-ai-trip" rows="2" placeholder="e.g. Subah 6:30 Shahi Pul se Station car ₹50, walk, 20m wait, train Lucknow ₹250..." style="resize:none;font-size:11px;width:100%;font-family:inherit;"></textarea>
+              <button id="btn-ai-trip-go" type="button" class="btn-primary" style="margin-top:5px;padding:6px 10px;font-size:12px;">✨ Auto-Build Full Journey</button>
+            </div>
             <div id="stage1-acc-head" class="acc-head open" title="Click to Expand / Collapse Stage 1">
               <span id="stage1-acc-title">▾ Stage 1: Start → End</span>
               <span id="stage1-acc-meta" class="acc-meta">22s</span>
@@ -263,6 +296,12 @@
               <option value="orbit">Cinematic Orbit (+35°)</option>
             </select>
             <div id="kf-list" class="kf-list"></div>
+          </div>
+          <!-- V15: 3-TRACK COLOR-CODED VISUAL TIMELINE -->
+          <div class="multitrack-dock">
+            <div class="mt-row"><span class="mt-lbl">🗺️ Stages</span><div id="mt-stages" class="mt-bar"></div></div>
+            <div class="mt-row"><span class="mt-lbl">🎥 Cam/Ad</span><div id="mt-cam" class="mt-bar"></div></div>
+            <div class="mt-row"><span class="mt-lbl">🕰️ HUD/Txt</span><div id="mt-hud" class="mt-bar"></div></div>
           </div>
         </div>
       </main>

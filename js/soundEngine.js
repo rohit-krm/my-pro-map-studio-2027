@@ -407,9 +407,29 @@ export function createSoundEngine() {
     return await off.startRendering();
   }
 
+
+  let lastTickMs = 0;
+  function playClockTick() {
+    if (!enabled) return;
+    const now = performance.now();
+    if (now - lastTickMs < 95) return;
+    lastTickMs = now;
+    const ac = ensureLiveCtx();
+    if (!ac) return;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'triangle';
+    o.frequency.value = 1150;
+    g.gain.setValueAtTime(0.08, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.035);
+    o.connect(g); g.connect(masterGain);
+    o.start(); o.stop(ac.currentTime + 0.04);
+  }
+
   return {
     updateLive,
     stopEngine,
+    playClockTick,
     playWhoosh,
     playPop,
     playTurbo,

@@ -29,6 +29,8 @@ import {
   drawWalkingHuman,
   drawWalkFootpath,
   drawHaltBadge,
+  drawCenterHaltClock,
+  drawMiniWaypointDot,
   drawHookTitle,
   drawHighwayStopBoard,
   drawPromoBillboard,
@@ -53,6 +55,8 @@ const MAP_TILES = {
 
 const state = {
   supabaseReady: false,
+  journeyId: null,
+  journeyName: 'Shahi Pul → Mungra',
   routeMode: 'road',
   trainCoaches: 5,
   start: { ...JAUNPUR_CONFIG.defaultStart, mediaEl: null, pinSize: 1.0, photoZoom: 1.0 },
@@ -170,7 +174,7 @@ let draggingHud = false;
 let draggingOverlayId = null;
 let isDirty = false;
 let pickStopIndex = -1;
-function markDirty() { isDirty = true; }
+function markDirty() { isDirty = true; scheduleAutoSave(); }
 let logicalW = 360;
 let logicalH = 640;
 
@@ -203,8 +207,13 @@ function parseStartClockMinutes(str) {
 }
 
 // Compute effective timeline including 3D Sponsor Shop Orbit pauses!
+function getHaltPauseTotalSec() {
+  return (state.legs || []).reduce((acc, lg) => acc + (Number(lg.haltMins) > 0 ? 2.0 : 0), 0);
+}
+
 function getSponsorOrbitTotalSec() {
-  return (state.shops || []).reduce((acc, sh) => acc + (sh.enabled !== false && sh.orbitZoom ? (sh.orbitSec || 3.2) : 0), 0);
+  const shopSec = (state.shops || []).reduce((acc, sh) => acc + (sh.enabled !== false && sh.orbitZoom ? (sh.orbitSec || 3.2) : 0), 0);
+  return shopSec + getHaltPauseTotalSec();
 }
 
 function resolveDriveWithSponsorOrbits(rawDriveSec) {
@@ -232,10 +241,36 @@ function resolveDriveWithSponsorOrbits(rawDriveSec) {
       pausedBefore += pauseDur;
     }
   }
+  // Check Stage-to-Stage Halt / Wait windows (2.0s Center Fast-Forward Clock!)
+  const segs = state.legSegments || [];
+  for (let i = 1; i < segs.length; i++) {
+    const sg = segs[i];
+    if (!sg.haltMins || sg.haltMins <= 0) continue;
+    const hFrac = Math.max(0.02, Math.min(0.98, sg.kmStart / Math.max(0.01, totalKm)));
+    const arriveT = hFrac * baseDur + pausedBefore;
+    const hDur = 2.0;
+    if (elapsed >= arriveT && elapsed <= arriveT + hDur) {
+      return {
+        driveT: hFrac * baseDur,
+        orbitShop: null,
+        orbitProg: 0,
+        haltEvent: {
+          stageIdx: i,
+          haltMins: sg.haltMins,
+          effect: (state.legs[i - 1]?.haltEffect) || 'clock_spin',
+          prog: (elapsed - arriveT) / hDur,
+          placeName: sg.startPt?.name || `Stage ${i + 1}`
+        }
+      };
+    }
+    if (elapsed > arriveT + hDur) pausedBefore += hDur;
+  }
+
   return {
     driveT: Math.max(0, elapsed - pausedBefore),
     orbitShop: null,
-    orbitProg: 0
+    orbitProg: 0,
+    haltEvent: null
   };
 }
 
@@ -633,6 +668,7 @@ async function rebuildRoute() {
     if ($('inp-veh-speed')) $('inp-veh-speed').value = kmh;
     if ($('val-veh-speed')) $('val-veh-speed').textContent = `${kmh} km/h`;
   }
+  renderMultiTrackTimeline();
   toast(`✓ Ultra-Smooth Route Ready (${state.routeTable.totalKm.toFixed(1)} km)`);
 }
 
@@ -1213,7 +1249,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
     map.jumpTo({ center: camCenter, zoom: camZ, pitch: camPitch, bearing: camBear, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     const sPt = map.project([state.start.lng, state.start.lat]);
-    const ePt = map.project([finalEnd.lng, finalEnd.lat]);
+    if (isEnd && Array.isArray(state.legSegments) && state.legSegments.length > 1) {
+    for (let i = 0; i < state.legSegments.length - 1; i++) {
+      const sg = state.legSegments[i];
+      if (sg.mode === 'walk' || !sg.endPt) continue;
+      const wp = map.project([sg.endPt.lng, sg.endPt.lat]);
+      drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
+    }
+  }
+  const ePt = map.project([finalEnd.lng, finalEnd.lat]);
 
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
     const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, neonCol, w, h);
@@ -1222,6 +1266,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
     const startPop = easeOutBack(Math.min(1, s / 0.22));
     drawRadarPin(ctx, sPt.x, sPt.y, 21 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, startPop, s, '', w, { photoZoom: state.start.photoZoom });
+    // Tiny Waypoint Dots for major intermediate junctions (skip Walk micro-stages!)
+    if (Array.isArray(state.legSegments) && state.legSegments.length > 1) {
+      for (let i = 0; i < state.legSegments.length - 1; i++) {
+        const sg = state.legSegments[i];
+        if (sg.mode === 'walk' || !sg.endPt) continue;
+        const wp = map.project([sg.endPt.lng, sg.endPt.lat]);
+        drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
+      }
+    }
     if (endPop > 0.01) {
       drawRadarPin(ctx, ePt.x, ePt.y, 23 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, endPop, s, state.end.bigText, w, { photoZoom: state.end.photoZoom });
     }
@@ -1278,8 +1331,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const rawDriveSec = Math.max(0, s - hookDur - glideDur);
   const totalDriveWithOrbits = state.trip.durationSec + getSponsorOrbitTotalSec();
   const isEnd = rawDriveSec >= totalDriveWithOrbits;
-  const { driveT, orbitShop, orbitProg } = isEnd
-    ? { driveT: state.trip.durationSec, orbitShop: null, orbitProg: 0 }
+  const { driveT, orbitShop, orbitProg, haltEvent } = isEnd
+    ? { driveT: state.trip.durationSec, orbitShop: null, orbitProg: 0, haltEvent: null }
     : resolveDriveWithSponsorOrbits(rawDriveSec);
 
   const timeFrac = Math.min(1, driveT / Math.max(0.1, state.trip.durationSec));
@@ -1551,6 +1604,14 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
   }
 
+  if (isEnd && Array.isArray(state.legSegments) && state.legSegments.length > 1) {
+    for (let i = 0; i < state.legSegments.length - 1; i++) {
+      const sg = state.legSegments[i];
+      if (sg.mode === 'walk' || !sg.endPt) continue;
+      const wp = map.project([sg.endPt.lng, sg.endPt.lat]);
+      drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
+    }
+  }
   const ePt = map.project([finalEnd.lng, finalEnd.lat]);
   if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
     drawRadarPin(ctx, ePt.x, ePt.y, 17 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
@@ -1561,7 +1622,18 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   }
 
   const legState = getCumulativeLegMetrics(km, distFrac);
-  const hideForPromo = Boolean(orbitShop && orbitShop.hideHud !== false);
+  if (haltEvent) {
+    const beforeHaltMins = currentClockMins - haltEvent.haltMins;
+    if (haltEvent.effect === 'title_cut') {
+      drawHaltBadge(ctx, w, h, `⏳ ${haltEvent.haltMins}m Wait • ${haltEvent.placeName}`);
+    } else {
+      drawCenterHaltClock(ctx, w, h, beforeHaltMins, currentClockMins, haltEvent.prog, `⏳ ${haltEvent.haltMins}m Wait • ${haltEvent.placeName}`);
+      if (playing && state.camera.soundOn && !exporting) {
+        try { soundEngine.playClockTick(); } catch {}
+      }
+    }
+  }
+  const hideForPromo = Boolean((orbitShop && orbitShop.hideHud !== false) || haltEvent);
   lastHudRect = hideForPromo ? null : drawLiveHud(ctx, w, h, km, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, distFrac, legState.activeMode, state.hud);
   if (!isEnd && !hideForPromo) {
     lastClockRect = drawLiveClock(ctx, w, h, currentClockMins, state.clock);
@@ -2214,6 +2286,7 @@ function syncStage1Accordion() {
   if (!head || !body) return;
   const isOpen = openStageIdx === 0;
   head.classList.toggle('open', isOpen);
+  head.classList.add('stage-col-0');
   body.classList.toggle('collapsed', !isOpen);
   const titleEl = $('stage1-acc-title'), metaEl = $('stage1-acc-meta');
   const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
@@ -2235,7 +2308,18 @@ function renderLegsList() {
     const wrap = document.createElement('div');
     wrap.style.marginBottom = '6px';
     wrap.innerHTML = `
-      <div class="acc-head ${isOpen ? 'open' : ''}" data-act="acc">
+      ${(lg.haltMins >= 0) ? `
+      <div class="halt-connector">
+        <span>⏳ Wait before S${stageNum}:</span>
+        <input type="number" data-k="haltMins" value="${lg.haltMins ?? 0}" style="width:48px;padding:2px 4px;font-size:11px;" title="Wait minutes" />
+        <span>m</span>
+        <select data-k="haltEffect" style="flex:1;padding:2px 4px;font-size:10px;">
+          <option value="clock_spin" ${(!lg.haltEffect || lg.haltEffect === 'clock_spin') ? 'selected' : ''}>🕰️ Center Clock Spin</option>
+          <option value="zoom_swap" ${lg.haltEffect === 'zoom_swap' ? 'selected' : ''}>⚡ Zoom Swap</option>
+          <option value="title_cut" ${lg.haltEffect === 'title_cut' ? 'selected' : ''}>🎬 Title Cut</option>
+        </select>
+      </div>` : ''}
+      <div class="acc-head stage-col-${(idx + 1) % 4} ${isOpen ? 'open' : ''}" data-act="acc">
         <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}</span>
         <span class="acc-meta">${lg.durSec || 12}s • ₹${lg.cost || 0}</span>
       </div>
@@ -2513,3 +2597,396 @@ syncStopStageSelector = function(segs) {
     ).join('');
   }
 };
+
+
+// ==============================================================================
+// V15: HOMEPAGE JOURNEYS DASHBOARD + AUTO-SAVE + AI MAGIC + HINDI MIC + 3-TRACK TIMELINE
+// ==============================================================================
+let autoSaveTimer = null;
+
+function serializeJourneyPayload() {
+  return {
+    routeMode: state.routeMode,
+    trainCoaches: state.trainCoaches,
+    start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
+    end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, haltEffect: l.haltEffect, durSec: l.durSec, pinSize: l.pinSize })),
+    stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
+    shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
+    overlays: state.overlays || [],
+    hook: state.hook,
+    outro: state.outro,
+    hud: state.hud,
+    clock: state.clock,
+    costChip: state.costChip,
+    kmChip: state.kmChip,
+    trip: state.trip,
+    camera: state.camera,
+    keyframes: state.keyframes || [],
+    mapStyle: state.mapStyle
+  };
+}
+
+function hydrateJourneyPayload(p, id, name) {
+  state.journeyId = id || null;
+  state.journeyName = name || 'Untitled Journey';
+  if ($('inp-journey-title')) $('inp-journey-title').value = state.journeyName;
+  if (!p || typeof p !== 'object') return;
+  if (p.routeMode) state.routeMode = p.routeMode;
+  if (p.trainCoaches) state.trainCoaches = p.trainCoaches;
+  if (p.start) Object.assign(state.start, p.start);
+  if (p.end) Object.assign(state.end, p.end);
+  state.legs = Array.isArray(p.legs) ? p.legs : [];
+  state.stops = Array.isArray(p.stops) ? p.stops : [];
+  state.shops = Array.isArray(p.shops) ? p.shops : [];
+  state.overlays = Array.isArray(p.overlays) ? p.overlays : [];
+  if (p.hook) Object.assign(state.hook, p.hook);
+  if (p.outro) Object.assign(state.outro, p.outro);
+  if (p.hud) Object.assign(state.hud, p.hud);
+  if (p.clock) Object.assign(state.clock, p.clock);
+  if (p.costChip) Object.assign(state.costChip, p.costChip);
+  if (p.kmChip) Object.assign(state.kmChip, p.kmChip);
+  if (p.trip) Object.assign(state.trip, p.trip);
+  if (p.camera) Object.assign(state.camera, p.camera);
+  state.keyframes = Array.isArray(p.keyframes) ? p.keyframes : [];
+  if (p.mapStyle) state.mapStyle = p.mapStyle;
+}
+
+function setAutosavePill(text, saving = false) {
+  const el = $('lbl-autosave');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('saving', saving);
+}
+
+function scheduleAutoSave() {
+  setAutosavePill('⏳ Saving...', true);
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => { autoSaveCurrentJourney(); }, 1600);
+}
+
+async function autoSaveCurrentJourney() {
+  const payload = serializeJourneyPayload();
+  const totalCost = (Number(state.trip.cost) || 0) + (state.legs || []).reduce((a, l) => a + (Number(l.cost) || 0), 0);
+  const summary_meta = {
+    stages: 1 + (state.legs?.length || 0),
+    totalCost,
+    startName: state.start.name,
+    endName: getFinalDestination().name
+  };
+  const name = ($('inp-journey-title')?.value || state.journeyName || `${state.start.name} → ${summary_meta.endName}`).trim();
+  state.journeyName = name;
+
+  // Always save lightweight local backup too
+  try { localStorage.setItem('jp_last_journey', JSON.stringify({ id: state.journeyId, name, summary_meta, payload })); } catch {}
+
+  if (!state.supabaseReady) {
+    isDirty = false;
+    setAutosavePill('💾 Saved Local', false);
+    return;
+  }
+  try {
+    const r = await fetch('/api/routes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ id: state.journeyId, channel: 'jaunpur', name, summary_meta, payload })
+    });
+    const d = await r.json();
+    if (d.ok && d.route?.id) {
+      state.journeyId = d.route.id;
+      isDirty = false;
+      setAutosavePill('☁️ Auto-Saved', false);
+    } else {
+      setAutosavePill('⚠️ Local Only', false);
+    }
+  } catch {
+    setAutosavePill('⚠️ Offline', false);
+  }
+}
+
+async function loadHomeJourneys() {
+  const grid = $('home-journeys-grid');
+  if (!grid) return;
+  grid.innerHTML = '<div class="hint" style="padding:16px;">⏳ Loading your journeys...</div>';
+  if ($('lbl-home-cloud')) $('lbl-home-cloud').textContent = state.supabaseReady ? '☁️ Supabase Connected' : '💾 Local Mode';
+  let list = [];
+  if (state.supabaseReady) {
+    try {
+      const r = await fetch('/api/routes?channel=jaunpur', { credentials: 'include' });
+      const d = await r.json();
+      if (d.ok && Array.isArray(d.routes)) list = d.routes;
+    } catch {}
+  }
+  if (!list.length) {
+    grid.innerHTML = '<div class="hint" style="padding:18px;grid-column:1/-1;text-align:center;">Abhi koi saved journey nahi hai — upar <strong>➕ Create New Journey</strong> par click karein!</div>';
+    return;
+  }
+  grid.innerHTML = '';
+  list.forEach((rt) => {
+    const meta = rt.summary_meta || {};
+    const card = document.createElement('div');
+    card.className = 'journey-card';
+    const dt = rt.updated_at ? new Date(rt.updated_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    card.innerHTML = `
+      <div class="journey-title">🗺️ ${rt.name || 'Untitled Journey'}</div>
+      <div class="journey-meta">${meta.startName || 'Start'} → ${meta.endName || 'End'} • ${meta.stages || 1} Stage(s) • ₹${meta.totalCost || 0}</div>
+      <div class="journey-meta" style="opacity:0.7;">Updated: ${dt}</div>
+      <div class="journey-actions">
+        <button type="button" class="btn-primary" data-act="open" style="flex:1;padding:6px 10px;font-size:12px;">▶ Open</button>
+        <button type="button" class="btn-xs" data-act="rename" title="Rename">✏️ Rename</button>
+        <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete">🗑</button>
+      </div>
+    `;
+    card.querySelector('[data-act="open"]').addEventListener('click', async () => {
+      hydrateJourneyPayload(rt.payload, rt.id, rt.name);
+      openStudioView();
+      syncInputs();
+      renderStopsList();
+      renderShopsList();
+      renderLegsList();
+      renderOverlaysList();
+      renderKeyframes();
+      await rebuildRoute();
+      renderMultiTrackTimeline();
+      toast(`✓ Opened "${rt.name}"`);
+    });
+    card.querySelector('[data-act="rename"]').addEventListener('click', async () => {
+      const nn = window.prompt('New Journey Name:', rt.name || '');
+      if (!nn || !nn.trim()) return;
+      await fetch('/api/routes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ id: rt.id, channel: 'jaunpur', name: nn.trim(), summary_meta: rt.summary_meta || {}, payload: rt.payload || {} })
+      });
+      loadHomeJourneys();
+      toast('✓ Journey renamed!');
+    });
+    card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+      if (!window.confirm(`Delete "${rt.name}"?`)) return;
+      await fetch(`/api/routes?id=${encodeURIComponent(rt.id)}`, { method: 'DELETE', credentials: 'include' });
+      loadHomeJourneys();
+      toast('🗑 Deleted');
+    });
+    grid.appendChild(card);
+  });
+}
+
+function showHomeView() {
+  stopPlayback();
+  $('studio-view')?.classList.add('hidden');
+  $('home-view')?.classList.remove('hidden');
+  loadHomeJourneys();
+}
+
+function openStudioView() {
+  $('home-view')?.classList.add('hidden');
+  $('studio-view')?.classList.remove('hidden');
+  setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 60);
+}
+
+$('btn-go-home')?.addEventListener('click', () => {
+  autoSaveCurrentJourney();
+  showHomeView();
+});
+$('btn-home-logout')?.addEventListener('click', async () => {
+  await fetch('/api/auth', { method: 'DELETE', credentials: 'include' });
+  location.reload();
+});
+$('btn-new-journey')?.addEventListener('click', async () => {
+  const title = window.prompt('New Journey Name:', 'Jaunpur New Trip') || 'Jaunpur New Trip';
+  state.journeyId = null;
+  state.journeyName = title.trim();
+  state.legs = [];
+  state.stops = [];
+  state.shops = [];
+  state.overlays = [];
+  if ($('inp-journey-title')) $('inp-journey-title').value = state.journeyName;
+  openStudioView();
+  syncInputs();
+  renderLegsList();
+  renderStopsList();
+  renderShopsList();
+  renderOverlaysList();
+  await rebuildRoute();
+  renderMultiTrackTimeline();
+  scheduleAutoSave();
+  toast(`✨ New Journey "${state.journeyName}" created!`);
+});
+$('inp-journey-title')?.addEventListener('input', (e) => {
+  state.journeyName = e.target.value;
+  markDirty();
+});
+
+// ✨ AI MAGIC TRIP BUILDER + 🎤 HINDI VOICE MIC
+$('btn-ai-mic')?.addEventListener('click', () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Chrome browser me Voice Mic supported hai.'); return; }
+  const rec = new SR();
+  rec.lang = 'hi-IN';
+  rec.interimResults = false;
+  const btn = $('btn-ai-mic');
+  btn.textContent = '🔴 Listening...';
+  rec.onresult = (ev) => {
+    const txt = ev.results?.[0]?.[0]?.transcript || '';
+    if (txt && $('inp-ai-trip')) {
+      $('inp-ai-trip').value = ($('inp-ai-trip').value ? $('inp-ai-trip').value + ' ' : '') + txt;
+    }
+  };
+  rec.onend = () => { btn.textContent = '🎤 Mic'; };
+  rec.onerror = () => { btn.textContent = '🎤 Mic'; toast('Mic permission allow karein.'); };
+  rec.start();
+});
+
+$('btn-ai-trip-go')?.addEventListener('click', async () => {
+  const prompt = ($('inp-ai-trip')?.value || '').trim();
+  if (!prompt) { toast('Pehle trip likhein ya 🎤 Mic se bolein!'); return; }
+  const btn = $('btn-ai-trip-go');
+  btn.disabled = true; btn.textContent = '⏳ AI Building Full Journey...';
+  try {
+    const r = await fetch('/api/ai-trip', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+      body: JSON.stringify({ prompt })
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok || !d.plan) {
+      toast(d.error || 'AI Trip build failed');
+      return;
+    }
+    const plan = d.plan;
+    if (plan.journeyName) {
+      state.journeyName = plan.journeyName;
+      if ($('inp-journey-title')) $('inp-journey-title').value = plan.journeyName;
+    }
+    if (plan.hookTitle) state.hook.title = plan.hookTitle;
+    if (plan.startTime) state.clock.startTime = plan.startTime;
+
+    const s0 = plan.stages[0];
+    state.routeMode = ['road', 'walk', 'train', 'flight'].includes(s0.mode) ? s0.mode : 'road';
+    state.start = { ...state.start, name: s0.startName || state.start.name, lat: Number(s0.startLat) || state.start.lat, lng: Number(s0.startLng) || state.start.lng };
+    state.end = { ...state.end, name: s0.endName || state.end.name, lat: Number(s0.endLat) || state.end.lat, lng: Number(s0.endLng) || state.end.lng };
+    state.trip.cost = Number(s0.cost) || 0;
+    if (s0.realTime) state.trip.timeLabel = s0.realTime;
+    state.trip.durationSec = Math.max(5, Math.min(300, Number(s0.durSec) || 18));
+
+    state.legs = plan.stages.slice(1).map((st, idx) => ({
+      id: `leg_ai_${Date.now()}_${idx}`,
+      name: st.endName || `Stage ${idx + 2}`,
+      lat: Number(st.endLat) || state.end.lat,
+      lng: Number(st.endLng) || state.end.lng,
+      mode: ['road', 'walk', 'train', 'flight'].includes(st.mode) ? st.mode : 'road',
+      cost: Number(st.cost) || 0,
+      haltMins: Number(st.haltMins) || 0,
+      haltEffect: st.haltEffect || 'clock_spin',
+      durSec: Math.max(4, Math.min(120, Number(st.durSec) || 14)),
+      pinSize: 1.2
+    }));
+
+    state.hud.title = `${state.start.name} → ${getFinalDestination().name}`;
+    await rebuildRoute();
+
+    state.stops = (plan.stops || []).filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))).map((s, i) => ({
+      id: `st_ai_${Date.now()}_${i}`,
+      name: s.name,
+      lat: Number(s.lat), lng: Number(s.lng),
+      km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
+      enabled: true, color: i % 2 === 0 ? 'green' : 'yellow',
+      fx: s.fx || 'confetti', fxIntensity: 'med'
+    }));
+
+    state.shops = (plan.shops || []).filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))).map((s, i) => ({
+      id: `sh_ai_${Date.now()}_${i}`,
+      name: s.name, offer: s.offer || 'Special Offer',
+      lat: Number(s.lat), lng: Number(s.lng),
+      km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
+      color: '#facc15', displayStyle: 'shop', scale: 1.0, orbitZoom: true, orbitSec: 3.2, hideHud: true, enabled: true
+    }));
+
+    syncInputs();
+    renderLegsList();
+    renderStopsList();
+    renderShopsList();
+    renderMultiTrackTimeline();
+    renderFrame(0, true, 0.033);
+    markDirty();
+    toast(`✨ AI Built ${plan.stages.length} Stage(s) + ${state.stops.length} Stops!`);
+  } finally {
+    btn.disabled = false; btn.textContent = '✨ Auto-Build Full Journey';
+  }
+});
+
+// 3-TRACK VISUAL MULTI-TRACK TIMELINE RENDERER
+function renderMultiTrackTimeline() {
+  const stBar = $('mt-stages'), camBar = $('mt-cam'), hudBar = $('mt-hud');
+  if (!stBar || !camBar || !hudBar) return;
+  const total = Math.max(0.1, getTotalSec());
+  const hookD = getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0);
+  const outroD = state.trip.endHoldSec || 3.5;
+  const driveTotal = Math.max(1, total - hookD - outroD);
+
+  // Track 1: Color-Coded Stages (Clickable to jump!)
+  const stageCols = ['#10b981', '#38bdf8', '#f59e0b', '#a855f7'];
+  const segs = state.legSegments && state.legSegments.length ? state.legSegments : [{ mode: state.routeMode, durSec: state.trip.durationSec }];
+  const sumDur = segs.reduce((a, s) => a + (Number(s.durSec) || 12), 0) || 1;
+  let cursor = 0;
+  const blocks = [];
+  if (hookD > 0) {
+    blocks.push({ label: '⚡Hook', start: 0, dur: hookD, bg: '#06b6d4' });
+    cursor += hookD;
+  }
+  segs.forEach((sg, i) => {
+    if (i > 0 && sg.haltMins > 0) {
+      blocks.push({ label: `⏳${sg.haltMins}m`, start: cursor, dur: 2.0, bg: '#fde047' });
+      cursor += 2.0;
+    }
+    const wDur = ((Number(sg.durSec) || 12) / sumDur) * Math.max(1, driveTotal - getHaltPauseTotalSec());
+    blocks.push({ label: `S${i + 1}`, start: cursor, dur: wDur, bg: stageCols[i % 4] });
+    cursor += wDur;
+  });
+  blocks.push({ label: '🎬Outro', start: Math.max(0, total - outroD), dur: outroD, bg: '#f43f5e' });
+
+  stBar.innerHTML = '';
+  blocks.forEach((b) => {
+    const d = document.createElement('div');
+    d.className = 'mt-seg';
+    d.style.width = `${Math.max(4, (b.dur / total) * 100)}%`;
+    d.style.background = b.bg;
+    d.textContent = b.label;
+    d.title = `${b.label} (${b.start.toFixed(1)}s)`;
+    d.addEventListener('click', () => { curSec = b.start + 0.05; renderFrame(curSec, true, 0.033); });
+    stBar.appendChild(d);
+  });
+
+  // Track 2: Camera Keyframes & 3D Promo Orbit Dots
+  camBar.innerHTML = '';
+  (state.keyframes || []).forEach((kf) => {
+    const dot = document.createElement('div');
+    dot.className = 'mt-dot';
+    dot.style.left = `${Math.min(98, Math.max(2, (kf.sec / total) * 100))}%`;
+    dot.style.background = '#38bdf8';
+    dot.title = `Cam Keyframe @ ${kf.sec.toFixed(1)}s`;
+    dot.addEventListener('click', () => { curSec = kf.sec; renderFrame(curSec, true, 0.033); });
+    camBar.appendChild(dot);
+  });
+  (state.shops || []).forEach((sh) => {
+    if (sh.enabled === false || !state.routeTable) return;
+    const tEst = hookD + (sh.km / Math.max(0.1, state.routeTable.totalKm)) * driveTotal;
+    const dot = document.createElement('div');
+    dot.className = 'mt-dot';
+    dot.style.left = `${Math.min(98, Math.max(2, (tEst / total) * 100))}%`;
+    dot.style.background = '#facc15';
+    dot.title = `🏪 ${sh.name} @ ${tEst.toFixed(1)}s`;
+    dot.addEventListener('click', () => { curSec = tEst; renderFrame(curSec, true, 0.033); });
+    camBar.appendChild(dot);
+  });
+
+  // Track 3: Active HUD / Clock Span + Custom Overlays
+  hudBar.innerHTML = '';
+  const activeSpan = document.createElement('div');
+  activeSpan.className = 'mt-seg';
+  activeSpan.style.marginLeft = `${(hookD / total) * 100}%`;
+  activeSpan.style.width = `${(driveTotal / total) * 100}%`;
+  activeSpan.style.background = 'rgba(56, 189, 248, 0.45)';
+  activeSpan.style.color = '#e0f2fe';
+  activeSpan.textContent = 'Clock + HUD Active';
+  hudBar.appendChild(activeSpan);
+}
