@@ -324,13 +324,23 @@ export function drawVehicleHeadlights(ctx, x, y, angRad, scale = 1, isTrain = fa
     ctx.fill();
   });
 
+  // Grounded warm asphalt contact wash right ahead of bumper
+  const roadWash = ctx.createRadialGradient(0, frontY - 26 * scale, 4 * scale, 0, frontY - 34 * scale, 42 * scale);
+  roadWash.addColorStop(0, 'rgba(254, 249, 195, 0.34)');
+  roadWash.addColorStop(0.55, 'rgba(224, 242, 254, 0.14)');
+  roadWash.addColorStop(1, 'rgba(224, 242, 254, 0)');
+  ctx.fillStyle = roadWash;
+  ctx.beginPath();
+  ctx.ellipse(0, frontY - 32 * scale, 26 * scale, 38 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
   // Bright headlight lens flares
   ctx.fillStyle = 'rgba(255,255,235,0.95)';
   ctx.shadowColor = '#fef08a';
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 12;
   ctx.beginPath();
-  ctx.arc(-6.5 * scale, frontY, 3.2 * scale, 0, Math.PI * 2);
-  ctx.arc(6.5 * scale, frontY, 3.2 * scale, 0, Math.PI * 2);
+  ctx.arc(-6.5 * scale, frontY, 3.0 * scale, 0, Math.PI * 2);
+  ctx.arc(6.5 * scale, frontY, 3.0 * scale, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -348,9 +358,14 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50, braking
   const s = scale * (1 + (tiltDeg / 65) * 0.10);
   ctx.scale(s, s);
 
-  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  // Grounded dual-layer contact shadow (soft ambient + tight under-chassis occlusion)
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
   ctx.beginPath();
-  ctx.ellipse(3, 5, 13.5, 25.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.8, 1.8, 13.2, 24.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0.7, 11.4, 22.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
   const wAng = Math.max(-0.42, Math.min(0.42, wheelSteer * 1.4));
@@ -938,26 +953,25 @@ export function drawLiveHud(ctx, w, h, kmDone, totalKm, timeLabel, totalCost, fr
     ctx.fill();
     ctx.restore();
   };
-  // Milestone Dots for Enabled Stops & Intermediate Stage Junctions
+  // Subtle 3.5px Milestone Dots for Intermediate Stage Junctions ONLY
   if (Array.isArray(milestones) && milestones.length) {
     milestones.forEach((m) => {
       const df = Number(m?.frac);
       if (!Number.isFinite(df) || df <= 0.025 || df >= 0.975) return;
       const mx = barX + barW * df;
       const crossed = clampedFrac >= df;
-      const isStage = m.kind === 'stage';
-      const rDot = isStage ? (crossed ? 4.8 : 4.0) : (crossed ? 3.8 : 3.2);
+      const rDot = 3.5;
       ctx.save();
       if (crossed) {
-        ctx.shadowColor = isStage ? '#facc15' : '#22c55e';
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = isStage ? '#fde047' : '#4ade80';
+        ctx.shadowColor = '#facc15';
+        ctx.shadowBlur = 7;
+        ctx.fillStyle = '#fde047';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.3;
       } else {
         ctx.fillStyle = '#0f172a';
-        ctx.strokeStyle = isStage ? '#facc15' : 'rgba(226, 232, 240, 0.85)';
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+        ctx.lineWidth = 1.3;
       }
       ctx.beginPath();
       ctx.arc(mx, barY, rDot, 0, Math.PI * 2);
