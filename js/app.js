@@ -956,8 +956,8 @@ function renderKeyframes() {
   });
 }
 
-$('btn-add-kf').addEventListener('click', () => {
-  const angleMode = $('inp-kf-angle').value || 'driving';
+$('btn-add-kf')?.addEventListener('click', () => {
+  const angleMode = $('inp-kf-angle')?.value || 'driving';
   const sec = Number(curSec.toFixed(1));
   const zoom = angleMode === 'topdown' ? Math.max(10.5, state.camera.driveZoom - 2.0) : state.camera.driveZoom;
   const tilt = angleMode === 'topdown' ? 0 : state.camera.driveTilt;
@@ -1708,7 +1708,7 @@ function waitTiles(maxMs = 600) {
   });
 }
 
-$('btn-export-cancel').addEventListener('click', () => { cancelExportFlag = true; });
+$('btn-export-cancel')?.addEventListener('click', () => { cancelExportFlag = true; });
 
 $('btn-export-mp4').addEventListener('click', async () => {
   if (exporting || !state.routeTable || typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') {
@@ -1719,7 +1719,7 @@ $('btn-export-mp4').addEventListener('click', async () => {
   exporting = true;
   cancelExportFlag = false;
   $('btn-export-mp4').disabled = true;
-  $('btn-export-cancel').classList.remove('hidden');
+  $('btn-export-cancel')?.classList.remove('hidden');
 
   const is1080 = $('inp-export-res').value === '1080';
   const fps = Number($('inp-export-fps').value) || 30;
@@ -1806,7 +1806,7 @@ $('btn-export-mp4').addEventListener('click', async () => {
     resizeCanvas();
     $('btn-export-mp4').disabled = false;
     $('btn-export-mp4').textContent = '⬇ Export MP4';
-    $('btn-export-cancel').classList.add('hidden');
+    $('btn-export-cancel')?.classList.add('hidden');
     renderFrame(curSec, true, 0.033);
   }
 });
@@ -3139,7 +3139,7 @@ if (_v16OrigOpenStudio) {
 // V17: SINGLE-LEFT-SIDEBAR WIZARD + FULLSCREEN PREVIEW + PiP EDITOR LAYERS
 // ==============================================================================
 applyWizardStep = function(idx) {
-  curWizardIdx = Math.max(0, Math.min(5, idx));
+  curWizardIdx = Math.max(0, Math.min(4, idx));
   const stepMap = [
     { key: 'route',  label: '1. Route',         pane: 'lp-route',   subnav: null },
     { key: 'stops',  label: '2. Stops',         pane: 'lp-stops',   subnav: null },
@@ -3173,7 +3173,7 @@ applyWizardStep = function(idx) {
 
   const btnPrev = $('btn-wiz-prev'), btnNext = $('btn-wiz-next'), lblStep = $('lbl-wiz-step');
   if (btnPrev) btnPrev.disabled = (curWizardIdx === 0);
-  if (btnNext) btnNext.textContent = curWizardIdx === 5 ? 'Export MP4' : `Next: ${stepMap[curWizardIdx + 1].label} →`;
+  if (btnNext) btnNext.textContent = curWizardIdx >= 4 ? 'Export MP4' : `Next: ${stepMap[curWizardIdx + 1].label} →`;
   if (lblStep) lblStep.textContent = `Step ${curWizardIdx + 1} / 6 — ${st.label}`;
 
   if (st.key === 'hook') curSec = 0.8;
