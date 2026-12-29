@@ -3,10 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio v16</title>
+  <title>Jaunpur Ki Life — Pro Studio v17</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Noto+Sans+Devanagari:wght@500;700;800;900&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,500,1,0&display=swap" rel="stylesheet" />
 </head>
 <body>
   <!-- PASSWORD GATE -->
@@ -27,11 +30,11 @@
   <section id="home-view" class="home-shell hidden">
     <header class="topbar">
       <div class="topbar-left">
-        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v16</span>
+        <span class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio v17</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-home-cloud" class="cloud-pill">☁️ Supabase Ready</span>
-        <button id="btn-home-logout" type="button" class="btn-ghost">🔒 Lock</button>
+        <button id="btn-home-logout" type="button" class="btn-ghost"><span class="ms-ico">lock</span> Lock</button>
       </div>
     </header>
     <div class="home-body">
@@ -50,28 +53,28 @@
   <section id="studio-view" class="studio-shell hidden">
     <header class="topbar">
       <div class="topbar-left" style="gap:8px;">
-        <button id="btn-go-home" type="button" class="btn-ghost" title="My Journeys Home">🏠 Journeys</button>
+        <button id="btn-go-home" type="button" class="btn-ghost" title="My Journeys Home"><span class="ms-ico">home</span> Journeys</button>
         <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:175px;padding:4px 8px;font-size:12px;font-weight:700;" />
         <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
       </div>
       <div class="topbar-right">
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
-        <button id="btn-logout" type="button" class="btn-ghost">🔒 Lock</button>
+        <button id="btn-logout" type="button" class="btn-ghost"><span class="ms-ico">lock</span> Lock</button>
       </div>
     </header>
 
     <nav class="wizard-bar" aria-label="Studio Steps">
-      <button type="button" class="wiz-pill active" data-wiz="0">📍 1. Route</button>
-      <span class="wiz-arrow">→</span>
-      <button type="button" class="wiz-pill" data-wiz="1">🚩 2. Stops</button>
-      <span class="wiz-arrow">→</span>
-      <button type="button" class="wiz-pill" data-wiz="2">🏪 3. Promo</button>
-      <span class="wiz-arrow">→</span>
-      <button type="button" class="wiz-pill" data-wiz="3">⚡ 4. Hook/Outro</button>
-      <span class="wiz-arrow">→</span>
-      <button type="button" class="wiz-pill" data-wiz="4">🚗 5. 3D &amp; Clock</button>
-      <span class="wiz-arrow">→</span>
-      <button type="button" class="wiz-pill" data-wiz="5">🎬 6. Export</button>
+      <button type="button" class="wiz-pill active" data-wiz="0"><span class="wiz-chk">✓</span><span class="ms-ico">route</span> 1. Route</button>
+      <span class="wiz-arrow">›</span>
+      <button type="button" class="wiz-pill" data-wiz="1"><span class="wiz-chk">✓</span><span class="ms-ico">flag</span> 2. Stops</button>
+      <span class="wiz-arrow">›</span>
+      <button type="button" class="wiz-pill" data-wiz="2"><span class="wiz-chk">✓</span><span class="ms-ico">storefront</span> 3. Promo</button>
+      <span class="wiz-arrow">›</span>
+      <button type="button" class="wiz-pill" data-wiz="3"><span class="wiz-chk">✓</span><span class="ms-ico">auto_awesome</span> 4. Hook/Outro</button>
+      <span class="wiz-arrow">›</span>
+      <button type="button" class="wiz-pill" data-wiz="4"><span class="wiz-chk">✓</span><span class="ms-ico">videocam</span> 5. 3D &amp; Clock</button>
+      <span class="wiz-arrow">›</span>
+      <button type="button" class="wiz-pill" data-wiz="5"><span class="wiz-chk">✓</span><span class="ms-ico">movie_edit</span> 6. Editor &amp; Export</button>
     </nav>
     <div class="studio-body-3col">
       <!-- LEFT SIDEBAR: DEDICATED ROUTE TAB + DEDICATED STOPS TAB -->
@@ -89,11 +92,12 @@
             <div class="card card-gold" style="margin-bottom:8px;">
               <div class="row-between" style="margin-bottom:4px;">
                 <label class="lbl">✨ AI Magic Trip Builder</label>
-                <button id="btn-ai-mic" type="button" class="btn-xs btn-accent-mini" title="Speak in Hindi / Hinglish">🎤 Mic</button>
+                <button id="btn-ai-mic" type="button" class="btn-xs btn-accent-mini" title="Speak in Hindi / Hinglish"><span class="ms-ico">mic</span> Mic</button>
               </div>
               <textarea id="inp-ai-trip" rows="2" placeholder="e.g. Subah 6:30 Shahi Pul se Station car ₹50, walk, 20m wait, train Lucknow ₹250..." style="resize:none;font-size:11px;width:100%;font-family:inherit;"></textarea>
               <button id="btn-ai-trip-go" type="button" class="btn-primary" style="margin-top:5px;padding:6px 10px;font-size:12px;">✨ Auto-Build Full Journey</button>
             </div>
+            <div id="stage1-group" class="stage-group mode-road">
             <div id="stage1-acc-head" class="acc-head open" title="Click to Expand / Collapse Stage 1">
               <span id="stage1-acc-title">▾ Stage 1: Start → End</span>
               <span id="stage1-acc-meta" class="acc-meta">22s</span>
@@ -163,6 +167,7 @@
               </div>
             </div>
 
+            </div>
             </div>
             <!-- MULTI-LEG JOURNEY (PER-STAGE ACCORDION) -->
             <div class="card">
@@ -238,92 +243,16 @@
               <div id="overlays-list" class="stops-list" style="margin-top:8px;"></div>
             </div>
           </div>
-        </div>
-      </aside>
-
-      <!-- CENTER STAGE: 9:16 PREVIEW + INTERACTIVE MAP PICKER + BOTTOM KEYFRAME TIMELINE -->
-      <main class="stage-center">
-        <div class="stage-viewport">
-          <div id="preview-frame" class="preview-frame">
-            <div id="map"></div>
-            <canvas id="overlay-canvas"></canvas>
-
-            <!-- CLEAN DRAGGABLE MAP PIN PICKER OVERLAY -->
-            <div id="pick-overlay" class="pick-overlay hidden">
-              <div class="pick-topbar">
-                <div id="pick-title" class="pick-title">🟢 Drag Map to Pin</div>
-                <div class="search-wrap" style="flex:1;">
-                  <input id="inp-pick-search" type="text" placeholder="Search place or paste Lat, Lng..." autocomplete="off" />
-                  <div id="dd-pick" class="search-dd hidden"></div>
-                </div>
-              </div>
-              <div class="pick-crosshair" aria-hidden="true">
-                <div class="crosshair-dot"></div>
-              </div>
-              <div class="pick-actions">
-                <span id="pick-coords-live" class="pick-coords-pill">25.74944, 82.68494</span>
-                <button id="btn-pick-labels" type="button" class="btn-secondary" title="Toggle Google Place Names while pinning">🏷️ Names: OFF</button>
-                <button id="btn-pick-lock" type="button" class="btn-primary">✅ Lock Pin Here</button>
-                <button id="btn-pick-cancel" type="button" class="btn-secondary">✕ Cancel</button>
-              </div>
-            </div>
+          <!-- STEP 4 SUB-TABS (Hook | Outro) -->
+          <div id="subnav-step4" class="subnav-bar hidden">
+            <button type="button" class="subnav-btn active" data-sub4="rp-hook"><span class="ms-ico">bolt</span> Opening Hook</button>
+            <button type="button" class="subnav-btn" data-sub4="rp-outro"><span class="ms-ico">celebration</span> Outro</button>
           </div>
-        </div>
-
-        <!-- BOTTOM TIMELINE & CAMERA KEYFRAMES DOCK -->
-        <div class="bottom-timeline">
-          <div class="seek-row">
-            <div class="scrubber-wrap" style="flex:1;width:100%;">
-              <input id="scrubber" type="range" min="0" max="1000" value="0" style="width:100%;" />
-              <div id="kf-markers" class="kf-markers"></div>
-            </div>
-            <span id="timecode-badge" class="tc-badge">0.0s / 29.3s</span>
+          <!-- STEP 5 SUB-TABS (3D/Cam | Clock & Chips) -->
+          <div id="subnav-step5" class="subnav-bar hidden">
+            <button type="button" class="subnav-btn active" data-sub5="rp-vehicle"><span class="ms-ico">directions_car</span> 3D &amp; Cam</button>
+            <button type="button" class="subnav-btn" data-sub5="rp-clock"><span class="ms-ico">schedule</span> Clock &amp; Chips</button>
           </div>
-          <div class="timeline-row">
-            <button id="btn-play" type="button" class="btn-primary btn-play-compact">▶ Play</button>
-            <button id="btn-replay" type="button" class="btn-secondary btn-icon-sq" title="Replay">↻</button>
-            <select id="inp-export-fps" class="res-select" title="Frame Rate">
-              <option value="30">30 FPS</option>
-              <option value="60">60 FPS Ultra</option>
-            </select>
-            <select id="inp-export-res" class="res-select" title="Export Quality">
-              <option value="1080">1080p Full HD</option>
-              <option value="720">720p Fast</option>
-            </select>
-            <button id="btn-export-mp4" type="button" class="btn-export btn-export-compact">⬇ Export MP4</button>
-            <button id="btn-export-cancel" type="button" class="btn-mini btn-del hidden">✕ Stop</button>
-          </div>
-
-          <div class="kf-bar">
-            <span class="kf-label">🎬 Keyframes:</span>
-            <button id="btn-add-kf" type="button" class="btn-mini">+ Add Here</button>
-            <select id="inp-kf-angle" class="kf-angle-sel" title="Keyframe Camera Angle">
-              <option value="driving">Driving Follow</option>
-              <option value="topdown">Top-Down Overview</option>
-              <option value="orbit">Cinematic Orbit (+35°)</option>
-            </select>
-            <div id="kf-list" class="kf-list"></div>
-          </div>
-          <!-- V15: 3-TRACK COLOR-CODED VISUAL TIMELINE -->
-          <div class="multitrack-dock">
-            <div class="mt-row"><span class="mt-lbl">🗺️ Stages</span><div id="mt-stages" class="mt-bar"></div></div>
-            <div class="mt-row"><span class="mt-lbl">🎥 Cam/Ad</span><div id="mt-cam" class="mt-bar"></div></div>
-            <div class="mt-row"><span class="mt-lbl">🕰️ HUD/Txt</span><div id="mt-hud" class="mt-bar"></div></div>
-          </div>
-        </div>
-      </main>
-
-      <!-- RIGHT SIDEBAR: HOOK & TITLE, 3D/CAM, MAP/VIDHAN SABHA, BRAND & SUPABASE -->
-      <aside class="sidebar sidebar-right">
-        <nav class="tab-bar tab-bar-4">
-          <button class="tab-btn active" data-rtab="hook">⚡ Hook</button>
-          <button class="tab-btn" data-rtab="vehicle">🚗 3D/Cam</button>
-          <button class="tab-btn" data-rtab="outro">🎬 Outro</button>
-          <button class="tab-btn" data-rtab="clock">☀️ Clock</button>
-        </nav>
-
-        <div class="tab-scroll">
-          <!-- RIGHT TAB 1: COMPLETE HOOK & PREMIUM TITLE CUSTOMIZATION -->
           <div id="rp-hook" class="rtab-pane">
             <div class="card card-gold">
               <div class="row-between">
@@ -517,8 +446,103 @@
               <div id="saved-routes-list" class="stops-list"></div>
             </div>
           </div>
+        
+
+          <!-- STEP 6 LEFT PANEL: VIDEO EDITOR LAYERS (PiP Image + Text Overlays + Export!) -->
+          <div id="lp-editor" class="ltab-pane hidden">
+            <div class="card card-gold">
+              <label class="lbl"><span class="ms-ico">layers</span> Video Editor Layers</label>
+              <div class="row" style="margin:6px 0;gap:6px;">
+                <label class="btn-upload-inline" style="flex:1;margin:0;cursor:pointer;"><span class="ms-ico">picture_in_picture_alt</span> + Add PiP Photo <input id="inp-add-pip" type="file" accept="image/*" class="hidden" /></label>
+                <button id="btn-ed-add-text" type="button" class="btn-secondary" style="flex:1;"><span class="ms-ico">title</span> + Text / Counter</button>
+              </div>
+              <div id="pips-list" class="stops-list" style="margin-top:6px;"></div>
+            </div>
+            <div class="card">
+              <label class="lbl"><span class="ms-ico">download</span> Quick Export Settings</label>
+              <button id="btn-ed-export" type="button" class="btn-primary" style="margin-top:6px;"><span class="ms-ico">movie</span> Export Full HD MP4</button>
+            </div>
+          </div>
+
         </div>
       </aside>
+
+      <!-- CENTER STAGE: 9:16 PREVIEW + INTERACTIVE MAP PICKER + BOTTOM KEYFRAME TIMELINE -->
+      <main class="stage-center">
+        <div class="stage-viewport">
+          <div id="preview-frame" class="preview-frame">
+            <div id="map"></div>
+            <canvas id="overlay-canvas"></canvas>
+            <button id="btn-fullscreen" type="button" class="btn-fs-toggle" title="Fullscreen Preview"><span class="ms-ico">fullscreen</span></button>
+
+            <!-- CLEAN DRAGGABLE MAP PIN PICKER OVERLAY -->
+            <div id="pick-overlay" class="pick-overlay hidden">
+              <div class="pick-topbar">
+                <div id="pick-title" class="pick-title">🟢 Drag Map to Pin</div>
+                <div class="search-wrap" style="flex:1;">
+                  <input id="inp-pick-search" type="text" placeholder="Search place or paste Lat, Lng..." autocomplete="off" />
+                  <div id="dd-pick" class="search-dd hidden"></div>
+                </div>
+              </div>
+              <div class="pick-crosshair" aria-hidden="true">
+                <div class="crosshair-dot"></div>
+              </div>
+              <div class="pick-actions">
+                <span id="pick-coords-live" class="pick-coords-pill">25.74944, 82.68494</span>
+                <button id="btn-pick-labels" type="button" class="btn-secondary" title="Toggle Google Place Names while pinning">🏷️ Names: OFF</button>
+                <button id="btn-pick-lock" type="button" class="btn-primary">✅ Lock Pin Here</button>
+                <button id="btn-pick-cancel" type="button" class="btn-secondary">✕ Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- BOTTOM TIMELINE & CAMERA KEYFRAMES DOCK -->
+        <div class="bottom-timeline">
+          <div class="seek-row">
+            <div class="scrubber-wrap" style="flex:1;width:100%;">
+              <input id="scrubber" type="range" min="0" max="1000" value="0" style="width:100%;" />
+              <div id="kf-markers" class="kf-markers"></div>
+            </div>
+            <span id="timecode-badge" class="tc-badge">0.0s / 29.3s</span>
+          </div>
+          <div class="timeline-row">
+            <button id="btn-play" type="button" class="btn-primary btn-play-compact"><span class="ms-ico">play_arrow</span> Play</button>
+            <button id="btn-replay" type="button" class="btn-secondary btn-icon-sq" title="Replay">↻</button>
+            <select id="inp-export-fps" class="res-select" title="Frame Rate">
+              <option value="30">30 FPS</option>
+              <option value="60">60 FPS Ultra</option>
+            </select>
+            <select id="inp-export-res" class="res-select" title="Export Quality">
+              <option value="1080">1080p Full HD</option>
+              <option value="720">720p Fast</option>
+            </select>
+            <button id="btn-export-mp4" type="button" class="btn-export btn-export-compact">⬇ Export MP4</button>
+            <button id="btn-export-cancel" type="button" class="btn-mini btn-del hidden">✕ Stop</button>
+          </div>
+
+          <div class="kf-bar">
+            <span class="kf-label">🎬 Keyframes:</span>
+            <button id="btn-add-kf" type="button" class="btn-mini">+ Add Here</button>
+            <select id="inp-kf-angle" class="kf-angle-sel" title="Keyframe Camera Angle">
+              <option value="driving">Driving Follow</option>
+              <option value="topdown">Top-Down Overview</option>
+              <option value="orbit">Cinematic Orbit (+35°)</option>
+            </select>
+            <div id="kf-list" class="kf-list"></div>
+          </div>
+          <!-- V15: 3-TRACK COLOR-CODED VISUAL TIMELINE -->
+          <div class="multitrack-dock">
+            <div class="mt-row"><span class="mt-lbl">🗺️ Stages</span><div id="mt-stages" class="mt-bar"></div></div>
+            <div class="mt-row"><span class="mt-lbl">🎥 Cam/Ad</span><div id="mt-cam" class="mt-bar"></div></div>
+            <div class="mt-row"><span class="mt-lbl">HUD / Txt</span><div id="mt-hud" class="mt-bar"></div></div>
+            <div class="mt-row"><span class="mt-lbl">PiP Img</span><div id="mt-pip" class="mt-bar"></div></div>
+          </div>
+        </div>
+      </main>
+
+      <!-- RIGHT SIDEBAR: HOOK & TITLE, 3D/CAM, MAP/VIDHAN SABHA, BRAND & SUPABASE -->
+      
     </div>
     <footer class="wizard-footer">
       <button id="btn-wiz-prev" type="button" class="btn-secondary" style="width:auto;padding:7px 16px;">← Back</button>

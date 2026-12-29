@@ -344,9 +344,6 @@ export function drawSleekSUV(ctx, x, y, angRad, scale = 1, tiltDeg = 50, braking
 
   ctx.save();
   ctx.translate(x, y);
-  // True 3D Map-Pitch Perspective Foreshortening!
-  const pitchSquash = Math.max(0.62, Math.cos((Math.max(0, Math.min(65, tiltDeg)) * 0.72 * Math.PI) / 180));
-  ctx.scale(1, pitchSquash);
   ctx.rotate(angRad);
   const s = scale * (1 + (tiltDeg / 65) * 0.10);
   ctx.scale(s, s);
@@ -412,8 +409,6 @@ export function drawTrainCoach(ctx, x, y, angRad, scale = 1, isEngine = false, n
 
   ctx.save();
   ctx.translate(x, y);
-  const pitchSquash = Math.max(0.62, Math.cos((Math.max(0, Math.min(65, tiltDeg)) * 0.72 * Math.PI) / 180));
-  ctx.scale(1, pitchSquash);
   ctx.rotate(angRad);
   ctx.scale(scale, scale);
 
@@ -1726,8 +1721,6 @@ export function drawWalkFootpath(ctx, map, coords, progress = 1) {
 export function drawWalkingHuman(ctx, x, y, angRad, scale = 1, sec = 0, tiltDeg = 50) {
   ctx.save();
   ctx.translate(x, y);
-  const pitchSquash = Math.max(0.65, Math.cos((Math.max(0, Math.min(65, tiltDeg)) * 0.65 * Math.PI) / 180));
-  ctx.scale(1, pitchSquash);
   ctx.rotate(angRad);
   ctx.scale(scale, scale);
 
@@ -1903,4 +1896,49 @@ export function drawMiniWaypointDot(ctx, x, y, color = '#facc15') {
   ctx.fill();
   ctx.stroke();
   ctx.restore();
+}
+
+
+// ==============================================================================
+// 17. PICTURE-IN-PICTURE (PiP) IMAGE LAYER RENDERER (Draggable & Resizable!)
+// ==============================================================================
+export function drawPipLayers(ctx, w, h, pips, currentSec) {
+  const rects = [];
+  if (!Array.isArray(pips) || !pips.length) return rects;
+  for (const p of pips) {
+    if (p.enabled === false || !p.imgEl || !p.imgEl.naturalWidth) continue;
+    const t0 = Number(p.startSec) || 0;
+    const t1 = Number(p.endSec) || 9999;
+    if (currentSec < t0 || currentSec > t1) continue;
+
+    const fadeIn = Math.min(1, (currentSec - t0) / 0.22);
+    const fadeOut = Math.min(1, (t1 - currentSec) / 0.22);
+    const alpha = Math.max(0.05, Math.min(fadeIn, fadeOut));
+
+    const pw = Math.round(Math.max(48, Math.min(w * 0.82, ((p.sizePct || 36) / 100) * w)));
+    const ar = p.imgEl.naturalHeight / Math.max(1, p.imgEl.naturalWidth);
+    const ph = Math.round(pw * Math.min(1.6, Math.max(0.45, ar)));
+    const cx = Math.max(pw / 2 + 8, Math.min(w - pw / 2 - 8, ((p.xPct ?? 72) / 100) * w));
+    const cy = Math.max(ph / 2 + 8, Math.min(h - ph / 2 - 8, ((p.yPct ?? 36) / 100) * h));
+    const x = cx - pw / 2, y = cy - ph / 2;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = 'rgba(0,0,0,0.72)';
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pw, ph, 12);
+    ctx.save();
+    ctx.clip();
+    ctx.drawImage(p.imgEl, x, y, pw, ph);
+    ctx.restore();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = p.borderColor || '#f59e0b';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.restore();
+
+    rects.push({ id: p.id, x, y, w: pw, h: ph });
+  }
+  return rects;
 }

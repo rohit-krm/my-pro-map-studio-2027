@@ -31,6 +31,7 @@ import {
   drawHaltBadge,
   drawCenterHaltClock,
   drawMiniWaypointDot,
+  drawPipLayers,
   drawHookTitle,
   drawHighwayStopBoard,
   drawPromoBillboard,
@@ -89,6 +90,7 @@ const state = {
     yPct: 3
   },
   overlays: [],
+  pips: [],
   trip: {
     durationSec: 22,
     speedKmh: 120,
@@ -162,6 +164,8 @@ let wheelSteer = 0;
 let lastLogoRect = null;
 let lastHudRect = null;
 let lastOverlayRects = [];
+let lastPipRects = [];
+let draggingPipId = null;
 let lastClockRect = null;
 let lastCostRect = null;
 let lastKmRect = null;
@@ -1020,6 +1024,14 @@ previewFrame.addEventListener('pointerdown', (e) => {
   const mx = ((e.clientX - r.left) / r.width) * logicalW;
   const my = ((e.clientY - r.top) / r.height) * logicalH;
 
+  // 0. Picture-in-Picture (PiP) Image Layers
+  for (let i = lastPipRects.length - 1; i >= 0; i--) {
+    const o = lastPipRects[i];
+    if (mx >= o.x && mx <= o.x + o.w && my >= o.y && my <= o.y + o.h) {
+      draggingPipId = o.id; e.stopPropagation(); previewFrame.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
   // 1. Custom Timeline Overlays
   for (let i = lastOverlayRects.length - 1; i >= 0; i--) {
     const o = lastOverlayRects[i];
@@ -1057,11 +1069,14 @@ previewFrame.addEventListener('pointerdown', (e) => {
   }
 }, true);
 previewFrame.addEventListener('pointermove', (e) => {
-  if (!draggingClock && !draggingCost && !draggingKm && !draggingHud && !draggingOverlayId) return;
+  if (!draggingClock && !draggingCost && !draggingKm && !draggingHud && !draggingOverlayId && !draggingPipId) return;
   const r = previewFrame.getBoundingClientRect();
   const xPct = Math.max(5, Math.min(95, ((e.clientX - r.left) / r.width) * 100));
   const yPct = Math.max(2, Math.min(94, ((e.clientY - r.top) / r.height) * 100));
-  if (draggingOverlayId) {
+  if (draggingPipId) {
+    const pp = (state.pips || []).find((x) => x.id === draggingPipId);
+    if (pp) { pp.xPct = xPct; pp.yPct = yPct; markDirty(); renderFrame(curSec, true, 0.033); }
+  } else if (draggingOverlayId) {
     const ov = state.overlays.find((o) => o.id === draggingOverlayId);
     if (ov) { ov.xPct = xPct; ov.yPct = yPct; markDirty(); renderFrame(curSec, true, 0.033); }
   } else if (draggingClock) {
@@ -1082,7 +1097,7 @@ previewFrame.addEventListener('pointermove', (e) => {
   }
 });
 previewFrame.addEventListener('pointerup', () => {
-  draggingClock = false; draggingCost = false; draggingKm = false; draggingHud = false; draggingOverlayId = null;
+  draggingClock = false; draggingCost = false; draggingKm = false; draggingHud = false; draggingOverlayId = null; draggingPipId = null;
 });
 let openStopIdx = -1;
 function renderStopsList() {
@@ -1259,7 +1274,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
     }
   }
-  const ePt = map.project([finalEnd.lng, finalEnd.lat]);
+  const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
+  const ePt = map.project(roadEndC || [finalEnd.lng, finalEnd.lat]);
 
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
     const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, neonCol, w, h);
@@ -1294,7 +1310,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
     // Clock, Cost & KM Chips intentionally hidden during Hook for 100% clean, zero-overlap opening!
     lastClockRect = null; lastCostRect = null; lastKmRect = null;
-    lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
+    lastPipRects = drawPipLayers(ctx, w, h, state.pips, s);
+  lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
     return;
   }
 
@@ -1325,6 +1342,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w, { photoZoom: state.start.photoZoom });
     lastClockRect = drawLiveClock(ctx, w, h, startClockMins, state.clock);
+  lastPipRects = drawPipLayers(ctx, w, h, state.pips, s);
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
       return;
   }
@@ -1601,7 +1619,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   }
 
   // 4. START & END PINS + MEGA DESTINATION CELEBRATION BURST!
-  const sPt3 = map.project([state.start.lng, state.start.lat]);
+  const roadStartC = state.routeTable.coords[0];
+  const sPt3 = map.project(roadStartC || [state.start.lng, state.start.lat]);
   if ((isEnd || km < 3.5) && sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
     drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
   }
@@ -1614,7 +1633,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
     }
   }
-  const ePt = map.project([finalEnd.lng, finalEnd.lat]);
+  const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
+  const ePt = map.project(roadEndC || [finalEnd.lng, finalEnd.lat]);
   if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
     drawRadarPin(ctx, ePt.x, ePt.y, 17 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
     // MEGA Finale Celebration right as car arrives (clears in 1.6s before full zoom-out settles!)
@@ -1645,6 +1665,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     // Final Review: Hide floating Clock/Cost/KM chips so Start & End 3D pins shine with ZERO overlap!
     lastClockRect = null; lastCostRect = null; lastKmRect = null;
   }
+  lastPipRects = drawPipLayers(ctx, w, h, state.pips, s);
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
 
   if (isEnd) {
@@ -2288,7 +2309,8 @@ function syncStage1Accordion() {
   if (!head || !body) return;
   const isOpen = openStageIdx === 0;
   head.classList.toggle('open', isOpen);
-  head.classList.add('stage-col-0');
+  const grp1 = $('stage1-group');
+  if (grp1) { grp1.className = `stage-group mode-${state.routeMode || 'road'}`; }
   body.classList.toggle('collapsed', !isOpen);
   const titleEl = $('stage1-acc-title'), metaEl = $('stage1-acc-meta');
   const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
@@ -2308,7 +2330,7 @@ function renderLegsList() {
     const isOpen = openStageIdx === idx + 1;
     const prevName = idx === 0 ? state.end.name : (state.legs[idx - 1]?.name || `Stage ${idx + 1}`);
     const wrap = document.createElement('div');
-    wrap.style.marginBottom = '6px';
+    wrap.className = `stage-group mode-${lg.mode || 'road'}`;
     wrap.innerHTML = `
       ${(lg.haltMins >= 0) ? `
       <div class="halt-connector">
@@ -2701,6 +2723,7 @@ async function autoSaveCurrentJourney() {
       setAutosavePill('☁️ Auto-Saved', false);
     } else {
       setAutosavePill('⚠️ Local Only', false);
+      if ($('lbl-autosave')) $('lbl-autosave').title = d.error || 'Supabase table error';
     }
   } catch {
     setAutosavePill('⚠️ Offline', false);
@@ -2991,6 +3014,22 @@ function renderMultiTrackTimeline() {
   activeSpan.style.color = '#e0f2fe';
   activeSpan.textContent = 'Clock + HUD Active';
   hudBar.appendChild(activeSpan);
+  const pipBar = $('mt-pip');
+  if (pipBar) {
+    pipBar.innerHTML = '';
+    (state.pips || []).forEach((p, i) => {
+      const s0 = Math.max(0, Number(p.startSec) || 0);
+      const s1 = Math.min(total, Number(p.endSec) || total);
+      const seg = document.createElement('div');
+      seg.className = 'mt-seg';
+      seg.style.marginLeft = `${(s0 / total) * 100}%`;
+      seg.style.width = `${Math.max(4, ((s1 - s0) / total) * 100)}%`;
+      seg.style.background = '#f59e0b';
+      seg.textContent = `PiP ${i + 1}`;
+      seg.addEventListener('click', () => { curSec = s0 + 0.1; renderFrame(curSec, true, 0.033); });
+      pipBar.appendChild(seg);
+    });
+  }
 }
 
 
@@ -3008,7 +3047,7 @@ const WIZARD_STEPS = [
 ];
 let curWizardIdx = 0;
 
-function applyWizardStep(idx) {
+let applyWizardStep = function(idx) {
   curWizardIdx = Math.max(0, Math.min(WIZARD_STEPS.length - 1, idx));
   const step = WIZARD_STEPS[curWizardIdx];
   const shell = $('studio-view');
@@ -3094,3 +3133,164 @@ const _v16OrigOpenStudio = typeof openStudioView === 'function' ? openStudioView
 if (_v16OrigOpenStudio) {
   setTimeout(() => { applyWizardStep(0); }, 180);
 }
+
+
+// ==============================================================================
+// V17: SINGLE-LEFT-SIDEBAR WIZARD + FULLSCREEN PREVIEW + PiP EDITOR LAYERS
+// ==============================================================================
+applyWizardStep = function(idx) {
+  curWizardIdx = Math.max(0, Math.min(5, idx));
+  const stepMap = [
+    { key: 'route',  label: '1. Route',         pane: 'lp-route',   subnav: null },
+    { key: 'stops',  label: '2. Stops',         pane: 'lp-stops',   subnav: null },
+    { key: 'promo',  label: '3. Promo',         pane: 'lp-promo',   subnav: null },
+    { key: 'hook',   label: '4. Hook & Outro',  pane: 'rp-hook',    subnav: 'subnav-step4' },
+    { key: 'cam',    label: '5. 3D & Clock',    pane: 'rp-vehicle', subnav: 'subnav-step5' },
+    { key: 'export', label: '6. Editor & Export', pane: 'lp-editor', subnav: null }
+  ];
+  const st = stepMap[curWizardIdx];
+  const shell = $('studio-view');
+  if (shell) shell.dataset.wizardStep = st.key;
+
+  // Hide all panes in the single left sidebar, show ONLY the active step's pane!
+  document.querySelectorAll('.ltab-pane, .rtab-pane').forEach((p) => p.classList.add('hidden'));
+  $('subnav-step4')?.classList.toggle('hidden', st.subnav !== 'subnav-step4');
+  $('subnav-step5')?.classList.toggle('hidden', st.subnav !== 'subnav-step5');
+  $(st.pane)?.classList.remove('hidden');
+
+  // Reset subnav active buttons
+  if (st.subnav === 'subnav-step4') {
+    document.querySelectorAll('[data-sub4]').forEach((b) => b.classList.toggle('active', b.dataset.sub4 === 'rp-hook'));
+  }
+  if (st.subnav === 'subnav-step5') {
+    document.querySelectorAll('[data-sub5]').forEach((b) => b.classList.toggle('active', b.dataset.sub5 === 'rp-vehicle'));
+  }
+
+  document.querySelectorAll('.wiz-pill').forEach((btn, i) => {
+    btn.classList.toggle('active', i === curWizardIdx);
+    btn.classList.toggle('done', i < curWizardIdx);
+  });
+
+  const btnPrev = $('btn-wiz-prev'), btnNext = $('btn-wiz-next'), lblStep = $('lbl-wiz-step');
+  if (btnPrev) btnPrev.disabled = (curWizardIdx === 0);
+  if (btnNext) btnNext.textContent = curWizardIdx === 5 ? 'Export MP4' : `Next: ${stepMap[curWizardIdx + 1].label} →`;
+  if (lblStep) lblStep.textContent = `Step ${curWizardIdx + 1} / 6 — ${st.label}`;
+
+  if (st.key === 'hook') curSec = 0.8;
+  else if (st.key === 'cam') curSec = Math.min(getTotalSec() * 0.5, getHookDur() + 2.5);
+
+  setTimeout(() => {
+    resizeCanvas();
+    if (state.routeTable) renderFrame(curSec, true, 0.033);
+    renderMultiTrackTimeline();
+  }, 50);
+};
+
+// Sub-nav click handlers for Step 4 (Hook | Outro) & Step 5 (3D/Cam | Clock)
+document.querySelectorAll('[data-sub4]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-sub4]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    $('rp-hook')?.classList.toggle('hidden', btn.dataset.sub4 !== 'rp-hook');
+    $('rp-outro')?.classList.toggle('hidden', btn.dataset.sub4 !== 'rp-outro');
+    curSec = btn.dataset.sub4 === 'rp-outro' ? Math.max(0, getTotalSec() - 1.0) : 0.8;
+    renderFrame(curSec, true, 0.033);
+  });
+});
+document.querySelectorAll('[data-sub5]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-sub5]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    $('rp-vehicle')?.classList.toggle('hidden', btn.dataset.sub5 !== 'rp-vehicle');
+    $('rp-clock')?.classList.toggle('hidden', btn.dataset.sub5 !== 'rp-clock');
+  });
+});
+
+// ⛶ Fullscreen Preview Toggle!
+$('btn-fullscreen')?.addEventListener('click', () => {
+  const pf = $('preview-frame');
+  if (!pf) return;
+  const isFs = pf.classList.toggle('is-fullscreen');
+  const ico = $('btn-fullscreen')?.querySelector('.ms-ico');
+  if (ico) ico.textContent = isFs ? 'fullscreen_exit' : 'fullscreen';
+  setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 60);
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('preview-frame')?.classList.contains('is-fullscreen')) {
+    $('btn-fullscreen')?.click();
+  }
+});
+
+// PiP Image Layer Manager
+function renderPipsList() {
+  const el = $('pips-list');
+  if (!el) return;
+  el.innerHTML = '';
+  if (!state.pips || !state.pips.length) {
+    el.innerHTML = '<div class="hint" style="padding:6px;">Koi PiP photo layer nahi hai — upar se + Add PiP Photo dabayein.</div>';
+    return;
+  }
+  state.pips.forEach((p, idx) => {
+    const div = document.createElement('div');
+    div.className = 'stop-card';
+    div.innerHTML = `
+      <div class="stop-head">
+        <label class="row" style="font-size:11px;gap:5px"><input type="checkbox" ${p.enabled !== false ? 'checked' : ''} data-k="enabled" /> PiP Photo ${idx + 1}</label>
+        <button type="button" class="btn-xs btn-danger" data-act="del">✕</button>
+      </div>
+      <div class="row" style="margin-top:4px;gap:4px">
+        <input type="number" step="0.5" data-k="startSec" value="${p.startSec ?? 0}" title="Start (s)" placeholder="Start s" />
+        <input type="number" step="0.5" data-k="endSec" value="${p.endSec ?? 20}" title="End (s)" placeholder="End s" />
+      </div>
+      <label class="slider-lbl" style="margin-top:4px">Size <strong>${p.sizePct || 36}%</strong><input type="range" data-k="sizePct" min="15" max="75" step="1" value="${p.sizePct || 36}" /></label>
+    `;
+    div.querySelector('[data-act="del"]').addEventListener('click', () => {
+      state.pips.splice(idx, 1);
+      renderPipsList(); renderMultiTrackTimeline(); renderFrame(curSec, true, 0.033);
+    });
+    div.querySelectorAll('[data-k]').forEach((inp) => {
+      const k = inp.dataset.k;
+      inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', (e) => {
+        if (inp.type === 'checkbox') p[k] = e.target.checked;
+        else {
+          p[k] = parseFloat(e.target.value) || 0;
+          if (k === 'sizePct') { const s = inp.parentElement.querySelector('strong'); if (s) s.textContent = `${p[k]}%`; }
+        }
+        renderMultiTrackTimeline(); renderFrame(curSec, true, 0.033);
+      });
+    });
+    el.appendChild(div);
+  });
+}
+
+$('inp-add-pip')?.addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const im = new Image();
+  im.onload = () => {
+    state.pips.push({
+      id: `pip_${Date.now()}`,
+      imgEl: im,
+      enabled: true,
+      startSec: Math.round(curSec * 10) / 10,
+      endSec: Math.min(Math.round(getTotalSec()), Math.round(curSec) + 8),
+      sizePct: 36,
+      xPct: 70,
+      yPct: 36,
+      borderColor: '#f59e0b'
+    });
+    renderPipsList();
+    renderMultiTrackTimeline();
+    renderFrame(curSec, true, 0.033);
+    toast('✓ PiP Photo added! Drag on video preview to position.');
+  };
+  im.src = url;
+  e.target.value = '';
+});
+
+$('btn-ed-add-text')?.addEventListener('click', () => {
+  document.querySelectorAll('.ltab-pane, .rtab-pane').forEach((p) => p.classList.add('hidden'));
+  $('lp-overlays')?.classList.remove('hidden');
+});
+$('btn-ed-export')?.addEventListener('click', () => $('btn-export-mp4')?.click());

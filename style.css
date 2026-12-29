@@ -708,3 +708,218 @@ input[type="range"] {
 #studio-view[data-wizard-step="promo"] .sidebar-left .tab-bar {
   display: none !important;
 }
+
+
+/* ==========================================================================
+   V17: ROBOTO FONT + MATERIAL ICONS + SINGLE LEFT SIDEBAR + FULL VERTICAL PREVIEW
+   ========================================================================== */
+body, button, input, select, textarea {
+  font-family: 'Roboto', 'Noto Sans Devanagari', system-ui, sans-serif !important;
+}
+
+.ms-ico {
+  font-family: 'Material Symbols Rounded' !important;
+  font-size: 16px;
+  line-height: 1;
+  vertical-align: middle;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Single Left Panel (370px) + Full-Width Scrollable Right Stage */
+.studio-body-3col {
+  display: grid !important;
+  grid-template-columns: 370px 1fr !important;
+  overflow: hidden !important;
+}
+
+.sidebar-left {
+  width: 370px !important;
+  min-width: 370px !important;
+  border-right: 1px solid #1e2d48 !important;
+  background: #080e1c !important;
+}
+
+.sidebar-left .tab-bar {
+  display: none !important; /* Controlled cleanly by the Top 6-Step Wizard Bar! */
+}
+
+/* Center/Right Video Stage: Scrollable so Full-Height 9:16 Video sits UNCOMPRESSED at top, Timeline below! */
+.stage-center, .center-stage {
+  overflow-y: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  padding: 12px 18px 24px !important;
+  gap: 12px !important;
+}
+
+.stage-viewport, .preview-wrap {
+  width: 100% !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+}
+
+/* Full Tall Uncompressed 9:16 Video Preview! */
+#preview-frame {
+  height: calc(100vh - 185px) !important;
+  min-height: 460px !important;
+  max-height: 760px !important;
+  aspect-ratio: 9 / 16 !important;
+  width: auto !important;
+  position: relative !important;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.75) !important;
+}
+
+/* Fullscreen Preview Mode (Click ⛶ button!) */
+#preview-frame.is-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 9998 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  min-height: 100vh !important;
+  border-radius: 0 !important;
+  background: #020612 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+#preview-frame.is-fullscreen #map-container,
+#preview-frame.is-fullscreen #overlay-canvas {
+  height: 94vh !important;
+  width: calc(94vh * 9 / 16) !important;
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  border-radius: 14px !important;
+}
+
+.btn-fs-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 40;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(7, 13, 28, 0.78);
+  color: #ffffff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(6px);
+  transition: all 0.15s ease;
+}
+.btn-fs-toggle:hover {
+  background: #f59e0b;
+  color: #0b1120;
+  border-color: #fde047;
+}
+
+.bottom-timeline, .stage-controls {
+  width: 100% !important;
+  max-width: 720px !important;
+  flex-shrink: 0 !important;
+  background: #0c1426 !important;
+  border: 1px solid #1e2d48 !important;
+  border-radius: 14px !important;
+  padding: 12px 14px !important;
+}
+
+/* Wizard Stepper Checkboxes */
+.wiz-chk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 900;
+  background: rgba(148, 163, 184, 0.2);
+  color: transparent;
+  margin-right: 4px;
+}
+.wiz-pill.done .wiz-chk {
+  background: #10b981;
+  color: #052e16;
+}
+.wiz-pill.active .wiz-chk {
+  background: #0b1120;
+  color: #fbbf24;
+}
+
+/* Sub-Nav Pills inside Left Sidebar for Steps 4 & 5 */
+.subnav-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.subnav-bar.hidden { display: none !important; }
+.subnav-btn {
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid #233352;
+  background: #0f182c;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.subnav-btn.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+/* UNIFIED VEHICLE-COLORED GROUPED STAGE BOXES (Header + Body = ONE Cohesive Colored Box!) */
+.stage-group {
+  border-radius: 12px;
+  padding: 8px;
+  margin-bottom: 10px;
+  border: 1.5px solid #243656;
+  background: #0d1629;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.stage-group .acc-head {
+  margin-bottom: 0;
+  border: none !important;
+  background: transparent !important;
+  padding: 4px 4px 6px !important;
+}
+.stage-group .card {
+  background: rgba(7, 13, 28, 0.65) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  margin-bottom: 6px !important;
+}
+/* Car = Crimson Red, Walk = Emerald Green, Train = Amber Orange, Flight = Sky Blue */
+.stage-group.mode-road {
+  border-color: rgba(239, 68, 68, 0.65) !important;
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.14) 0%, rgba(15, 23, 42, 0.92) 100%) !important;
+}
+.stage-group.mode-walk {
+  border-color: rgba(16, 185, 129, 0.65) !important;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.14) 0%, rgba(15, 23, 42, 0.92) 100%) !important;
+}
+.stage-group.mode-train {
+  border-color: rgba(245, 158, 11, 0.68) !important;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.15) 0%, rgba(15, 23, 42, 0.92) 100%) !important;
+}
+.stage-group.mode-flight {
+  border-color: rgba(56, 189, 248, 0.68) !important;
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.15) 0%, rgba(15, 23, 42, 0.92) 100%) !important;
+}
