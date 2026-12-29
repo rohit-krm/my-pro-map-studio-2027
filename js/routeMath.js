@@ -85,15 +85,31 @@ export function buildWalkPath(start, end, steps = 40) {
   return pts;
 }
 
+const routeCoordsCache = new Map();
+
 export async function fetchRouteCoords(start, end, mode = 'road') {
-  if (mode === 'flight' || mode === 'heli') return buildFlightArc(start, end, 110);
-  try {
-    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`);
-    const j = await r.json();
-    const coords = j?.routes?.[0]?.geometry?.coordinates;
-    if (Array.isArray(coords) && coords.length >= 2) return smoothRoadCoords(coords, mode);
-  } catch {}
-  return buildFlightArc(start, end, 60);
+  const key = `${mode}|${Number(start?.lat || 0).toFixed(5)},${Number(start?.lng || 0).toFixed(5)}|${Number(end?.lat || 0).toFixed(5)},${Number(end?.lng || 0).toFixed(5)}`;
+  if (routeCoordsCache.has(key)) {
+    return routeCoordsCache.get(key).map((pt) => [pt[0], pt[1]]);
+  }
+  let result;
+  if (mode === 'flight' || mode === 'heli') {
+    result = buildFlightArc(start, end, 110);
+  } else {
+    try {
+      const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`);
+      const j = await r.json();
+      const coords = j?.routes?.[0]?.geometry?.coordinates;
+      if (Array.isArray(coords) && coords.length >= 2) result = smoothRoadCoords(coords, mode);
+    } catch {}
+    if (!result) result = buildFlightArc(start, end, 60);
+  }
+  routeCoordsCache.set(key, result);
+  if (routeCoordsCache.size > 120) {
+    const firstKey = routeCoordsCache.keys().next().value;
+    routeCoordsCache.delete(firstKey);
+  }
+  return result.map((pt) => [pt[0], pt[1]]);
 }
 
 export function buildRouteTable(coords) {

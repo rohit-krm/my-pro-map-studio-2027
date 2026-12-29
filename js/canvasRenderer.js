@@ -1151,7 +1151,7 @@ export function drawActiveZoneBadge(ctx, w, zoneName) {
   ctx.restore();
 }
 
-export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaText, alpha = 1) {
+export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaText, alpha = 1, summaryCfg = {}) {
   if (alpha <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -1164,15 +1164,24 @@ export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaT
   ctx.fill();
   ctx.stroke();
 
-  const stats = [`${Math.round(totalKm)} km`, timeLabel, totalCost > 0 ? `₹${totalCost}` : ''].filter(Boolean).join('  •  ');
+  const customTxt = String(summaryCfg?.customSummary || '').trim();
+  const showKm = summaryCfg?.showKm !== false;
+  const showTime = summaryCfg?.showTime !== false;
+  const showCost = summaryCfg?.showCost !== false;
+  const stats = customTxt || [
+    showKm ? `${Math.round(totalKm)} km` : '',
+    showTime ? timeLabel : '',
+    (showCost && totalCost > 0) ? `₹${Math.round(totalCost)}` : ''
+  ].filter(Boolean).join('  •  ');
+
   ctx.fillStyle = '#ffffff';
-  ctx.font = '900 15px "Inter", sans-serif';
+  ctx.font = '900 15px "Noto Sans Devanagari", "Inter", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(stats, w / 2, by + 26);
+  if (stats) ctx.fillText(stats, w / 2, by + 26, bw - 20);
 
   ctx.fillStyle = '#facc15';
   ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif';
-  ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, by + 53);
+  ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, stats ? (by + 53) : (by + 40), bw - 20);
   ctx.restore();
 }
 

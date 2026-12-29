@@ -302,8 +302,19 @@ export function createSoundEngine() {
   }
 
   // ---- Offline Audio Renderer for Direct MP4 Export (Exact Frame-Synced Audio!) ----
-  async function renderOfflineAudio({ startSec, lenSec, profile, getSpeedAtSec, events = [] }) {
-    if (!enabled || profile === 'off' || lenSec <= 0) return null;
+  function triggerClockTickAt(ac, dest, when) {
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(1150, when);
+    g.gain.setValueAtTime(0.11, when);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.035);
+    o.connect(g); g.connect(dest);
+    o.start(when); o.stop(when + 0.04);
+  }
+
+  async function renderOfflineAudio({ startSec, lenSec, profile = 'car', getProfileAtSec = null, getSpeedAtSec, events = [] }) {
+    if (!enabled || (!getProfileAtSec && profile === 'off') || lenSec <= 0) return null;
     const sampleRate = 48000;
     const totalSamples = Math.ceil(lenSec * sampleRate);
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -335,10 +346,14 @@ export function createSoundEngine() {
 
     for (let t = 0; t <= lenSec; t += step) {
       const absSec = startSec + t;
+      const activeProf = getProfileAtSec ? (getProfileAtSec(absSec) || 'off') : profile;
       const { spd, isStopped } = getSpeedAtSec(absSec);
-      const s = isStopped ? 0 : Math.max(0, Math.min(2.6, spd));
+      const s = (isStopped || activeProf === 'off') ? 0 : Math.max(0, Math.min(2.6, spd));
 
-      if (profile === 'car') {
+      if (activeProf === 'off') {
+        eg.gain.setValueAtTime(0.0001, t);
+        wg.gain.setValueAtTime(0.0001, t);
+      } else if (activeProf === 'car') {
         const gearMod = (s * 1.35) % 0.65;
         const hz = 48 + s * 54 + gearMod * 36;
         o1.frequency.setValueAtTime(hz, t);
@@ -347,7 +362,7 @@ export function createSoundEngine() {
         eg.gain.setValueAtTime(isStopped ? 0.02 : Math.min(0.22, 0.06 + s * 0.09), t);
         wf.frequency.setValueAtTime(300 + s * 420, t);
         wg.gain.setValueAtTime(isStopped ? 0.001 : Math.min(0.11, s * 0.05), t);
-      } else if (profile === 'bike') {
+      } else if (activeProf === 'bike') {
         const hz = 72 + s * 118;
         o1.frequency.setValueAtTime(hz, t);
         o2.frequency.setValueAtTime(hz * 1.5, t);
@@ -355,7 +370,7 @@ export function createSoundEngine() {
         eg.gain.setValueAtTime(isStopped ? 0.018 : Math.min(0.20, 0.05 + s * 0.08), t);
         wf.frequency.setValueAtTime(360 + s * 550, t);
         wg.gain.setValueAtTime(isStopped ? 0.001 : Math.min(0.12, s * 0.06), t);
-      } else if (profile === 'horse') {
+      } else if (activeProf === 'horse') {
         eg.gain.setValueAtTime(0.0001, t);
         wf.frequency.setValueAtTime(420, t);
         wg.gain.setValueAtTime(isStopped ? 0.001 : 0.025 * Math.min(1.5, s), t);
@@ -364,7 +379,7 @@ export function createSoundEngine() {
           beatPhase += step * (2.6 + s * 4.4);
           if (Math.floor(beatPhase) > prev) triggerHoofBeat(off, outGain, t, Math.min(1.2, 0.55 + s * 0.45));
         }
-      } else if (profile === 'train') {
+      } else if (activeProf === 'train') {
         const hz = 42 + s * 24;
         o1.frequency.setValueAtTime(hz, t);
         o2.frequency.setValueAtTime(hz * 1.5, t);
@@ -381,7 +396,7 @@ export function createSoundEngine() {
             triggerTrainHorn(off, outGain, t);
           }
         }
-      } else if (profile === 'flight') {
+      } else if (activeProf === 'flight') {
         const hz = 190 + s * 180;
         o1.frequency.setValueAtTime(hz, t);
         o2.frequency.setValueAtTime(hz * 2.02, t);
@@ -402,6 +417,7 @@ export function createSoundEngine() {
       if (ev.type === 'whoosh') triggerWhooshAt(off, outGain, buf, t);
       else if (ev.type === 'pop') triggerPopDingAt(off, outGain, t);
       else if (ev.type === 'turbo') triggerTurboAt(off, outGain, buf, t);
+      else if (ev.type === 'clock_tick') triggerClockTickAt(off, outGain, t);
     });
 
     return await off.startRendering();

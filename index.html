@@ -107,18 +107,6 @@
               <span id="stage1-acc-meta" class="acc-meta">22s</span>
             </div>
             <div id="stage1-acc-body" class="acc-body">
-            <div class="card">
-              <div class="seg-4">
-                <button type="button" class="seg-btn active" data-mode="road">🚗 Road</button>
-                <button type="button" class="seg-btn" data-mode="walk">🚶 Walk</button>
-                <button type="button" class="seg-btn" data-mode="train">🚆 Train</button>
-                <button type="button" class="seg-btn" data-mode="flight">✈️ Flight</button>
-              </div>
-              <label id="train-coaches-wrap" class="slider-lbl hidden" style="margin-top:4px;">
-                🚆 Train Dabbe (Coaches): <strong id="val-train-coaches">5</strong>
-                <input id="inp-train-coaches" type="range" min="2" max="12" step="1" value="5" />
-              </label>
-            </div>
 
             <!-- START LOCATION -->
             <div class="card">
@@ -171,13 +159,36 @@
               </div>
             </div>
 
-            <!-- UNIFIED STAGE 1 COST, REAL TIME (MINS), VIDEO SEC, ZOOM/ROAD WIDTH & APPLY -->
+            <!-- UNIFIED STAGE 1 = STAGE 2 LAYOUT (MODE, COST, TIME, SOUND, ZOOM/ROAD, GLB + ↻90°, APPLY) -->
             <div class="row" style="margin-top:8px;gap:6px;">
-              <label style="flex:1;font-size:10px;color:#94a3b8;">₹ Cost
+              <label style="flex:1;font-size:10px;color:#94a3b8;">Mode
+                <select id="sel-s1-mode" style="width:100%;margin-top:2px;">
+                  <option value="road">🚗 Car / Road</option>
+                  <option value="walk">🚶 Walk</option>
+                  <option value="train">🚆 Train</option>
+                  <option value="flight">✈️ Flight</option>
+                </select>
+              </label>
+              <label style="width:86px;font-size:10px;color:#94a3b8;">₹ Cost
                 <input id="inp-cost" type="number" min="0" placeholder="₹ Cost" style="width:100%;margin-top:2px;" />
               </label>
+            </div>
+            <label id="train-coaches-wrap" class="slider-lbl hidden" style="margin-top:6px;">
+              🚆 Train Dabbe (Coaches): <strong id="val-train-coaches">5</strong>
+              <input id="inp-train-coaches" type="range" min="2" max="12" step="1" value="5" />
+            </label>
+            <div class="row" style="margin-top:6px;gap:6px;">
               <label style="flex:1;font-size:10px;color:#94a3b8;">Real Journey Time (mins)
                 <input id="inp-time-label" type="number" min="1" step="1" placeholder="75" style="width:100%;margin-top:2px;" />
+              </label>
+              <label style="flex:1;font-size:10px;color:#94a3b8;">🔊 Sound
+                <select id="sel-s1-sound" style="width:100%;margin-top:2px;">
+                  <option value="auto">Auto</option>
+                  <option value="car">🚗 Car</option>
+                  <option value="train">🚆 Train</option>
+                  <option value="flight">✈️ Flight</option>
+                  <option value="mute">🔇 Mute</option>
+                </select>
               </label>
             </div>
             <label class="slider-lbl" style="margin-top:6px;">⏱️ Reel Video Sec (Video me kitne second dikhe) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
@@ -187,6 +198,7 @@
             </div>
             <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
               <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span id="lbl-s1-glb">Custom 3D .GLB</span> <input id="inp-s1-glb" type="file" accept=".glb,.gltf" class="hidden" /></label>
+              <button id="btn-s1-glb-rot" type="button" class="btn-xs" title="Rotate 3D .GLB 90°">↻ 90°</button>
               <button id="btn-s1-glb-clear" type="button" class="btn-xs btn-danger hidden" title="Remove Stage 1 .GLB">✕</button>
             </div>
             <button id="btn-apply-stage1" type="button" class="btn-primary" style="width:100%;margin-top:8px;padding:7px 10px;font-size:12px;">✓ Apply &amp; Update Route</button>
@@ -386,6 +398,16 @@
                 <option value="none">None</option>
               </select>
               <label class="row-between" style="margin-top:8px"><span class="hint">⚡ Neon Route on Zoom-Out</span><input id="chk-outro-neon" type="checkbox" checked /></label>
+            </div>
+
+            <div class="card">
+              <label class="lbl">📊 Ending Summary Card</label>
+              <label class="row-between" style="margin-top:6px"><span class="hint">📏 Show Distance (KM)</span><input id="chk-outro-km" type="checkbox" checked /></label>
+              <label class="row-between" style="margin-top:4px"><span class="hint">⏱️ Show Time</span><input id="chk-outro-time" type="checkbox" checked /></label>
+              <label class="row-between" style="margin-top:4px"><span class="hint">💰 Show Cost (₹)</span><input id="chk-outro-cost" type="checkbox" checked /></label>
+              <label style="display:block;font-size:10px;color:#94a3b8;margin-top:8px;">Custom Summary Text (optional override)
+                <input id="inp-outro-custom" type="text" placeholder="Blank = auto (e.g. 101 km • 1h 15m • ₹155)" style="margin-top:2px;" />
+              </label>
             </div>
           </div>
 

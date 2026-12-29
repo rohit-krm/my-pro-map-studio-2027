@@ -109,6 +109,7 @@ const state = {
     timeLabel: '1h 15m',
     stageZoom: 14.2,
     roadWidth: 1.0,
+    soundMode: 'auto',
     cost: 180,
     cta: JAUNPUR_CONFIG.defaultEndingCta
   },
@@ -126,7 +127,7 @@ const state = {
   costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
   kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
-  outro: { style: 'pop_zoom_neon', fx: 'confetti', showNeon: true },
+  outro: { style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showKm: true, showTime: true, showCost: true, customSummary: '' },
   shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
@@ -478,6 +479,13 @@ function syncInputs() {
     $('inp-s1-roadw').value = rw1;
     if ($('val-s1-roadw')) $('val-s1-roadw').textContent = `${rw1.toFixed(2).replace(/\.00$/, '.0')}x`;
   }
+  if ($('sel-s1-mode')) $('sel-s1-mode').value = state.routeMode || 'road';
+  if ($('sel-s1-sound')) $('sel-s1-sound').value = state.trip.soundMode || 'auto';
+  $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
+  if ($('chk-outro-km')) $('chk-outro-km').checked = state.outro.showKm !== false;
+  if ($('chk-outro-time')) $('chk-outro-time').checked = state.outro.showTime !== false;
+  if ($('chk-outro-cost')) $('chk-outro-cost').checked = state.outro.showCost !== false;
+  if ($('inp-outro-custom')) $('inp-outro-custom').value = state.outro.customSummary || '';
   $('inp-cost').value = state.trip.cost;
   $('inp-cta').value = state.trip.cta;
   $('inp-stops-visible').checked = state.stopsVisible;
@@ -604,18 +612,18 @@ function ensureTrackLayers() {
   if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: empty });
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
 
-  // EXACT OLD-APP CRISP HIGHWAY LAYERS
+  // CRISP REALISTIC BLACK-AND-WHITE HIGHWAY LAYERS
   if (!map.getLayer('ms-road-casing')) {
-    map.addLayer({ id: 'ms-road-casing', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f8fafc', 'line-width': 13, 'line-opacity': 0.9 } });
+    map.addLayer({ id: 'ms-road-casing', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f8fafc', 'line-width': 14, 'line-opacity': 0.95 } });
   }
   if (!map.getLayer('ms-road-asphalt')) {
-    map.addLayer({ id: 'ms-road-asphalt', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e293b', 'line-width': 9.5 } });
+    map.addLayer({ id: 'ms-road-asphalt', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#111827', 'line-width': 10.5 } });
   }
   if (!map.getLayer('ms-road-dash')) {
-    map.addLayer({ id: 'ms-road-dash', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#f8fafc', 'line-width': 1.8, 'line-dasharray': [2.5, 2.5], 'line-opacity': 0.85 } });
+    map.addLayer({ id: 'ms-road-dash', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 2.0, 'line-dasharray': [2.8, 2.8], 'line-opacity': 0.92 } });
   }
   if (!map.getLayer('ms-road-done-line')) {
-    map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 6, 'line-opacity': 0.78 } });
+    map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 4.5, 'line-opacity': 0.78 } });
   }
 
   // CRISP REALISTIC WEBGL RAILWAY TRACK (Dark Gravel + Prominent Horizontal Sleepers + 2 Metallic Silver Rails)
@@ -715,7 +723,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1';
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -741,7 +749,9 @@ async function rebuildRoute() {
       durSec: Math.max(3, Number(lg.durSec) || 12),
       stageZoom: Number(lg.stageZoom) || 14.2,
       roadWidth: Number(lg.roadWidth) || 1.0,
-      stageKey: lg.id
+      stageKey: lg.id,
+      soundMode: lg.soundMode || 'auto',
+      rotOffset: Number.isFinite(lg.rotOffset) ? lg.rotOffset : (state.vehicle.rotOffset || 0)
     });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
@@ -1308,10 +1318,10 @@ function applyRoadWidthScale(scale = 1.0) {
   if (lastAppliedRoadWidth !== null && Math.abs(lastAppliedRoadWidth - s) < 0.005) return;
   lastAppliedRoadWidth = s;
   const widths = [
-    ['ms-road-casing', 13 * s],
-    ['ms-road-asphalt', 9.5 * s],
-    ['ms-road-dash', 1.8 * s],
-    ['ms-road-done-line', 6 * s],
+    ['ms-road-casing', 14 * s],
+    ['ms-road-asphalt', 10.5 * s],
+    ['ms-road-dash', 2.0 * s],
+    ['ms-road-done-line', 4.5 * s],
     ['ms-rail-ballast', 16 * s],
     ['ms-rail-ties', 13.5 * s],
     ['ms-rail-steel-outer', 7.2 * s],
@@ -1718,7 +1728,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         angRad: smoothAngle,
         sec: s,
         tiltDeg: smoothTilt,
-        rotOffset: state.vehicle.rotOffset,
+        rotOffset: Number.isFinite(activeSegNow?.rotOffset) ? activeSegNow.rotOffset : state.vehicle.rotOffset,
         animOn: true,
         animSpeed: state.vehicle.animSpeed,
         spdFactor: speedFactor,
@@ -1758,9 +1768,13 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
     if (playing && state.camera.soundOn && !exporting) {
       try {
+        const stageProf = resolveStageSoundProfile(activeSegNow);
+        const liveProf = (stageProf && stageProf !== 'auto')
+          ? stageProf
+          : ((state.camera.bgmMode && state.camera.bgmMode !== 'auto') ? state.camera.bgmMode : (curMode === 'train' ? 'train' : curMode === 'flight' ? 'flight' : curMode === 'walk' ? 'off' : 'car'));
         soundEngine.updateLive(
-          (state.camera.bgmMode && state.camera.bgmMode !== 'auto') ? state.camera.bgmMode : (state.routeMode === 'train' ? 'train' : state.routeMode === 'flight' ? 'flight' : 'car'),
-          orbitShop ? 0.15 : speedFactor, s, dtHint, Boolean(orbitShop)
+          liveProf,
+          (orbitShop || haltEvent) ? 0.05 : speedFactor, s, dtHint, Boolean(orbitShop || haltEvent || liveProf === 'off')
         );
       } catch {}
     }
@@ -1880,7 +1894,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
 
   if (isEnd) {
-    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, state.trip.timeLabel, legState.totalCost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5));
+    const totalJourneyMins = computeStageClockSchedule().reduce((a, sc) => a + (sc.realMins || 0), 0);
+    const endingTimeLabel = totalJourneyMins > 0 ? formatMinutesHuman(totalJourneyMins) : state.trip.timeLabel;
+    drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, endingTimeLabel, legState.totalCost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5), state.outro);
   }
 }
 
@@ -1961,8 +1977,82 @@ $('btn-export-mp4').addEventListener('click', async () => {
   const mapCv = map.getCanvas();
 
   try {
-    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: outW, height: outH }, fastStart: 'in-memory' });
+    const totalSec = getTotalSec();
+    const hookDurE = getHookDur();
+    const glideDurE = state.hook.enabled ? state.trip.glideSec : 0;
+    const driveTotalE = state.trip.durationSec + getSponsorOrbitTotalSec();
+
+    // Pre-render offline SFX AudioBuffer & verify WebCodecs AudioEncoder (mp4a.40.2, 48kHz stereo)
+    let offlineAudioBuf = null;
+    let audioCodecOk = false;
+    if (state.camera.soundOn && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
+      try {
+        const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 });
+        if (aSup?.supported) {
+          const sfxEvents = [];
+          if (state.hook.enabled) sfxEvents.push({ sec: hookDurE, type: 'whoosh' });
+          sfxEvents.push({ sec: hookDurE + glideDurE + driveTotalE, type: 'whoosh' });
+          for (let t = hookDurE + glideDurE; t < hookDurE + glideDurE + driveTotalE; t += 0.14) {
+            const rds = t - hookDurE - glideDurE;
+            const res = resolveDriveWithSponsorOrbits(rds);
+            if (res.haltEvent && (!res.haltEvent.effect || res.haltEvent.effect === 'clock_spin')) {
+              sfxEvents.push({ sec: t, type: 'clock_tick' });
+            }
+          }
+          offlineAudioBuf = await soundEngine.renderOfflineAudio({
+            startSec: 0,
+            lenSec: totalSec,
+            profile: 'car',
+            getProfileAtSec: (absSec) => {
+              if (absSec < hookDurE + glideDurE) return 'off';
+              const rds = absSec - hookDurE - glideDurE;
+              if (rds >= driveTotalE) return 'off';
+              const res = resolveDriveWithSponsorOrbits(rds);
+              if (res.haltEvent || res.orbitShop) return 'off';
+              const tf = Math.min(1, res.driveT / Math.max(0.1, state.trip.durationSec));
+              const { distFrac } = mapTimeToDistAndSpeed(state.routeTable, tf);
+              const kmAt = distFrac * state.routeTable.totalKm;
+              const segAt = getActiveStageSegment(kmAt);
+              const sp = resolveStageSoundProfile(segAt);
+              if (sp && sp !== 'auto') return sp;
+              const m = segAt?.mode || state.routeMode;
+              return m === 'train' ? 'train' : m === 'flight' ? 'flight' : m === 'walk' ? 'off' : 'car';
+            },
+            getSpeedAtSec: (absSec) => {
+              if (absSec < hookDurE + glideDurE) return { spd: 0, isStopped: true };
+              const rds = absSec - hookDurE - glideDurE;
+              if (rds >= driveTotalE) return { spd: 0, isStopped: true };
+              const res = resolveDriveWithSponsorOrbits(rds);
+              if (res.haltEvent || res.orbitShop) return { spd: 0, isStopped: true };
+              const tf = Math.min(1, res.driveT / Math.max(0.1, state.trip.durationSec));
+              const { speedFactor } = mapTimeToDistAndSpeed(state.routeTable, tf);
+              return { spd: speedFactor, isStopped: false };
+            },
+            events: sfxEvents
+          });
+          if (offlineAudioBuf) audioCodecOk = true;
+        }
+      } catch (aErr) {
+        console.warn('AudioEncoder fallback to video-only:', aErr);
+        audioCodecOk = false;
+      }
+    }
+
+    const muxerCfg = {
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: outW, height: outH },
+      fastStart: 'in-memory'
+    };
+    if (audioCodecOk) {
+      muxerCfg.audio = { codec: 'aac', numberOfChannels: 2, sampleRate: 48000 };
+    }
+    const muxer = new Mp4Muxer.Muxer(muxerCfg);
     const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (err) => console.error(err) });
+    let audioEnc = null;
+    if (audioCodecOk) {
+      audioEnc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (err) => console.error(err) });
+      audioEnc.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 });
+    }
     const codecs = ['avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.420028'];
     let picked = codecs[0];
     for (const cd of codecs) {
@@ -1997,6 +2087,30 @@ $('btn-export-mp4').addEventListener('click', async () => {
     if (!cancelExportFlag) {
       await enc.flush();
       enc.close();
+      if (audioEnc && offlineAudioBuf) {
+        const ch0 = offlineAudioBuf.getChannelData(0);
+        const ch1 = offlineAudioBuf.numberOfChannels > 1 ? offlineAudioBuf.getChannelData(1) : ch0;
+        const sr = offlineAudioBuf.sampleRate;
+        const chunkFrames = 4096;
+        for (let offIdx = 0; offIdx < ch0.length; offIdx += chunkFrames) {
+          const n = Math.min(chunkFrames, ch0.length - offIdx);
+          const planar = new Float32Array(n * 2);
+          planar.set(ch0.subarray(offIdx, offIdx + n), 0);
+          planar.set(ch1.subarray(offIdx, offIdx + n), n);
+          const ad = new AudioData({
+            format: 'f32-planar',
+            sampleRate: sr,
+            numberOfFrames: n,
+            numberOfChannels: 2,
+            timestamp: Math.round((offIdx / sr) * 1_000_000),
+            data: planar
+          });
+          audioEnc.encode(ad);
+          ad.close();
+        }
+        await audioEnc.flush();
+        audioEnc.close();
+      }
       muxer.finalize();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
@@ -2080,13 +2194,37 @@ $('btn-save-route').addEventListener('click', async () => {
   }
 });
 
-document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('[data-mode]').forEach((x) => x.classList.remove('active'));
-  b.classList.add('active');
-  state.routeMode = b.dataset.mode;
+function resolveStageSoundProfile(seg) {
+  const sm = seg?.soundMode || (seg?.stageKey === 's1' ? state.trip.soundMode : 'auto') || 'auto';
+  if (sm === 'mute') return 'off';
+  if (sm === 'car' || sm === 'train' || sm === 'flight') return sm;
+  return 'auto';
+}
+
+$('sel-s1-mode')?.addEventListener('change', (e) => {
+  state.routeMode = e.target.value || 'road';
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
+  syncStage1Accordion();
+  markDirty();
   rebuildRoute();
-}));
+});
+$('sel-s1-sound')?.addEventListener('change', (e) => {
+  state.trip.soundMode = e.target.value || 'auto';
+  if (state.legSegments?.[0]) state.legSegments[0].soundMode = state.trip.soundMode;
+  markDirty();
+});
+$('btn-s1-glb-rot')?.addEventListener('click', () => {
+  state.vehicle.rotOffset = (Number(state.vehicle.rotOffset) || 0) + Math.PI / 2;
+  if (state.legSegments?.[0]) state.legSegments[0].rotOffset = state.vehicle.rotOffset;
+  if ($('inp-glb-rot')) $('inp-glb-rot').value = String(Math.round((state.vehicle.rotOffset * 180) / Math.PI) % 360);
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+  toast('↻ Stage 1 3D .GLB rotated 90°');
+});
+$('chk-outro-km')?.addEventListener('change', (e) => { state.outro.showKm = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-outro-time')?.addEventListener('change', (e) => { state.outro.showTime = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-outro-cost')?.addEventListener('change', (e) => { state.outro.showCost = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-outro-custom')?.addEventListener('input', (e) => { state.outro.customSummary = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-train-coaches')?.addEventListener('input', (e) => { state.trainCoaches = Number(e.target.value) || 5; $('val-train-coaches').textContent = String(state.trainCoaches); renderFrame(curSec, true, 0.033); });
 
 $('btn-pick-start').addEventListener('click', () => enterPickMode('start'));
@@ -2649,8 +2787,18 @@ function renderLegsList() {
         </div>
         <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
         <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
+        <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">🔊 Sound
+          <select data-k="soundMode" style="width:100%;margin-top:2px;">
+            <option value="auto" ${(!lg.soundMode || lg.soundMode === 'auto') ? 'selected' : ''}>Auto</option>
+            <option value="car" ${lg.soundMode === 'car' ? 'selected' : ''}>🚗 Car</option>
+            <option value="train" ${lg.soundMode === 'train' ? 'selected' : ''}>🚆 Train</option>
+            <option value="flight" ${lg.soundMode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
+            <option value="mute" ${lg.soundMode === 'mute' ? 'selected' : ''}>🔇 Mute</option>
+          </select>
+        </label>
         <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
           <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span>${glbEngine.hasStageGlb(lg.id) ? glbEngine.getStageGlbName(lg.id).slice(0, 18) : 'Custom 3D .GLB'}</span> <input type="file" accept=".glb,.gltf" class="hidden" data-act="leg-glb" /></label>
+          <button type="button" class="btn-xs" data-act="leg-glb-rot" title="Rotate Stage .GLB 90°">↻ 90°</button>
           <button type="button" class="btn-xs btn-danger ${glbEngine.hasStageGlb(lg.id) ? '' : 'hidden'}" data-act="leg-glb-clear" title="Remove Stage .GLB">✕</button>
         </div>
         <button type="button" class="btn-primary" data-act="apply" style="width:100%;margin-top:8px;padding:7px 10px;font-size:12px;">✓ Apply & Update Route</button>
@@ -2687,6 +2835,13 @@ function renderLegsList() {
         renderFrame(curSec, true, 0.033);
         toast(`✓ Stage ${stageNum} 3D .GLB loaded: ${name}`);
       });
+    });
+    wrap.querySelector('[data-act="leg-glb-rot"]')?.addEventListener('click', () => {
+      lg.rotOffset = (Number.isFinite(lg.rotOffset) ? lg.rotOffset : (state.vehicle.rotOffset || 0)) + Math.PI / 2;
+      if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].rotOffset = lg.rotOffset;
+      markDirty();
+      renderFrame(curSec, true, 0.033);
+      toast(`↻ Stage ${stageNum} 3D .GLB rotated 90°`);
     });
     wrap.querySelector('[data-act="leg-glb-clear"]')?.addEventListener('click', () => {
       glbEngine.clearStageGlb(lg.id);
@@ -2741,6 +2896,7 @@ function renderLegsList() {
           refreshAllStageTimeInputs();
         } else {
           lg[k] = e.target.value;
+          if (k === 'soundMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].soundMode = lg[k];
           if (k === 'name') {
             const headSpan = wrap.querySelector('[data-act="acc"] > span:first-child');
             if (headSpan) headSpan.textContent = `${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}`;
