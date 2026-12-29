@@ -1299,7 +1299,16 @@ $('btn-ai-stops').addEventListener('click', async () => {
     if (d.ok && Array.isArray(d.stops)) {
       d.stops.forEach((s, i) => {
         const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, s.lat, s.lng) : 0;
-        state.stops.push({ id: `ai_${Date.now()}_${i}`, ...s, km, enabled: true, color: i % 2 === 0 ? 'green' : 'yellow' });
+        const snapped = state.routeTable ? sampleAtKm(state.routeTable, km) : null;
+        state.stops.push({
+          id: `ai_${Date.now()}_${i}`,
+          ...s,
+          lat: snapped ? snapped.lat : Number(s.lat),
+          lng: snapped ? snapped.lng : Number(s.lng),
+          km,
+          enabled: true,
+          color: i % 2 === 0 ? 'green' : 'yellow'
+        });
       });
       renderStopsList(); renderFrame(curSec, true, 0.033); toast(`✨ ${d.stops.length} stops added!`);
     } else toast(d.error || 'AI stops unavailable');
@@ -1560,30 +1569,32 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         });
       }
     } else if (oStyle === 'pop_zoom_neon') {
-      // Pattern 1 (Default): 0.95s Final Destination Pop-Zoom + Confetti -> Smooth Zoom-Out to Full Overview!
-      if (outroElapsed < 0.95) {
-        const u = easeOutBack(Math.min(1, outroElapsed / 0.55));
+      // Pattern 1 (Default): 0.0-0.6s Smooth Hold + Confetti -> 0.6-2.2s Butter-Smooth Zoom-Out & Pitch-Flatten (0°)!
+      const peakZ = Math.min(17.2, smoothZoom + 0.55);
+      const peakPitch = Math.min(58, smoothTilt + 3);
+      if (outroElapsed < 0.6) {
+        const u = easeInOutCubic(Math.min(1, outroElapsed / 0.6));
         activeBearing = smoothBearing;
         map.jumpTo({
           center: [finalEnd.lng, finalEnd.lat],
-          zoom: Math.min(17.2, smoothZoom + u * 1.15),
-          pitch: Math.min(58, smoothTilt + u * 5),
+          zoom: smoothZoom + (peakZ - smoothZoom) * u,
+          pitch: smoothTilt + (peakPitch - smoothTilt) * u,
           bearing: activeBearing,
-          padding: { top: Math.round(shiftDownPx * 0.8), bottom: 0, left: 0, right: 0 }
+          padding: { top: Math.round(shiftDownPx * (2 - 1.2 * u)), bottom: 0, left: 0, right: 0 }
         });
       } else {
-        const endK = easeInOutCubic(Math.min(1, (outroElapsed - 0.95) / 0.85));
+        const endK = easeInOutCubic(Math.min(1, (outroElapsed - 0.6) / 1.6));
         activeBearing = lerpAngle(smoothBearing, 0, endK);
         map.jumpTo({
           center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
-          zoom: Math.min(17.2, smoothZoom + 1.15) + (fitZ - Math.min(17.2, smoothZoom + 1.15)) * endK,
-          pitch: Math.min(58, smoothTilt + 5) * (1 - endK),
+          zoom: peakZ + (fitZ - peakZ) * endK,
+          pitch: peakPitch * (1 - endK),
           bearing: activeBearing,
           padding: { top: Math.round(shiftDownPx * 0.8 * (1 - endK)), bottom: 0, left: 0, right: 0 }
         });
       }
     } else {
-      const endK = easeInOutCubic(Math.min(1, outroElapsed / 1.15));
+      const endK = outroElapsed < 0.6 ? 0 : easeInOutCubic(Math.min(1, (outroElapsed - 0.6) / 1.6));
       activeBearing = lerpAngle(smoothBearing, 0, endK);
       map.jumpTo({
         center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
@@ -1667,7 +1678,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       wheelSteer = wheelSteer * 0.7 + diff * 0.3;
-      smoothAngle += diff * (1 - Math.exp(-7.5 * dtHint));
+      smoothAngle += diff * (1 - Math.exp(-4.2 * dtHint));
     }
   }
 
@@ -1713,9 +1724,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const curMode = haltEvent
     ? (haltEvent.prog < 0.5 ? (haltEvent.prevMode || state.routeMode) : (haltEvent.nextMode || state.routeMode))
     : (activeLegMetrics.activeMode || state.routeMode);
-  if (isEnd && state.outro?.showNeon !== false && outroElapsed >= 0.75) {
+  if (isEnd && state.outro?.showNeon !== false && outroElapsed >= 0.6) {
     setTrackModeVisibility('none');
-    const revTraceProg = easeInOutCubic(Math.min(1, (outroElapsed - 0.75) / 1.1));
+    const revTraceProg = easeInOutCubic(Math.min(1, (outroElapsed - 0.6) / 1.4));
     const revCoords = [...state.routeTable.coords].reverse();
     drawNeonLaser(ctx, map, revCoords, revTraceProg, neonCol, w, h);
   } else if (curMode === 'road') {
@@ -3624,17 +3635,21 @@ $('btn-ai-trip-go')?.addEventListener('click', async () => {
 
     state.stops = rawStops
       .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
-      .map((s, i) => ({
-        id: `st_ai_${Date.now()}_${i}`,
-        name: s.name || `Stop ${i + 1}`,
-        lat: Number(s.lat),
-        lng: Number(s.lng),
-        km: state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0,
-        enabled: true,
-        color: i % 2 === 0 ? 'green' : 'yellow',
-        fx: ['confetti', 'balloons', 'sparkles', 'none'].includes(s.fx) ? s.fx : 'confetti',
-        fxIntensity: 'med'
-      }));
+      .map((s, i) => {
+        const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0;
+        const snapped = state.routeTable ? sampleAtKm(state.routeTable, km) : null;
+        return {
+          id: `st_ai_${Date.now()}_${i}`,
+          name: s.name || `Stop ${i + 1}`,
+          lat: snapped ? snapped.lat : Number(s.lat),
+          lng: snapped ? snapped.lng : Number(s.lng),
+          km,
+          enabled: true,
+          color: i % 2 === 0 ? 'green' : 'yellow',
+          fx: ['confetti', 'balloons', 'sparkles', 'none'].includes(s.fx) ? s.fx : 'confetti',
+          fxIntensity: 'med'
+        };
+      });
 
     state.shops = (plan.shops || [])
       .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))

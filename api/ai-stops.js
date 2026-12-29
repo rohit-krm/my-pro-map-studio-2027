@@ -25,7 +25,7 @@ export default async function handler(req, res) {
     : `List 3 to 6 real major intermediate cities/landmarks along the route from "${startName}" to "${endName}"${query ? ` matching: ${query}` : ''}. Return ONLY a JSON array of objects: [{"name":"Place Name","lat":25.32,"lng":82.98}]. No markdown, no extra text.`;
 
   try {
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const r = await fetch(url, {
       method: 'POST',
