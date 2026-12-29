@@ -1853,7 +1853,14 @@ $('btn-save-route').addEventListener('click', async () => {
   if (state.supabaseReady) {
     const r = await fetch('/api/routes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ channel: 'jaunpur', name, summary_meta: { cost: state.trip.cost }, payload }) });
     const d = await r.json();
-    if (d.ok) { toast('☁ Saved to Supabase!'); refreshSavedRoutes(); }
+    if (r.ok && d.ok) {
+      toast('☁ Saved to Supabase!');
+      refreshSavedRoutes();
+    } else {
+      const errMsg = d?.error || `HTTP ${r.status} Supabase save failed`;
+      if ($('lbl-autosave')) $('lbl-autosave').title = errMsg;
+      toast(`Supabase Error: ${errMsg}`, 5000);
+    }
   } else {
     const c = (await vaultGet('jaunpur_local_routes')) || [];
     c.unshift({ id: `loc_${Date.now()}`, name, payload });
@@ -2356,6 +2363,7 @@ function renderLegsList() {
           </div>
         </div>
         <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Stage ${stageNum} End Name..." style="margin-top:4px" />
+        <input type="text" data-act="legcoords" value="${Number(lg.lat).toFixed(5)}, ${Number(lg.lng).toFixed(5)}" placeholder="End Lat, Lng (e.g. 25.70, 82.50)" style="margin-top:4px;font-size:11px;" />
         <div class="row" style="margin-top:4px;gap:4px">
           <select data-k="mode" style="flex:1">
             <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Road</option>
@@ -2376,6 +2384,13 @@ function renderLegsList() {
       renderLegsList();
     });
     wrap.querySelector('[data-act="pin"]').addEventListener('click', () => { pickLegIndex = idx; enterPickMode('leg'); });
+    wrap.querySelector('[data-act="legcoords"]')?.addEventListener('change', (e) => {
+      const parsed = parseGoogleCoords(e.target.value);
+      if (parsed) {
+        lg.lat = parsed.lat; lg.lng = parsed.lng;
+        markDirty(); rebuildRoute(); toast(`✓ Stage ${stageNum} coords updated!`);
+      }
+    });
     wrap.querySelector('[data-act="del"]').addEventListener('click', () => {
       state.legs.splice(idx, 1);
       openStageIdx = 0;
@@ -2408,8 +2423,25 @@ function renderLegsList() {
 }
 
 $('btn-add-leg')?.addEventListener('click', () => {
-  pickLegIndex = -1;
-  enterPickMode('leg');
+  const prev = state.legs.length > 0 ? state.legs[state.legs.length - 1] : state.end;
+  const stageNum = state.legs.length + 2;
+  state.legs.push({
+    id: `leg_${Date.now()}`,
+    name: `Stage ${stageNum} Destination`,
+    lat: Number((prev.lat + 0.04).toFixed(5)),
+    lng: Number((prev.lng + 0.04).toFixed(5)),
+    mode: 'road',
+    cost: 100,
+    haltMins: 0,
+    haltEffect: 'clock_spin',
+    durSec: 12,
+    pinSize: 1.2
+  });
+  openStageIdx = state.legs.length; // Auto-collapse previous stages & open the new Stage card!
+  markDirty();
+  renderLegsList();
+  rebuildRoute();
+  toast(`✓ Stage ${stageNum} added — set End Location or click 📌 Map!`);
 });
 
 $('inp-start-time')?.addEventListener('input', (e) => {
@@ -2717,16 +2749,22 @@ async function autoSaveCurrentJourney() {
       body: JSON.stringify({ id: state.journeyId, channel: 'jaunpur', name, summary_meta, payload })
     });
     const d = await r.json();
-    if (d.ok && d.route?.id) {
+    if (r.ok && d.ok && d.route?.id) {
       state.journeyId = d.route.id;
       isDirty = false;
       setAutosavePill('☁️ Auto-Saved', false);
+      if ($('lbl-autosave')) $('lbl-autosave').title = 'Synced with Supabase';
     } else {
+      const errMsg = d?.error || `HTTP ${r.status} Supabase save failed`;
       setAutosavePill('⚠️ Local Only', false);
-      if ($('lbl-autosave')) $('lbl-autosave').title = d.error || 'Supabase table error';
+      if ($('lbl-autosave')) $('lbl-autosave').title = errMsg;
+      toast(`Supabase Error: ${errMsg}`, 5000);
     }
-  } catch {
+  } catch (err) {
+    const errMsg = err?.message || 'Network / Supabase error';
     setAutosavePill('⚠️ Offline', false);
+    if ($('lbl-autosave')) $('lbl-autosave').title = errMsg;
+    toast(`Supabase Error: ${errMsg}`, 5000);
   }
 }
 
