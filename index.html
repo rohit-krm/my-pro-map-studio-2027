@@ -227,6 +227,18 @@
               <span>✨ Flight Neon Color</span>
               <input id="inp-s1-flightcol" type="color" value="#00f0ff" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
             </label>
+            <div id="wrap-s1-pattern" class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
+              <label style="flex:1;font-size:10px;color:#94a3b8;">Pattern
+                <select id="sel-s1-pattern" style="width:100%;margin-top:2px;">
+                  <option value="road-highway-dark">Dark Highway</option>
+                </select>
+              </label>
+              <label id="wrap-s1-lights" class="row-between" style="width:94px;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
+                <span>💡 Lights</span>
+                <input id="chk-s1-lights" type="checkbox" />
+              </label>
+            </div>
+            <label id="wrap-s1-convoy" class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong id="val-s1-convoy">1</strong><input id="inp-s1-convoy" type="range" min="1" max="7" step="1" value="1" /></label>
             <div class="row" style="margin-top:6px;gap:6px;">
               <label style="flex:1;font-size:10px;color:#94a3b8;">Real Time (m)
                 <input id="inp-time-label" type="number" min="1" step="1" placeholder="75" style="width:100%;margin-top:2px;" />
@@ -251,6 +263,7 @@
                 <select id="sel-s1-cammode" style="width:100%;margin-top:2px;">
                   <option value="smooth_follow">🎥 Follow (Drone)</option>
                   <option value="steady_north">🧭 North-Up 3D</option>
+                  <option value="orbit_360">🔄 Orbit 360°</option>
                 </select>
               </label>
               <label class="row-between" style="flex:1;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">

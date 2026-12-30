@@ -260,7 +260,7 @@ function createDefault3DSUV() {
     root.add(tl);
   });
 
-  return { root, wheels, lights: { headlights, taillights } };
+  return { root, wheels, bodyMat, lights: { headlights, taillights } };
 }
 
 
@@ -317,7 +317,7 @@ function createProceduralSedan() {
     tl.position.set(lx, 0.39, 1.09); root.add(tl);
   });
 
-  return { root, wheels, rotors: [], tailRotors: [], strobes: [], lights: { headlights, taillights } };
+  return { root, wheels, bodyMat, rotors: [], tailRotors: [], strobes: [], lights: { headlights, taillights } };
 }
 
 function createProceduralAuto() {
@@ -927,10 +927,14 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return entry;
   }
 
-  function renderProceduralVehicleSnapshot({ kind = 'suv', angRad = 0, sec = 0, tiltDeg = 50, spdFactor = 1, isStopped = false, isNight = false, braking = false, altFrac = 0.5 }) {
+  function renderProceduralVehicleSnapshot({ kind = 'suv', angRad = 0, sec = 0, tiltDeg = 50, spdFactor = 1, isStopped = false, isNight = false, braking = false, altFrac = 0.5, bodyTint = null }) {
     const entry = getProceduralEntry(kind);
     const { studio, obj, wrapper } = entry;
     wrapper.rotation.set(0, -angRad, 0);
+    if (obj.bodyMat) {
+      if (bodyTint) obj.bodyMat.color.set(bodyTint);
+      else obj.bodyMat.color.setHex(kind === 'sedan' ? 0x38bdf8 : 0xf8fafc);
+    }
     applyAutoLights(obj.lights, Boolean(isNight), Boolean(braking));
 
     const dt = Math.min(0.1, Math.max(0, (sec || 0) - entry.prevSec));
