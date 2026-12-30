@@ -582,6 +582,7 @@ function applyUserPermissions(user) {
     $('drawer-user-info').textContent = user ? `${user.full_name || user.email} (${user.role})` : 'Creator';
   }
   $('btn-drawer-admin-users')?.classList.toggle('hidden', !isAdmin);
+  $('btn-drawer-assets')?.classList.toggle('hidden', !isAdmin);
 }
 
 // ==============================================================================
@@ -689,6 +690,288 @@ $('btn-drawer-admin-users')?.addEventListener('click', () => {
 $('btn-drawer-logout')?.addEventListener('click', () => {
   closeNavDrawer();
   performLogout();
+});
+
+// ==============================================================================
+// SPRINT B: IN-APP SUPABASE ASSETS & ROAD PATTERN MANAGER
+// ==============================================================================
+window.STUDIO_ASSETS = [];
+let adminAssetsList = [];
+let activeAssetFilter = 'all';
+
+async function loadStudioAssets() {
+  try {
+    const r = await fetch('/api/assets', { credentials: 'include' });
+    const d = await r.json();
+    if (r.ok && d.ok && Array.isArray(d.assets)) {
+      window.STUDIO_ASSETS = d.assets;
+      // Refresh Stage 1 & Stage 2+ headers & train variant dropdowns live
+      syncStage1Accordion();
+      if (state.routeMode === 'train') {
+        state.trip.variant = populateVariantSelect($('sel-s1-variant'), 'train', state.trip.variant) || getDefaultVariant('train');
+      }
+      if (typeof renderLegsList === 'function') renderLegsList();
+    }
+  } catch {}
+}
+
+function getHeaderModeIconHtml(mode = 'road') {
+  const fallbacks = { road: 'directions_car', train: 'train', flight: 'flight', walk: 'directions_walk', baraat: 'celebration' };
+  const active = (window.STUDIO_ASSETS || []).find(
+    (a) => a.is_active !== false && a.placement === 'header' && a.mode === mode && a.asset_type === 'material_icon' && a.icon_value
+  );
+  const ico = active?.icon_value || fallbacks[mode] || 'directions_car';
+  return `<span class="ms-ico stage-hdr-ico">${ico}</span>`;
+}
+
+function getTrainDbAssetBySlug(slug) {
+  if (!slug) return null;
+  return (window.STUDIO_ASSETS || []).find(
+    (a) => a.is_active !== false && a.placement === 'on_road' && a.mode === 'train' && a.slug === slug
+  ) || null;
+}
+
+function setAssetsModalTab(tab = 'list') {
+  const isAdd = tab === 'add';
+  $('tab-assets-list')?.classList.toggle('active', !isAdd);
+  $('tab-assets-add')?.classList.toggle('active', isAdd);
+  $('pane-assets-list')?.classList.toggle('hidden', isAdd);
+  $('pane-assets-add')?.classList.toggle('hidden', !isAdd);
+}
+
+function syncAssetAddFields() {
+  const mode = $('ast-mode')?.value || 'road';
+  const typ = $('ast-type')?.value || 'glb';
+  $('wrap-ast-coaches')?.classList.toggle('hidden', mode !== 'train');
+  $('wrap-ast-file')?.classList.toggle('hidden', !['glb', 'png', 'svg'].includes(typ));
+  $('wrap-ast-icon')?.classList.toggle('hidden', typ !== 'material_icon');
+  $('wrap-ast-json')?.classList.toggle('hidden', typ !== 'pattern_json');
+}
+
+function renderAdminAssetsList() {
+  const body = $('assets-list-body');
+  if (!body) return;
+  const rows = (adminAssetsList || []).filter((a) => activeAssetFilter === 'all' || a.placement === activeAssetFilter);
+  if (!rows.length) {
+    body.innerHTML = '<div class="hint" style="padding:18px;text-align:center;">No assets in this category yet.</div>';
+    return;
+  }
+  body.innerHTML = '';
+  rows.forEach((a) => {
+    const row = document.createElement('div');
+    row.className = 'asset-row';
+    let thumbHtml = '<span class="ms-ico">deployed_code</span>';
+    if (a.asset_type === 'material_icon' && a.icon_value) {
+      thumbHtml = `<span class="ms-ico" style="font-size:22px;">${a.icon_value}</span>`;
+    } else if ((a.asset_type === 'png' || a.asset_type === 'svg') && a.file_url) {
+      thumbHtml = `<img src="${a.file_url}" alt="${a.name || ''}" />`;
+    } else if (a.asset_type === 'pattern_json') {
+      thumbHtml = '<span class="ms-ico">data_object</span>';
+    }
+    row.innerHTML = `
+      <div class="asset-thumb">${thumbHtml}</div>
+      <div class="asset-info">
+        <div class="asset-name">${a.name || a.slug}</div>
+        <div class="asset-badges">
+          <span class="ast-badge ast-badge-accent">${a.placement}</span>
+          <span class="ast-badge">${a.mode}</span>
+          <span class="ast-badge">${a.asset_type}</span>
+          ${a.coach_count ? `<span class="ast-badge ast-badge-accent">${a.coach_count} Coaches</span>` : ''}
+        </div>
+      </div>
+      <label class="ast-switch" title="Toggle Active">
+        <input type="checkbox" data-act="toggle" ${a.is_active !== false ? 'checked' : ''} />
+        <span class="ast-slider"></span>
+      </label>
+      <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete Asset"><span class="ms-ico">delete</span></button>
+    `;
+
+    row.querySelector('[data-act="toggle"]')?.addEventListener('change', async (e) => {
+      const nextActive = Boolean(e.target.checked);
+      e.target.disabled = true;
+      try {
+        const pr = await fetch('/api/assets', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ id: a.id, is_active: nextActive })
+        });
+        const pd = await pr.json();
+        if (!pr.ok || !pd.ok) {
+          e.target.checked = !nextActive;
+          toast(pd.error || 'Update failed', 4000);
+          return;
+        }
+        a.is_active = nextActive;
+        await loadStudioAssets();
+        toast(`${a.name} ${nextActive ? 'enabled' : 'disabled'}`);
+      } catch (err) {
+        e.target.checked = !nextActive;
+        toast(err?.message || 'Network error', 4000);
+      } finally {
+        e.target.disabled = false;
+      }
+    });
+
+    row.querySelector('[data-act="del"]')?.addEventListener('click', async () => {
+      if (!window.confirm(`Delete asset "${a.name || a.slug}" permanently?`)) return;
+      try {
+        const dr = await fetch(`/api/assets?id=${encodeURIComponent(a.id)}`, { method: 'DELETE', credentials: 'include' });
+        const dd = await dr.json();
+        if (!dr.ok || !dd.ok) { toast(dd.error || 'Delete failed', 4000); return; }
+        toast(`🗑 Deleted "${a.name}"`);
+        await fetchAdminAssets();
+        await loadStudioAssets();
+      } catch (err) {
+        toast(err?.message || 'Delete error', 4000);
+      }
+    });
+
+    body.appendChild(row);
+  });
+}
+
+async function fetchAdminAssets() {
+  const body = $('assets-list-body');
+  if (body) body.innerHTML = '<div class="hint" style="padding:18px;text-align:center;">⏳ Loading assets...</div>';
+  try {
+    const r = await fetch('/api/assets?all=1', { credentials: 'include' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      if (body) body.innerHTML = `<div class="auth-err" style="margin:8px;">${d.error || 'Failed to load assets'}</div>`;
+      return;
+    }
+    adminAssetsList = d.assets || [];
+    renderAdminAssetsList();
+  } catch (err) {
+    if (body) body.innerHTML = `<div class="auth-err" style="margin:8px;">${err?.message || 'Network error'}</div>`;
+  }
+}
+
+function openAssetsModal() {
+  $('assets-modal')?.classList.remove('hidden');
+  setAssetsModalTab('list');
+  syncAssetAddFields();
+  fetchAdminAssets();
+}
+
+function closeAssetsModal() {
+  $('assets-modal')?.classList.add('hidden');
+}
+
+$('btn-drawer-assets')?.addEventListener('click', () => {
+  closeNavDrawer();
+  openAssetsModal();
+});
+$('btn-assets-close')?.addEventListener('click', closeAssetsModal);
+$('btn-assets-refresh')?.addEventListener('click', fetchAdminAssets);
+$('assets-modal')?.addEventListener('click', (e) => { if (e.target === $('assets-modal')) closeAssetsModal(); });
+$('tab-assets-list')?.addEventListener('click', () => setAssetsModalTab('list'));
+$('tab-assets-add')?.addEventListener('click', () => { setAssetsModalTab('add'); syncAssetAddFields(); });
+
+document.querySelectorAll('.af-pill[data-af]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.af-pill[data-af]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeAssetFilter = btn.dataset.af || 'all';
+    renderAdminAssetsList();
+  });
+});
+
+let astSlugEdited = false;
+$('ast-name')?.addEventListener('input', (e) => {
+  if (!astSlugEdited && $('ast-slug')) {
+    $('ast-slug').value = e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+  }
+});
+$('ast-slug')?.addEventListener('input', () => { astSlugEdited = Boolean($('ast-slug')?.value.trim()); });
+$('ast-mode')?.addEventListener('change', syncAssetAddFields);
+$('ast-type')?.addEventListener('change', syncAssetAddFields);
+$('ast-icon-val')?.addEventListener('input', (e) => {
+  if ($('ast-icon-preview')) $('ast-icon-preview').textContent = e.target.value.trim() || 'help';
+});
+
+$('asset-add-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const saveBtn = $('btn-asset-save');
+  const statusEl = $('ast-upload-status');
+  const name = $('ast-name')?.value.trim() || '';
+  const slug = $('ast-slug')?.value.trim() || '';
+  const placement = $('ast-placement')?.value || 'on_road';
+  const mode = $('ast-mode')?.value || 'road';
+  const asset_type = $('ast-type')?.value || 'glb';
+  const coach_count = mode === 'train' ? ($('ast-coaches')?.value || null) : null;
+
+  if (!name) { toast('Asset name required'); return; }
+
+  let file_url = null;
+  let icon_value = null;
+  let config = {};
+
+  if (asset_type === 'material_icon') {
+    icon_value = $('ast-icon-val')?.value.trim() || '';
+    if (!icon_value) { toast('Material Icon name required'); return; }
+  } else if (asset_type === 'pattern_json') {
+    const rawJson = $('ast-json-val')?.value.trim() || '{}';
+    try {
+      config = JSON.parse(rawJson);
+      if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Must be JSON object');
+    } catch (err) {
+      toast(`Invalid Pattern JSON: ${err.message}`, 4000);
+      return;
+    }
+  }
+
+  saveBtn.disabled = true;
+  saveBtn.textContent = '⏳ Saving...';
+  try {
+    // Direct Signed Upload to Supabase Storage for glb/png/svg (bypasses Vercel 4.5MB limit!)
+    if (['glb', 'png', 'svg'].includes(asset_type)) {
+      const f = $('ast-file')?.files?.[0];
+      if (f) {
+        if (statusEl) { statusEl.textContent = `⏳ Signing upload for ${f.name}...`; statusEl.classList.remove('hidden'); }
+        const sRes = await fetch('/api/assets', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ action: 'sign-upload', filename: f.name, contentType: f.type || 'application/octet-stream', folder: `${placement}-${mode}` })
+        });
+        const sData = await sRes.json();
+        if (!sRes.ok || !sData.ok || !sData.signedUrl) {
+          throw new Error(sData.error || 'Could not sign upload URL');
+        }
+        if (statusEl) statusEl.textContent = `⬆️ Uploading ${(f.size / (1024 * 1024)).toFixed(2)} MB directly to storage...`;
+        const putRes = await fetch(sData.signedUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': f.type || 'application/octet-stream', 'x-upsert': 'true' },
+          body: f
+        });
+        if (!putRes.ok) {
+          throw new Error(`Storage upload failed (HTTP ${putRes.status})`);
+        }
+        file_url = sData.publicUrl;
+      }
+    }
+
+    if (statusEl) { statusEl.textContent = '💾 Saving asset record...'; statusEl.classList.remove('hidden'); }
+    const cRes = await fetch('/api/assets', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+      body: JSON.stringify({ action: 'create', name, slug, placement, mode, asset_type, coach_count, file_url, icon_value, config })
+    });
+    const cData = await cRes.json();
+    if (!cRes.ok || !cData.ok) {
+      throw new Error(cData.error || 'Failed to save asset');
+    }
+
+    $('asset-add-form')?.reset();
+    astSlugEdited = false;
+    statusEl?.classList.add('hidden');
+    toast(`✓ Asset "${name}" saved!`);
+    await fetchAdminAssets();
+    await loadStudioAssets();
+    setAssetsModalTab('list');
+  } catch (err) {
+    toast(`Asset Error: ${err?.message || 'Save failed'}`, 5000);
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save Asset';
+  }
 });
 $('btn-mob-edit')?.addEventListener('click', () => setMobileStudioMode('edit'));
 $('btn-mob-preview')?.addEventListener('click', () => setMobileStudioMode('preview'));
@@ -917,6 +1200,7 @@ async function bootStudio() {
   $('studio-view').classList.remove('hidden');
   $('lbl-cloud-status').textContent = state.supabaseReady ? '☁ Supabase Connected' : '💾 Local Mode';
 
+  await loadStudioAssets();
   await restoreSavedVehicle();
   syncInputs();
   renderStopsList();
@@ -2448,8 +2732,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       ctx.drawImage(state.vehicle.customImg, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
       ctx.restore();
     } else if (curMode === 'train') {
-      const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
-      const trainVar = activeSegNow?.variant || getDefaultVariant('train');
+      const rawTrainVar = activeSegNow?.variant || getDefaultVariant('train');
+      const dbTrainAsset = getTrainDbAssetBySlug(rawTrainVar);
+      const coaches = Math.max(2, Math.min(12, Number(dbTrainAsset?.coach_count) || state.trainCoaches || 5));
+      const trainVar = ['express', 'vande_bharat', 'metro'].includes(rawTrainVar)
+        ? rawTrainVar
+        : (/vande/i.test(rawTrainVar) ? 'vande_bharat' : /metro/i.test(rawTrainVar) ? 'metro' : 'express');
       const metersPerPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
       const coachDrawSz = Math.round(drawSize * 0.92);
       // Exact arc-length spacing (>= 1.22x visual 3D coach length) with screen-pixel gap guarantee on curves!
@@ -2966,11 +3254,19 @@ $('btn-exp-start')?.addEventListener('click', async () => {
 
 function getVariantOptionsForMode(mode = 'road') {
   if (mode === 'train') {
-    return [
-      { v: 'express', l: '🚆 Express (Blue/Red)' },
-      { v: 'vande_bharat', l: '🚄 Vande Bharat' },
-      { v: 'metro', l: '🚇 Metro' }
+    const dbTrains = (window.STUDIO_ASSETS || [])
+      .filter((a) => a.is_active !== false && a.placement === 'on_road' && a.mode === 'train')
+      .map((a) => ({
+        v: a.slug,
+        l: `${a.name}${a.coach_count ? ` (${a.coach_count}C)` : ''}`
+      }));
+    const defaults = [
+      { v: 'express', l: 'Express (Blue/Red)' },
+      { v: 'vande_bharat', l: 'Vande Bharat' },
+      { v: 'metro', l: 'Metro' }
     ];
+    const seen = new Set(dbTrains.map((x) => x.v));
+    return [...dbTrains, ...defaults.filter((d) => !seen.has(d.v))];
   }
   if (mode === 'flight') {
     return [
@@ -3586,9 +3882,8 @@ function syncStage1Accordion() {
   if (grp1) { grp1.className = `stage-group mode-${state.routeMode || 'road'}`; }
   body.classList.toggle('collapsed', !isOpen);
   const titleEl = $('stage1-acc-title'), metaEl = $('stage1-acc-meta');
-  const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
   const rg0 = getStageVideoTimeRanges()[0] || { startSec: 0, endSec: state.trip.durationSec, durSec: state.trip.durationSec };
-  if (titleEl) titleEl.textContent = `${isOpen ? '▾' : '▸'} Stage 1: ${icons[state.routeMode] || '🚗'} ${state.start.name} → ${state.end.name}`;
+  if (titleEl) titleEl.innerHTML = `${isOpen ? '▾' : '▸'} Stage 1: ${getHeaderModeIconHtml(state.routeMode || 'road')} ${state.start.name} → ${state.end.name}`;
   if (metaEl) metaEl.textContent = `${fmtMinSec(rg0.startSec)}–${fmtMinSec(rg0.endSec)} • ${rg0.durSec}s`;
 }
 
@@ -3637,7 +3932,7 @@ function renderLegsList() {
         </select>
       </div>
       <div class="acc-head stage-col-${(idx + 1) % 4} ${isOpen ? 'open' : ''}" data-act="acc">
-        <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}</span>
+        <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${getHeaderModeIconHtml(lg.mode || 'road')} ${lg.name || 'Next Stop'}</span>
         <span class="acc-meta">${(() => { const rg = getStageVideoTimeRanges()[idx + 1]; return rg ? `${fmtMinSec(rg.startSec)}–${fmtMinSec(rg.endSec)} • ${rg.durSec}s` : `${Math.round(lg.durSec || 12)}s`; })()}</span>
       </div>
       <div class="stop-card acc-body ${isOpen ? '' : 'collapsed'}">
@@ -3839,7 +4134,7 @@ function renderLegsList() {
           }
           if (k === 'name') {
             const headSpan = wrap.querySelector('[data-act="acc"] > span:first-child');
-            if (headSpan) headSpan.textContent = `${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}`;
+            if (headSpan) headSpan.innerHTML = `${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${getHeaderModeIconHtml(lg.mode || 'road')} ${lg.name || 'Next Stop'}`;
             syncAutoHudTitle();
           }
         }

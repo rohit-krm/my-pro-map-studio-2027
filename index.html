@@ -650,6 +650,7 @@
           <button id="btn-export-json" type="button" class="drawer-item"><span class="ms-ico">download</span> Export Journey JSON</button>
           <label class="drawer-item" style="cursor:pointer;margin:0;"><span class="ms-ico">upload_file</span> Import Journey JSON<input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" /></label>
           <button id="btn-drawer-admin-users" type="button" class="drawer-item hidden"><span class="ms-ico">manage_accounts</span> User Approvals (Admin)</button>
+          <button id="btn-drawer-assets" type="button" class="drawer-item hidden"><span class="ms-ico">category</span> Assets</button>
         </div>
       </div>
       <div class="drawer-foot">
@@ -732,6 +733,105 @@
           <button id="btn-exp-start" type="button" class="btn-primary" style="flex:1;padding:9px 12px;font-size:13px;">⬇ Start Export</button>
           <button id="btn-exp-cancel" type="button" class="btn-secondary" style="width:auto;padding:9px 14px;font-size:12px;">Cancel</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ADMIN ASSETS & ROAD PATTERN MANAGER MODAL -->
+  <div id="assets-modal" class="modal-backdrop hidden">
+    <div class="modal-card assets-modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="ms-ico" style="color:#38bdf8;">category</span>
+          <h3 style="margin:0;font-size:15px;color:#f8fafc;">Assets &amp; Patterns</h3>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btn-assets-refresh" type="button" class="btn-xs" title="Refresh Assets">↻</button>
+          <button id="btn-assets-close" type="button" class="btn-xs">✕</button>
+        </div>
+      </div>
+      <div class="assets-tabs">
+        <button id="tab-assets-list" type="button" class="assets-tab active">List</button>
+        <button id="tab-assets-add" type="button" class="assets-tab">+ Add</button>
+      </div>
+      <div id="pane-assets-list" class="assets-pane">
+        <div class="assets-filters">
+          <button type="button" class="af-pill active" data-af="all">All</button>
+          <button type="button" class="af-pill" data-af="header">Header</button>
+          <button type="button" class="af-pill" data-af="on_road">Road</button>
+          <button type="button" class="af-pill" data-af="overlay">Overlay</button>
+          <button type="button" class="af-pill" data-af="road_pattern">Pattern</button>
+        </div>
+        <div id="assets-list-body" class="assets-list-body">
+          <div class="hint" style="padding:18px;text-align:center;">⏳ Loading assets...</div>
+        </div>
+      </div>
+      <div id="pane-assets-add" class="assets-pane hidden">
+        <form id="asset-add-form" class="asset-add-form">
+          <div class="row" style="gap:8px;">
+            <label style="flex:1;font-size:11px;color:#94a3b8;">Name
+              <input id="ast-name" type="text" placeholder="e.g. Vande Bharat 4C" required style="width:100%;margin-top:2px;" />
+            </label>
+            <label style="flex:1;font-size:11px;color:#94a3b8;">Slug
+              <input id="ast-slug" type="text" placeholder="auto-generated" required style="width:100%;margin-top:2px;" />
+            </label>
+          </div>
+          <div class="row" style="gap:8px;margin-top:8px;">
+            <label style="flex:1;font-size:11px;color:#94a3b8;">Placement
+              <select id="ast-placement" style="width:100%;margin-top:2px;">
+                <option value="on_road">on_road</option>
+                <option value="header">header</option>
+                <option value="overlay">overlay</option>
+                <option value="road_pattern">road_pattern</option>
+              </select>
+            </label>
+            <label style="flex:1;font-size:11px;color:#94a3b8;">Mode
+              <select id="ast-mode" style="width:100%;margin-top:2px;">
+                <option value="road">road</option>
+                <option value="train">train</option>
+                <option value="flight">flight</option>
+                <option value="walk">walk</option>
+                <option value="baraat">baraat</option>
+                <option value="general">general</option>
+              </select>
+            </label>
+            <label style="flex:1;font-size:11px;color:#94a3b8;">Type
+              <select id="ast-type" style="width:100%;margin-top:2px;">
+                <option value="glb">glb</option>
+                <option value="png">png</option>
+                <option value="svg">svg</option>
+                <option value="material_icon">material_icon</option>
+                <option value="pattern_json">pattern_json</option>
+              </select>
+            </label>
+          </div>
+          <div id="wrap-ast-coaches" class="hidden" style="margin-top:8px;">
+            <label style="display:block;font-size:11px;color:#94a3b8;">Coaches (Train)
+              <input id="ast-coaches" type="number" min="1" max="20" placeholder="e.g. 4" style="width:100%;margin-top:2px;" />
+            </label>
+          </div>
+          <div id="wrap-ast-file" style="margin-top:8px;">
+            <label style="display:block;font-size:11px;color:#94a3b8;">File (.glb / .png / .svg)
+              <input id="ast-file" type="file" accept=".glb,.gltf,.png,.svg,image/png,image/svg+xml" style="width:100%;margin-top:2px;font-size:11px;" />
+            </label>
+            <div id="ast-upload-status" class="hint hidden" style="margin-top:4px;font-size:11px;color:#38bdf8;"></div>
+          </div>
+          <div id="wrap-ast-icon" class="hidden" style="margin-top:8px;">
+            <label style="display:block;font-size:11px;color:#94a3b8;">Material Icon Name
+              <div class="row" style="gap:8px;align-items:center;margin-top:2px;">
+                <input id="ast-icon-val" type="text" placeholder="e.g. train, directions_car, flight" style="flex:1;" />
+                <span id="ast-icon-preview" class="ms-ico" style="font-size:24px;color:#facc15;min-width:28px;text-align:center;">train</span>
+              </div>
+            </label>
+          </div>
+          <div id="wrap-ast-json" class="hidden" style="margin-top:8px;">
+            <label style="display:block;font-size:11px;color:#94a3b8;">Pattern JSON
+              <textarea id="ast-json-val" rows="4" placeholder='{"color":"#111827","dash":[2.5,2.5]}' style="width:100%;margin-top:2px;font-family:monospace;font-size:11px;"></textarea>
+            </label>
+          </div>
+          <button id="btn-asset-save" type="submit" class="btn-primary" style="width:100%;margin-top:12px;padding:9px 12px;font-size:12.5px;">Save Asset</button>
+        </form>
       </div>
     </div>
   </div>
