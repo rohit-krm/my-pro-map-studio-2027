@@ -113,6 +113,7 @@ const state = {
     vehSize: 1.2,
     cameraMode: 'smooth_follow',
     variant: 'suv',
+    flightColor: '#00f0ff',
     showLabels: false,
     labelSize: 1.0,
     cost: 180,
@@ -1041,6 +1042,8 @@ function syncInputs() {
   state.trip.variant = populateVariantSelect($('sel-s1-variant'), state.routeMode || 'road', state.trip.variant) || getDefaultVariant(state.routeMode || 'road');
   if ($('sel-s1-sound')) $('sel-s1-sound').value = state.trip.soundMode || 'auto';
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
+  $('wrap-s1-flightcol')?.classList.toggle('hidden', state.routeMode !== 'flight');
+  if ($('inp-s1-flightcol')) $('inp-s1-flightcol').value = state.trip.flightColor || '#00f0ff';
   if ($('chk-outro-km')) $('chk-outro-km').checked = state.outro.showKm !== false;
   if ($('chk-outro-time')) $('chk-outro-time').checked = state.outro.showTime !== false;
   if ($('chk-outro-cost')) $('chk-outro-cost').checked = state.outro.showCost !== false;
@@ -1248,10 +1251,15 @@ function setTrackModeVisibility(modeToShow, doneCoords = []) {
   const railIds = ['ms-rail-ballast', 'ms-rail-ties', 'ms-rail-steel-outer', 'ms-rail-steel-inner', 'ms-rail-done-glow'];
   roadIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'road' ? 'visible' : 'none'); });
   railIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'train' ? 'visible' : 'none'); });
-  if ((modeToShow === 'road' || modeToShow === 'train') && map.getSource('ms-road-done')) {
+  if (!pickTarget) {
+    if (map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'none');
+    if (map.getLayer('ms-pick-guide-core')) map.setLayoutProperty('ms-pick-guide-core', 'visibility', 'none');
+  }
+  if (map.getSource('ms-road-done')) {
+    const showDone = (modeToShow === 'road' || modeToShow === 'train') && doneCoords.length >= 2;
     map.getSource('ms-road-done').setData({
       type: 'Feature',
-      geometry: { type: 'LineString', coordinates: doneCoords.length >= 2 ? doneCoords : [] }
+      geometry: { type: 'LineString', coordinates: showDone ? doneCoords : [] }
     });
   }
 }
@@ -1305,7 +1313,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelSize = Number(state.trip.labelSize) || 1.0;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelSize = Number(state.trip.labelSize) || 1.0;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -1337,6 +1345,7 @@ async function rebuildRoute() {
       vehSize: Number(lg.vehSize) || Number(state.vehicle.size) || 1.2,
       cameraMode: lg.cameraMode || state.camera.mode || 'smooth_follow',
       variant: lg.variant || getDefaultVariant(lg.mode || 'road'),
+      flightColor: lg.flightColor || '#00f0ff',
       showLabels: Boolean(lg.showLabels),
       labelSize: Number(lg.labelSize) || 1.0
     });
@@ -2003,8 +2012,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   if (s < hookDur) {
     setTrackModeVisibility('none');
     const kAll = s / Math.max(0.1, hookDur);
-    const traceStart = hookDur * 0.10, traceEnd = hookDur * 0.72;
-    const traceProg = s <= traceStart ? 0 : Math.min(1, (s - traceStart) / (traceEnd - traceStart));
+    const traceStart = hookDur * 0.08, traceEnd = hookDur * 0.82;
+    const rawTraceProg = s <= traceStart ? 0 : Math.min(1, (s - traceStart) / (traceEnd - traceStart));
+    const traceProg = easeInOutCubic(rawTraceProg);
     const endPop = s < traceEnd ? 0 : easeOutBack(Math.min(1, (s - traceEnd) / Math.max(0.1, hookDur - traceEnd)));
 
     let camCenter = [midLng, midLat];
@@ -2050,7 +2060,20 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const ePt = map.project(roadEndC || [finalEnd.lng, finalEnd.lat]);
 
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
-    const tip = drawNeonLaser(ctx, map, state.routeTable.coords, traceProg, neonCol, w, h);
+    // Distance-uniform slicing by real km so Road+Flight mixed routes trace smoothly with ZERO jump!
+    let tip = null;
+    if (traceProg > 0.005 && state.routeTable && state.routeTable.totalKm > 0) {
+      const targetDistKm = state.routeTable.totalKm * traceProg;
+      const introSteps = Math.max(24, Math.min(96, Math.round(96 * traceProg) + 12));
+      const introSlice = [];
+      for (let ii = 0; ii <= introSteps; ii++) {
+        const dp = sampleAtKm(state.routeTable, (targetDistKm * ii) / introSteps);
+        if (dp) introSlice.push([dp.lng, dp.lat]);
+      }
+      if (introSlice.length >= 2) {
+        tip = drawNeonLaser(ctx, map, introSlice, 1, neonCol, w, h);
+      }
+    }
     if (tip && traceProg > 0.02 && traceProg < 0.99 && state.hook.style !== 'pulse_laser') {
       drawMiniHookVehicle(ctx, tip, state.routeMode);
     }
@@ -2370,19 +2393,26 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility('none');
     drawWalkFootpath(ctx, map, state.routeTable.coords, distFrac);
   } else {
-    // Flight Mode: Strictly hide all road/rail layers & draw ONLY 1 clean neon trail behind the plane (active flight segment only!)
+    // Flight Mode: Strictly hide all road/rail/guide layers & draw ONLY 1 clean neon trail ending at the plane's TAIL!
     setTrackModeVisibility('none');
     const segStartKm = Number(activeSegNow?.kmStart) || 0;
-    const flightTrail = [];
-    const spanKm = Math.max(0, km - segStartKm);
-    const steps = Math.max(2, Math.min(72, Math.ceil(spanKm / 8) + 12));
-    for (let fi = 0; fi <= steps; fi++) {
-      const fKm = segStartKm + (spanKm * fi) / steps;
-      const fp = sampleAtKm(state.routeTable, fKm);
-      if (fp) flightTrail.push([fp.lng, fp.lat]);
-    }
-    if (flightTrail.length >= 2) {
-      drawNeonLaser(ctx, map, flightTrail, 1, neonCol, w, h);
+    const fVehSz = Math.max(0.4, Math.min(2.5, Number(activeSegNow?.vehSize) || Number(state.trip.vehSize) || 1.2));
+    const metersPerPxF = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
+    const tailOffsetKm = Math.max(0.015, ((28 * fVehSz) * metersPerPxF) / 1000);
+    const tailKm = Math.max(segStartKm, km - tailOffsetKm);
+    const spanKm = Math.max(0, tailKm - segStartKm);
+    if (spanKm > 0.005) {
+      const flightTrail = [];
+      const steps = Math.max(12, Math.min(80, Math.ceil(spanKm / 8) + 14));
+      for (let fi = 0; fi <= steps; fi++) {
+        const fKm = segStartKm + (spanKm * fi) / steps;
+        const fp = sampleAtKm(state.routeTable, fKm);
+        if (fp) flightTrail.push([fp.lng, fp.lat]);
+      }
+      if (flightTrail.length >= 2) {
+        const flightNeonCol = activeSegNow?.flightColor || state.trip.flightColor || '#00f0ff';
+        drawNeonLaser(ctx, map, flightTrail, 1, flightNeonCol, w, h);
+      }
     }
   }
 
@@ -2421,18 +2451,44 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const coaches = Math.max(2, Math.min(12, state.trainCoaches || 5));
       const trainVar = activeSegNow?.variant || getDefaultVariant('train');
       const metersPerPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
-      const coachPxLen = 47.5 * activeVehSize * 0.88;
-      const spacingKm = Math.max(0.008, (coachPxLen * metersPerPx) / 1000);
       const coachDrawSz = Math.round(drawSize * 0.92);
-      for (let c = coaches - 1; c >= 0; c--) {
-        const cKm = Math.max(0, km - c * spacingKm);
-        const cp = sampleAtKm(state.routeTable, cKm);
-        const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + 0.04));
-        const p1 = map.project([cp.lng, cp.lat]);
+      // Exact arc-length spacing (>= 1.22x visual 3D coach length) with screen-pixel gap guarantee on curves!
+      const targetScreenPx = coachDrawSz * 0.66;
+      const baseStepKm = Math.max(0.014, (targetScreenPx * metersPerPx) / 1000);
+      const segMinKm = Number(activeSegNow?.kmStart) || 0;
+
+      // Compute exact spline positions from front engine (c=0) backward to last coach
+      const coachPlacements = [];
+      let prevKm = km;
+      let prevPt = null;
+      for (let c = 0; c < coaches; c++) {
+        let cKm = c === 0 ? km : Math.max(segMinKm, prevKm - baseStepKm);
+        let cp = sampleAtKm(state.routeTable, cKm);
+        let p1 = map.project([cp.lng, cp.lat]);
+        if (c > 0 && prevPt) {
+          // Ensure minimum visual gap even under map pitch foreshortening or sharp turns
+          for (let tries = 0; tries < 6; tries++) {
+            const pxDist = Math.hypot(p1.x - prevPt.x, p1.y - prevPt.y);
+            if (pxDist >= targetScreenPx * 0.94 || cKm <= segMinKm + 0.001) break;
+            const scaleNeed = pxDist > 1 ? Math.min(2.2, targetScreenPx / pxDist) : 1.4;
+            cKm = Math.max(segMinKm, cKm - baseStepKm * Math.max(0.25, scaleNeed - 0.85));
+            cp = sampleAtKm(state.routeTable, cKm);
+            p1 = map.project([cp.lng, cp.lat]);
+          }
+        }
+        const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + Math.max(0.03, baseStepKm * 0.35)));
         const p2 = map.project([cpA.lng, cpA.lat]);
         const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
           ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
           : smoothAngle;
+        coachPlacements.push({ c, p1, cAng });
+        prevKm = cKm;
+        prevPt = p1;
+      }
+
+      // Draw back-to-front so engine renders cleanly on top
+      for (let idxC = coachPlacements.length - 1; idxC >= 0; idxC--) {
+        const { c, p1, cAng } = coachPlacements[idxC];
         if (c === 0 && isNight) drawVehicleHeadlights(ctx, p1.x, p1.y, cAng, activeVehSize * 0.88, true);
         const tSnap = glbEngine.renderProceduralVehicleSnapshot({
           kind: `${trainVar}_${c === 0 ? 'engine' : 'coach'}`,
@@ -2961,6 +3017,7 @@ $('sel-s1-mode')?.addEventListener('change', (e) => {
     if ($('val-s1-zoom')) $('val-s1-zoom').textContent = '6.0';
   }
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
+  $('wrap-s1-flightcol')?.classList.toggle('hidden', state.routeMode !== 'flight');
   syncStage1Accordion();
   markDirty();
   rebuildRoute();
@@ -2983,6 +3040,12 @@ $('inp-s1-labelsize')?.addEventListener('input', (e) => {
   state.trip.labelSize = ls;
   if ($('val-s1-labelsize')) $('val-s1-labelsize').textContent = `${ls.toFixed(2).replace(/\.00$/, '.0')}x`;
   if (state.legSegments?.[0]) state.legSegments[0].labelSize = ls;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-s1-flightcol')?.addEventListener('input', (e) => {
+  state.trip.flightColor = e.target.value || '#00f0ff';
+  if (state.legSegments?.[0]) state.legSegments[0].flightColor = state.trip.flightColor;
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
@@ -3609,6 +3672,11 @@ function renderLegsList() {
             <input type="number" min="0" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Stage Fare (₹)" style="width:100%;margin-top:2px;" />
           </label>
         </div>
+        ${lg.mode === 'flight' ? `
+        <label class="row-between" style="margin-top:6px;padding:4px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
+          <span>✨ Flight Neon Color</span>
+          <input type="color" data-k="flightColor" value="${lg.flightColor || '#00f0ff'}" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
+        </label>` : ''}
         <div class="row" style="margin-top:6px;gap:6px">
           <label style="flex:1;font-size:10px;color:#94a3b8;">Start Time (HH:MM)
             <input type="time" data-act="stageStartTime" value="${startHHMM}" style="width:100%;margin-top:2px;" title="Auto-synced with Wait mins" />
@@ -3760,6 +3828,7 @@ function renderLegsList() {
           if (k === 'soundMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].soundMode = lg[k];
           if (k === 'cameraMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].cameraMode = lg[k];
           if (k === 'variant' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].variant = lg[k];
+          if (k === 'flightColor' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].flightColor = lg[k];
           if (k === 'mode') {
             lg.variant = getDefaultVariant(lg.mode);
             renderLegsList();
@@ -4043,7 +4112,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, cameraMode: l.cameraMode, showLabels: l.showLabels, labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, flightColor: l.flightColor, cameraMode: l.cameraMode, showLabels: l.showLabels, labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],

@@ -397,7 +397,7 @@ function createProceduralTrain(variant = 'express', isEngine = true) {
   headlights.push(headMat);
   headlights.push(winMat); // Warm passenger windows glow softly at night too!
 
-  const bodyLen = isEngine ? 2.15 : 2.10;
+  const bodyLen = isEngine ? 1.85 : 1.80;
   const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.58, bodyLen), bodyMat);
   mainBody.position.set(0, 0.42, 0);
   root.add(mainBody);
