@@ -386,129 +386,136 @@ function createProceduralTrain(variant = 'express', isEngine = true) {
   const isVande = variant === 'vande_bharat';
 
   const palette = isMetro
-    ? { body: 0xe2e8f0, stripe1: 0x06b6d4, stripe2: 0x0284c7, roof: 0x94a3b8 }
+    ? { body: 0xf1f5f9, stripe1: 0x0284c7, stripe2: 0x06b6d4, roof: 0xcbd5e1 }
     : isVande
       ? { body: 0xf8fafc, stripe1: 0x1d4ed8, stripe2: 0xf97316, roof: 0xe2e8f0 }
-      : { body: 0xf1f5f9, stripe1: 0x1e40af, stripe2: 0xea580c, roof: 0xcbd5e1 };
+      : { body: 0xf8fafc, stripe1: 0x1e40af, stripe2: 0xf97316, roof: 0xdbeafe };
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: palette.body, roughness: 0.22, metalness: 0.42 });
-  const stripe1Mat = new THREE.MeshStandardMaterial({ color: palette.stripe1, roughness: 0.28, metalness: 0.35 });
-  const stripe2Mat = new THREE.MeshStandardMaterial({ color: palette.stripe2, roughness: 0.3, metalness: 0.25 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: palette.roof, roughness: 0.32, metalness: 0.55 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.3 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.8 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: palette.body, roughness: 0.18, metalness: 0.48 });
+  const stripe1Mat = new THREE.MeshStandardMaterial({ color: palette.stripe1, roughness: 0.25, metalness: 0.38 });
+  const stripe2Mat = new THREE.MeshStandardMaterial({ color: palette.stripe2, roughness: 0.26, metalness: 0.28 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: palette.roof, roughness: 0.28, metalness: 0.56 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.58, metalness: 0.28 });
+  const couplerMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.22 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.32, metalness: 0.82 });
   const winMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    emissive: new THREE.Color(isMetro ? 0x38bdf8 : 0xfef08a),
-    emissiveIntensity: 0.28,
-    roughness: 0.08,
-    metalness: 0.82
+    color: 0x090f1d,
+    emissive: new THREE.Color(isMetro ? 0x38bdf8 : 0xfde68a),
+    emissiveIntensity: 0.24,
+    roughness: 0.06,
+    metalness: 0.88
   });
   const headMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: new THREE.Color(0xfff7cc),
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.42,
     roughness: 0.1
   });
   headlights.push(headMat, winMat);
 
-  const bodyLen = isEngine ? 1.72 : 1.78;
+  // Sleek, elongated, low-profile aerodynamic dimensions (~2.45x length-to-width)
+  const bodyW = 0.76;
+  const bodyH = 0.44;
+  const bodyLen = isEngine ? 1.82 : 1.94;
 
-  // Under-carriage bogies + dark skirt
-  const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.15, bodyLen + 0.04), darkMat);
-  bogie.position.set(0, 0.10, 0);
+  // Low-profile under-carriage bogies + dark aerodynamic skirt
+  const bogie = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.84, 0.11, bodyLen + 0.04), darkMat);
+  bogie.position.set(0, 0.08, 0);
   root.add(bogie);
 
-  // Dark corrugated vestibule couplers at coach ends
-  const coupRear = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.46, 0.18), darkMat);
-  coupRear.position.set(0, 0.40, bodyLen / 2 + 0.06);
+  // Tight dark corrugated vestibule gangways / couplers at ends
+  const coupRear = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.72, bodyH * 0.84, 0.18), couplerMat);
+  coupRear.position.set(0, 0.32, bodyLen / 2 + 0.08);
   root.add(coupRear);
   if (!isEngine) {
-    const coupFront = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.46, 0.18), darkMat);
-    coupFront.position.set(0, 0.40, -bodyLen / 2 - 0.06);
+    const coupFront = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.72, bodyH * 0.84, 0.18), couplerMat);
+    coupFront.position.set(0, 0.32, -bodyLen / 2 - 0.08);
     root.add(coupFront);
   }
 
-  // Sleek glossy metallic train body shell
-  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.54, bodyLen), bodyMat);
-  mainBody.position.set(0, 0.42, 0);
+  // Sleek glossy pearl-white metallic fuselage shell
+  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyLen), bodyMat);
+  mainBody.position.set(0, 0.33, 0);
   root.add(mainBody);
 
-  // Crisp twin racing stripes (Royal Blue + Saffron for Vande Bharat/Express, Cyan for Metro)
-  const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.11, bodyLen - 0.02), stripe1Mat);
-  s1.position.set(0, 0.31, 0);
+  // Crisp Royal Blue + Saffron aerodynamic side stripes
+  const s1 = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.018, 0.085, bodyLen - 0.02), stripe1Mat);
+  s1.position.set(0, 0.235, 0);
   root.add(s1);
-  const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.862, 0.055, bodyLen - 0.02), stripe2Mat);
-  s2.position.set(0, 0.22, 0);
+  const s2 = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.022, 0.042, bodyLen - 0.02), stripe2Mat);
+  s2.position.set(0, 0.165, 0);
   root.add(s2);
 
-  // Curved beveled metallic roof + detailed HVAC AC pods
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.12, bodyLen - 0.04), roofMat);
-  roof.position.set(0, 0.72, 0);
+  // Low-profile beveled metallic roof + subtle HVAC pods
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.86, 0.09, bodyLen - 0.04), roofMat);
+  roof.position.set(0, 0.585, 0);
   root.add(roof);
 
-  [-0.46, 0.46].forEach((az) => {
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.42), steelMat);
-    pod.position.set(0, 0.80, az);
+  [-0.52, 0.52].forEach((az) => {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.055, 0.44), steelMat);
+    pod.position.set(0, 0.65, az);
     root.add(pod);
   });
 
-  // Illuminated dark-tinted side window band with pillars
-  [-0.425, 0.425].forEach((sx) => {
-    const wBand = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.17, bodyLen - 0.26), winMat);
-    wBand.position.set(sx, 0.50, 0);
+  // Continuous dark-tinted glass window strip along both sides
+  [-bodyW / 2 - 0.008, bodyW / 2 + 0.008].forEach((sx) => {
+    const wBand = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.135, bodyLen - 0.16), winMat);
+    wBand.position.set(sx, 0.40, 0);
     root.add(wBand);
-    for (let pz = -0.55; pz <= 0.56; pz += 0.37) {
-      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.175, 0.045), darkMat);
-      pil.position.set(sx, 0.50, pz);
+    for (let pz = -0.66; pz <= 0.68; pz += 0.33) {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.138, 0.024), darkMat);
+      pil.position.set(sx, 0.40, pz);
       root.add(pil);
     }
   });
 
   if (isEngine) {
     // Streamlined aerodynamic tapered bullet nose cone (-Z)
-    const noseMid = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.42, 0.36), bodyMat);
-    noseMid.position.set(0, 0.36, -bodyLen / 2 - 0.14);
-    noseMid.rotation.x = 0.22;
-    root.add(noseMid);
+    const noseFairing = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.92, bodyH * 0.78, 0.38), bodyMat);
+    noseFairing.position.set(0, 0.28, -bodyLen / 2 - 0.16);
+    noseFairing.rotation.x = 0.24;
+    root.add(noseFairing);
 
-    const noseTip = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.46, 12), bodyMat);
+    const noseTip = new THREE.Mesh(new THREE.ConeGeometry(bodyW * 0.46, 0.54, 16), bodyMat);
     noseTip.rotation.x = -Math.PI / 2;
-    noseTip.scale.set(1.0, 1.0, 0.68);
-    noseTip.position.set(0, 0.29, -bodyLen / 2 - 0.42);
+    noseTip.scale.set(1.0, 1.0, 0.62);
+    noseTip.position.set(0, 0.22, -bodyLen / 2 - 0.48);
     root.add(noseTip);
 
-    // Nose racing stripe accent
-    const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.09, 0.34), stripe1Mat);
-    noseStripe.position.set(0, 0.27, -bodyLen / 2 - 0.14);
-    root.add(noseStripe);
+    // Swept nose racing stripes
+    const noseStripe1 = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.94, 0.075, 0.36), stripe1Mat);
+    noseStripe1.position.set(0, 0.21, -bodyLen / 2 - 0.16);
+    root.add(noseStripe1);
+    const noseStripe2 = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.945, 0.036, 0.34), stripe2Mat);
+    noseStripe2.position.set(0, 0.155, -bodyLen / 2 - 0.16);
+    root.add(noseStripe2);
 
-    // Dark tinted wrap-around aerodynamic cockpit windshield
-    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.24, 0.12), darkMat);
-    cabGlass.position.set(0, 0.54, -bodyLen / 2 - 0.08);
-    cabGlass.rotation.x = -0.44;
+    // Sleek dark wrap-around cockpit windshield
+    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.88, 0.19, 0.14), winMat);
+    cabGlass.position.set(0, 0.43, -bodyLen / 2 - 0.11);
+    cabGlass.rotation.x = -0.52;
     root.add(cabGlass);
 
-    // Overhead Pantograph on engine roof
-    const pBase = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.30), steelMat);
-    pBase.position.set(0, 0.80, 0.02);
+    // Clean Overhead Pantograph on engine roof
+    const pBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.26), steelMat);
+    pBase.position.set(0, 0.65, 0.04);
     root.add(pBase);
-    const pArm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.20, 0.34), steelMat);
-    pArm.position.set(0, 0.88, 0.02); pArm.rotation.x = 0.42;
+    const pArm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.32), steelMat);
+    pArm.position.set(0, 0.72, 0.04); pArm.rotation.x = 0.44;
     root.add(pArm);
-    const pBar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.03, 0.05), steelMat);
-    pBar.position.set(0, 0.96, 0.06);
+    const pBar = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.025, 0.045), steelMat);
+    pBar.position.set(0, 0.79, 0.08);
     root.add(pBar);
 
-    // Twin glowing nose LED headlights
-    [-0.22, 0.22].forEach((lx) => {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.08, 0.07), headMat);
-      hl.position.set(lx, 0.30, -bodyLen / 2 - 0.34);
+    // Twin sleek nose LED headlights
+    [-0.20, 0.20].forEach((lx) => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.065, 0.06), headMat);
+      hl.position.set(lx, 0.23, -bodyLen / 2 - 0.38);
       root.add(hl);
     });
   }
 
-  return { root, wheels: [], rotors: [], tailRotors: [], strobes: [], lights: { headlights, taillights } };
+  return { root, wheels: [], rotors: [], tailRotors: [], strobes: [], isTrain: true, lights: { headlights, taillights } };
 }
 function createProceduralAirliner() {
   const root = new THREE.Group();
@@ -981,7 +988,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
       const suv = createDefault3DSUV();
       obj = { ...suv, rotors: [], tailRotors: [], strobes: [] };
     }
-    const targetSpan = obj.isAircraft ? 2.25 : 2.08;
+    const targetSpan = obj.isTrain ? 2.30 : (obj.isAircraft ? 2.25 : 2.08);
     const wrapper = normalizeModelIntoWrapper(obj.root, targetSpan, studio.shadowMesh);
     studio.scene.add(wrapper);
     const entry = { studio, obj, wrapper, prevSec: 0 };

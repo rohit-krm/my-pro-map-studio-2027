@@ -501,8 +501,11 @@ function computeSmartRouteFit(viewportW = 360, viewportH = 640) {
     return { centerLng: state.start.lng, centerLat: state.start.lat, fitZ: 10.0 };
   }
 
-  const usableW = Math.max(80, viewportW * 0.68); // 16% left + 16% right padding
-  const usableH = Math.max(120, viewportH * 0.52); // 22% top + 26% bottom padding
+  const mapEl = map && typeof map.getContainer === 'function' ? map.getContainer() : null;
+  const mapW = (mapEl && mapEl.clientWidth > 40) ? mapEl.clientWidth : viewportW;
+  const mapH = (mapEl && mapEl.clientHeight > 40) ? mapEl.clientHeight : viewportH;
+  const usableW = Math.max(80, mapW * 0.56); // 22% left + 22% right safe margin for pins & labels
+  const usableH = Math.max(120, mapH * 0.50); // generous top/bottom safe margin for HUD & Outro card
   const mercY = (latDeg) => {
     const cl = Math.max(-85, Math.min(85, latDeg));
     const r = (cl * Math.PI) / 180;
@@ -2519,6 +2522,48 @@ function getDynamicTurnZoom(km) {
   }
   return target;
 }
+function drawIntroWaypointPop(ctx, x, y, reached, popAge = 0, colorHex = '#10b981') {
+  ctx.save();
+  if (!reached) {
+    // Subtle muted white dot before neon trace reaches this junction
+    ctx.beginPath();
+    ctx.arc(x, y, 6.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.stroke();
+  } else {
+    // Bright colorful glow + pop ring as soon as neon trace hits this waypoint
+    const pop = Math.min(1, Math.max(0, popAge));
+    const ringR = 7 + pop * 9;
+    const ringAlpha = Math.max(0.18, 0.85 * (1 - pop * 0.65));
+    ctx.shadowColor = colorHex;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.arc(x, y, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = colorHex;
+    ctx.globalAlpha = ringAlpha;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, 5.4, 0, Math.PI * 2);
+    ctx.fillStyle = colorHex;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(x, y, 2.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function renderFrame(sec, instant = false, dtHint = 0.033) {
   const cv = $('overlay-canvas');
   if (!cv || !map || !state.routeTable || pickTarget) return;
@@ -2564,15 +2609,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     let camBear = 0;
 
     if (state.hook.style === 'cinematic_tilt') {
-      // Pattern 1: Dramatic 3D Tilt + Push-in Zoom + Neon + Mini Vehicle
+      // Pattern 1: Gentle fitZ-0.25 -> fitZ settle (max 14 deg pitch, 0 deg bearing) so BOTH pins stay 100% inside frame!
       const e = easeInOutCubic(kAll);
-      camZ = overviewBaseZ + e * 0.45;
-      camPitch = e * 28;
-      camBear = e * 8;
+      camZ = Math.max(2.0, overviewBaseZ - 0.25) + e * 0.25;
+      camPitch = e * 14;
+      camBear = 0;
     } else if (state.hook.style === 'pulse_laser') {
       // Pattern 2: High-Energy Radar Pulse + Fast Laser Strike
-      camZ = overviewBaseZ + Math.sin(kAll * Math.PI) * 0.35;
-      camPitch = 14;
+      camZ = Math.max(2.0, overviewBaseZ - 0.20) + Math.sin(kAll * Math.PI) * 0.20;
+      camPitch = 12;
+      camBear = 0;
     } else if (state.hook.style === 'neon_pan') {
       // Pattern 3: Neon Track Pan
       const tipPose = sampleRouteAt(state.routeTable, easeInOutCubic(traceProg));
@@ -2589,22 +2635,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
     map.jumpTo({ center: camCenter, zoom: camZ, pitch: camPitch, bearing: camBear, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     const sPt = projectToVirtual([state.start.lng, state.start.lat]);
-    if (Array.isArray(state.legSegments) && state.legSegments.length > 1) {
-    for (let i = 0; i < state.legSegments.length - 1; i++) {
-      const sg = state.legSegments[i];
-      if (sg.mode === 'walk' || !sg.endPt) continue;
-      const wp = projectToVirtual([sg.endPt.lng, sg.endPt.lat]);
-      drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
-    }
-  }
-  const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
-  const ePt = projectToVirtual(roadEndC || [finalEnd.lng, finalEnd.lat]);
+    const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
+    const ePt = projectToVirtual(roadEndC || [finalEnd.lng, finalEnd.lat]);
 
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
     // Distance-uniform slicing by real km so Road+Flight mixed routes trace smoothly with ZERO jump!
+    const totalIntroKm = state.routeTable?.totalKm || 0;
+    const targetDistKm = totalIntroKm * traceProg;
     let tip = null;
-    if (traceProg > 0.005 && state.routeTable && state.routeTable.totalKm > 0) {
-      const targetDistKm = state.routeTable.totalKm * traceProg;
+    if (traceProg > 0.005 && state.routeTable && totalIntroKm > 0) {
       const introSteps = Math.max(24, Math.min(96, Math.round(96 * traceProg) + 12));
       const introSlice = [];
       for (let ii = 0; ii <= introSteps; ii++) {
@@ -2620,13 +2659,17 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
     const startPop = easeOutBack(Math.min(1, s / 0.22));
     drawRadarPin(ctx, sPt.x, sPt.y, 21 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, startPop, s, '', w, { photoZoom: state.start.photoZoom });
-    // Tiny Waypoint Dots for major intermediate junctions (skip Walk micro-stages!)
+    // Intermediate Stage Waypoints: subtle white dot before neon arrives -> vibrant emerald/amber pop glow on touch!
     if (Array.isArray(state.legSegments) && state.legSegments.length > 1) {
+      const popPalette = ['#10b981', '#f59e0b', '#38bdf8', '#a855f7'];
       for (let i = 0; i < state.legSegments.length - 1; i++) {
         const sg = state.legSegments[i];
         if (sg.mode === 'walk' || !sg.endPt) continue;
         const wp = projectToVirtual([sg.endPt.lng, sg.endPt.lat]);
-        drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
+        const wpKm = Number(sg.kmEnd) || 0;
+        const reached = traceProg > 0.005 && targetDistKm >= wpKm;
+        const popAge = reached ? Math.min(1, (targetDistKm - wpKm) / Math.max(1, totalIntroKm * 0.14)) : 0;
+        drawIntroWaypointPop(ctx, wp.x, wp.y, reached, popAge, popPalette[i % popPalette.length]);
       }
     }
     if (endPop > 0.01) {
@@ -2706,6 +2749,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   let activeBearing = smoothBearing;
   const outroElapsed = isEnd ? Math.max(0, rawDriveSec - totalDriveWithOrbits) : 0;
   if (isEnd) {
+    // Immediately hide WebGL flight/road/rail tracks before camera jump so ZERO 1-frame blink or overshoot occurs!
+    setTrackModeVisibility('none');
+    const outroFitZ = Math.max(2.0, fitZ - 0.12);
     const oStyle = state.outro?.style || 'pop_zoom_neon';
     if (oStyle === 'hero_freeze') {
       const zIn = easeOutBack(Math.min(1, outroElapsed / 0.65));
@@ -2733,14 +2779,14 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         activeBearing = lerpAngle(smoothBearing + 110, 0, endK);
         map.jumpTo({
           center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
-          zoom: smoothZoom + (fitZ - smoothZoom) * endK,
+          zoom: smoothZoom + (outroFitZ - smoothZoom) * endK,
           pitch: 56 * (1 - endK),
           bearing: activeBearing,
           padding: { top: Math.round(shiftDownPx * 0.6 * (1 - endK)), bottom: 0, left: 0, right: 0 }
         });
       }
     } else if (oStyle === 'pop_zoom_neon') {
-      // Pattern 1 (Default): 0.0-0.6s Smooth Hold + Confetti -> 0.6-2.2s Butter-Smooth Zoom-Out & Pitch-Flatten (0°)!
+      // Pattern 1 (Default): 0.0-0.6s Smooth Hold + Confetti -> 0.6-2.2s Smooth Zoom-Out to fitZ - 0.12 (pitch 0°, bearing 0°)!
       const peakZ = Math.min(17.2, smoothZoom + 0.55);
       const peakPitch = Math.min(58, smoothTilt + 3);
       if (outroElapsed < 0.6) {
@@ -2758,7 +2804,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         activeBearing = lerpAngle(smoothBearing, 0, endK);
         map.jumpTo({
           center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
-          zoom: peakZ + (fitZ - peakZ) * endK,
+          zoom: peakZ + (outroFitZ - peakZ) * endK,
           pitch: peakPitch * (1 - endK),
           bearing: activeBearing,
           padding: { top: Math.round(shiftDownPx * 0.8 * (1 - endK)), bottom: 0, left: 0, right: 0 }
@@ -2769,7 +2815,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       activeBearing = lerpAngle(smoothBearing, 0, endK);
       map.jumpTo({
         center: [finalEnd.lng + (midLng - finalEnd.lng) * endK, finalEnd.lat + (midLat - finalEnd.lat) * endK],
-        zoom: smoothZoom + (fitZ - smoothZoom) * endK,
+        zoom: smoothZoom + (outroFitZ - smoothZoom) * endK,
         pitch: smoothTilt * (1 - endK),
         bearing: activeBearing,
         padding: { top: Math.round(shiftDownPx * 2 * (1 - endK)), bottom: 0, left: 0, right: 0 }
@@ -2939,12 +2985,22 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   applyStageRoadPattern(activePatternObj, activeRoadW);
   applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0);
 
-  if (isEnd && state.outro?.showNeon !== false) {
+  if (isEnd) {
     setTrackModeVisibility('none');
-    if (outroElapsed >= 0.6) {
+    if (state.outro?.showNeon !== false && outroElapsed >= 0.6 && state.routeTable?.totalKm > 0) {
       const revTraceProg = easeInOutCubic(Math.min(1, (outroElapsed - 0.6) / 1.4));
-      const revCoords = [...state.routeTable.coords].reverse();
-      drawNeonLaser(ctx, virtualMap, revCoords, revTraceProg, neonCol, w, h);
+      const totalKmEnd = state.routeTable.totalKm;
+      const revSpanKm = totalKmEnd * revTraceProg;
+      const revSteps = Math.max(24, Math.min(96, Math.round(96 * revTraceProg) + 12));
+      const revSlice = [];
+      for (let ri = 0; ri <= revSteps; ri++) {
+        const rk = Math.max(0, Math.min(totalKmEnd, totalKmEnd - (revSpanKm * ri) / revSteps));
+        const rp = sampleAtKm(state.routeTable, rk);
+        if (rp) revSlice.push([rp.lng, rp.lat]);
+      }
+      if (revSlice.length >= 2) {
+        drawNeonLaser(ctx, virtualMap, revSlice, 1, neonCol, w, h);
+      }
     }
   } else if (curMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
@@ -3018,40 +3074,29 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const trainVar = ['express', 'vande_bharat', 'metro'].includes(rawTrainVar)
         ? rawTrainVar
         : (/vande/i.test(rawTrainVar) ? 'vande_bharat' : /metro/i.test(rawTrainVar) ? 'metro' : 'express');
-      const metersPerPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
-      const coachDrawSz = Math.round(drawSize * 0.92);
-      // Exact arc-length spacing (>= 1.22x visual 3D coach length) with screen-pixel gap guarantee on curves!
-      const targetScreenPx = coachDrawSz * 0.66;
-      const baseStepKm = Math.max(0.014, (targetScreenPx * metersPerPx) / 1000);
+      const mapElT = map && typeof map.getContainer === 'function' ? map.getContainer() : null;
+      const cssPerVirtual = ((mapElT && mapElT.clientWidth > 40) ? mapElT.clientWidth : VIRTUAL_W) / VIRTUAL_W;
+      const metersPerCssPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
+      const coachDrawSz = Math.round(drawSize * 0.96);
+      // Consistent world arc-length spacing tightly matched to sleek 3D coach length (zero pixel-hunting scatter!)
+      const coachStepKm = Math.max(0.012, (coachDrawSz * 0.78 * cssPerVirtual * metersPerCssPx) / 1000);
       const segMinKm = Number(activeSegNow?.kmStart) || 0;
+      const tangentEpsKm = Math.max(0.015, coachStepKm * 0.25);
 
-      // Compute exact spline positions from front engine (c=0) backward to last coach
+      // Compute exact consistent spline positions from front engine (c=0) backward to last coach
       const coachPlacements = [];
-      let prevKm = km;
-      let prevPt = null;
       for (let c = 0; c < coaches; c++) {
-        let cKm = c === 0 ? km : Math.max(segMinKm, prevKm - baseStepKm);
-        let cp = sampleAtKm(state.routeTable, cKm);
-        let p1 = projectToVirtual([cp.lng, cp.lat]);
-        if (c > 0 && prevPt) {
-          // Ensure minimum visual gap even under map pitch foreshortening or sharp turns
-          for (let tries = 0; tries < 6; tries++) {
-            const pxDist = Math.hypot(p1.x - prevPt.x, p1.y - prevPt.y);
-            if (pxDist >= targetScreenPx * 0.94 || cKm <= segMinKm + 0.001) break;
-            const scaleNeed = pxDist > 1 ? Math.min(2.2, targetScreenPx / pxDist) : 1.4;
-            cKm = Math.max(segMinKm, cKm - baseStepKm * Math.max(0.25, scaleNeed - 0.85));
-            cp = sampleAtKm(state.routeTable, cKm);
-            p1 = projectToVirtual([cp.lng, cp.lat]);
-          }
-        }
-        const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + Math.max(0.03, baseStepKm * 0.35)));
-        const p2 = projectToVirtual([cpA.lng, cpA.lat]);
-        const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
-          ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
+        const cKm = Math.max(segMinKm, km - c * coachStepKm);
+        const cp = sampleAtKm(state.routeTable, cKm);
+        const p1 = projectToVirtual([cp.lng, cp.lat]);
+        const cpBack = sampleAtKm(state.routeTable, Math.max(segMinKm, cKm - tangentEpsKm));
+        const cpFwd = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + tangentEpsKm));
+        const pBack = projectToVirtual([cpBack.lng, cpBack.lat]);
+        const pFwd = projectToVirtual([cpFwd.lng, cpFwd.lat]);
+        const cAng = Math.hypot(pFwd.x - pBack.x, pFwd.y - pBack.y) > 0.001
+          ? Math.atan2(pFwd.y - pBack.y, pFwd.x - pBack.x) + Math.PI / 2
           : smoothAngle;
         coachPlacements.push({ c, p1, cAng });
-        prevKm = cKm;
-        prevPt = p1;
       }
 
       // Draw back-to-front so engine renders cleanly on top

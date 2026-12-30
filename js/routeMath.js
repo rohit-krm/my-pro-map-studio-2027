@@ -64,35 +64,85 @@ function simplifyDouglasPeucker(pts, tol = 0.0018) {
   return out;
 }
 
+function uniformResamplePolyline(pts, stepKm = 0.40) {
+  if (!Array.isArray(pts) || pts.length < 2) return pts;
+  const out = [[pts[0][0], pts[0][1]]];
+  let carry = 0;
+  for (let i = 1; i < pts.length; i++) {
+    let ax = pts[i - 1][0], ay = pts[i - 1][1];
+    const bx = pts[i][0], by = pts[i][1];
+    let segKm = haversineKm(ay, ax, by, bx);
+    if (segKm < 1e-6) continue;
+    let remaining = segKm;
+    let curX = ax, curY = ay;
+    while (carry + remaining >= stepKm) {
+      const need = stepKm - carry;
+      const t = need / remaining;
+      curX = curX + (bx - curX) * t;
+      curY = curY + (by - curY) * t;
+      out.push([curX, curY]);
+      remaining -= need;
+      carry = 0;
+    }
+    carry += remaining;
+  }
+  const lastRaw = pts[pts.length - 1];
+  const lastOut = out[out.length - 1];
+  if (haversineKm(lastOut[1], lastOut[0], lastRaw[1], lastRaw[0]) > 0.001) {
+    out.push([lastRaw[0], lastRaw[1]]);
+  } else {
+    out[out.length - 1] = [lastRaw[0], lastRaw[1]];
+  }
+  return out;
+}
+
 export function smoothRoadCoords(raw, mode = 'road') {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
   const isTrain = mode === 'train';
-  const sourcePts = isTrain ? simplifyDouglasPeucker(raw, 0.0018) : raw;
-  const minStepKm = isTrain ? 0.30 : 0.16;
-  const passes = isTrain ? 5 : 4;
-  const maxPts = isTrain ? 5600 : 4800;
+  const startLock = [raw[0][0], raw[0][1]];
+  const endLock = [raw[raw.length - 1][0], raw[raw.length - 1][1]];
 
-  const resampled = [sourcePts[0]];
-  let last = sourcePts[0];
-  for (let i = 1; i < sourcePts.length - 1; i++) {
-    if (haversineKm(last[1], last[0], sourcePts[i][1], sourcePts[i][0]) >= minStepKm) {
-      resampled.push(sourcePts[i]);
-      last = sourcePts[i];
+  let pts;
+  if (isTrain) {
+    // Ultra-Smooth Railway Track: Douglas-Peucker (0.0042 deg) + 400m uniform resample + 6-pass Chaikin
+    const simplified = simplifyDouglasPeucker(raw, 0.0042);
+    pts = uniformResamplePolyline(simplified, 0.40);
+  } else {
+    const minStepKm = 0.16;
+    const resampled = [raw[0]];
+    let last = raw[0];
+    for (let i = 1; i < raw.length - 1; i++) {
+      if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= minStepKm) {
+        resampled.push(raw[i]);
+        last = raw[i];
+      }
     }
+    resampled.push(raw[raw.length - 1]);
+    pts = resampled;
   }
-  resampled.push(sourcePts[sourcePts.length - 1]);
-  let pts = resampled;
+
+  const passes = isTrain ? 6 : 4;
+  const maxPts = isTrain ? 9600 : 4800;
   for (let pass = 0; pass < passes; pass++) {
-    const next = [pts[0]];
+    const next = [startLock];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       next.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
       next.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
     }
-    next.push(pts[pts.length - 1]);
+    next.push(endLock);
     pts = next;
     if (pts.length > maxPts) break;
   }
+  if (isTrain && pts.length > 3200) {
+    const stride = (pts.length - 1) / 3199;
+    const dec = [];
+    for (let i = 0; i < 3199; i++) dec.push(pts[Math.round(i * stride)]);
+    dec.push(endLock);
+    pts = dec;
+  }
+  pts[0] = startLock;
+  pts[pts.length - 1] = endLock;
   return pts;
 }
 
