@@ -568,7 +568,121 @@ function applyUserPermissions(user) {
     try { localStorage.setItem('ms_active_channel', state.channel); } catch {}
   }
   if (typeof syncChannelUI === 'function') syncChannelUI();
+  renderDrawerChannels();
+  if ($('drawer-user-info')) {
+    $('drawer-user-info').textContent = user ? `${user.full_name || user.email} (${user.role})` : 'Creator';
+  }
+  $('btn-drawer-admin-users')?.classList.toggle('hidden', !isAdmin);
 }
+
+// ==============================================================================
+// v2 SPRINT 4: SHORT JOURNEY IDs, CLEAN URL ROUTING & LEFT (☰) DRAWER
+// ==============================================================================
+const VALID_CHANNELS = ['jaunpur', 'up', 'bharat', 'routemath'];
+
+function getShortJourneyId(id) {
+  if (!id) return '';
+  return String(id).replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toLowerCase();
+}
+
+function parseUrlRoute() {
+  const parts = window.location.pathname.split('/').filter(Boolean);
+  const first = (parts[0] || '').toLowerCase();
+  const channel = VALID_CHANNELS.includes(first) ? first : null;
+  const shortId = channel && parts[1] ? parts[1].toLowerCase() : null;
+  return { channel, shortId };
+}
+
+function updateBrowserUrl(channel, shortId = null, replace = false) {
+  const ch = VALID_CHANNELS.includes(channel) ? channel : (state.channel || 'jaunpur');
+  const nextPath = shortId ? `/${ch}/${encodeURIComponent(shortId)}` : `/${ch}`;
+  if (window.location.pathname === nextPath) return;
+  try {
+    if (replace) window.history.replaceState({ channel: ch, shortId }, '', nextPath);
+    else window.history.pushState({ channel: ch, shortId }, '', nextPath);
+  } catch {}
+}
+
+function openNavDrawer() {
+  renderDrawerChannels();
+  $('nav-drawer-backdrop')?.classList.remove('hidden');
+}
+
+function closeNavDrawer() {
+  $('nav-drawer-backdrop')?.classList.add('hidden');
+}
+
+function renderDrawerChannels() {
+  const list = $('drawer-channels-list');
+  if (!list) return;
+  const user = state.currentUser;
+  const isAdmin = user?.role === 'admin';
+  const allowed = isAdmin
+    ? VALID_CHANNELS
+    : (Array.isArray(user?.allowed_channels) && user.allowed_channels.length ? user.allowed_channels : ['jaunpur']);
+
+  const meta = {
+    jaunpur: '🟠 Jaunpur Ki Life',
+    up: '🔵 UP Ki Life',
+    bharat: '🟢 Bharat Ki Life',
+    routemath: '🟣 Route Math'
+  };
+  list.innerHTML = '';
+  allowed.forEach((chId) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `drawer-item ${state.channel === chId ? 'active' : ''}`;
+    btn.innerHTML = `<span class="ms-ico">tv</span> ${meta[chId] || chId}`;
+    btn.addEventListener('click', async () => {
+      closeNavDrawer();
+      await switchChannel(chId);
+      updateBrowserUrl(chId, null);
+    });
+    list.appendChild(btn);
+  });
+}
+
+function setMobileStudioMode(mode = 'edit') {
+  const shell = $('studio-view');
+  if (!shell) return;
+  const isPreview = mode === 'preview';
+  shell.classList.toggle('mob-mode-edit', !isPreview);
+  shell.classList.toggle('mob-mode-preview', isPreview);
+  $('btn-mob-edit')?.classList.toggle('active', !isPreview);
+  $('btn-mob-preview')?.classList.toggle('active', isPreview);
+  if (isPreview) {
+    setTimeout(() => { resizeCanvas(); if (map) map.resize(); renderFrame(curSec, true, 0.033); }, 60);
+  }
+}
+
+$('btn-home-menu')?.addEventListener('click', openNavDrawer);
+$('btn-studio-menu')?.addEventListener('click', openNavDrawer);
+$('btn-drawer-close')?.addEventListener('click', closeNavDrawer);
+$('nav-drawer-backdrop')?.addEventListener('click', (e) => {
+  if (e.target === $('nav-drawer-backdrop')) closeNavDrawer();
+});
+$('btn-drawer-home')?.addEventListener('click', () => {
+  closeNavDrawer();
+  if ($('studio-view') && !$('studio-view').classList.contains('hidden')) {
+    autoSaveCurrentJourney();
+  }
+  showHomeView();
+  updateBrowserUrl(state.channel, null);
+});
+$('btn-drawer-new')?.addEventListener('click', () => {
+  closeNavDrawer();
+  $('btn-new-journey')?.click();
+});
+$('btn-drawer-admin-users')?.addEventListener('click', () => {
+  closeNavDrawer();
+  openAdminUsersModal();
+});
+$('btn-drawer-logout')?.addEventListener('click', () => {
+  closeNavDrawer();
+  performLogout();
+});
+$('btn-mob-edit')?.addEventListener('click', () => setMobileStudioMode('edit'));
+$('btn-mob-preview')?.addEventListener('click', () => setMobileStudioMode('preview'));
 
 async function checkAuthOnBoot() {
   try {
@@ -795,8 +909,62 @@ async function bootStudio() {
   try { await refreshSavedRoutes(); } catch {}
   try { await rebuildRoute(); } catch (e) { toast('Route init error: ' + e.message, 4000); }
   if (typeof applyWizardStep === 'function') applyWizardStep(0);
+  const urlRoute = parseUrlRoute();
+  const isAdmin = state.currentUser?.role === 'admin';
+  const allowed = isAdmin
+    ? VALID_CHANNELS
+    : (Array.isArray(state.currentUser?.allowed_channels) && state.currentUser.allowed_channels.length ? state.currentUser.allowed_channels : ['jaunpur']);
+
+  if (urlRoute.channel && allowed.includes(urlRoute.channel)) {
+    state.channel = urlRoute.channel;
+    try { localStorage.setItem('ms_active_channel', state.channel); } catch {}
+    syncChannelUI();
+    renderDrawerChannels();
+  }
+
+  if (urlRoute.shortId) {
+    await loadHomeJourneys(true);
+    const cached = journeysCache.get(state.channel) || [];
+    const match = cached.find((rt) => getShortJourneyId(rt.id) === urlRoute.shortId || String(rt.id) === urlRoute.shortId);
+    if (match) {
+      state.journeyPriority = match?.summary_meta?.priority || 'normal';
+      hydrateJourneyPayload(match.payload, match.id, match.name);
+      openStudioView();
+      syncInputs();
+      renderStopsList();
+      renderShopsList();
+      renderLegsList();
+      renderOverlaysList();
+      renderKeyframes();
+      await rebuildRoute();
+      renderMultiTrackTimeline();
+      updateBrowserUrl(state.channel, getShortJourneyId(match.id), true);
+      return;
+    }
+  }
   showHomeView();
+  updateBrowserUrl(state.channel, null, true);
 }
+
+window.addEventListener('popstate', async () => {
+  if (!state.currentUser) return;
+  const r = parseUrlRoute();
+  if (r.channel && r.channel !== state.channel) {
+    await switchChannel(r.channel);
+  }
+  if (r.shortId) {
+    const list = journeysCache.get(state.channel) || [];
+    const match = list.find((rt) => getShortJourneyId(rt.id) === r.shortId || String(rt.id) === r.shortId);
+    if (match) {
+      hydrateJourneyPayload(match.payload, match.id, match.name);
+      openStudioView();
+      syncInputs(); renderLegsList(); renderStopsList(); renderShopsList();
+      await rebuildRoute();
+      return;
+    }
+  }
+  showHomeView();
+});
 
 function syncInputs() {
   $('inp-start-search').value = state.start.name;
@@ -3827,6 +3995,9 @@ async function autoSaveCurrentJourney() {
     const d = await r.json();
     if (r.ok && d.ok && d.route?.id) {
       state.journeyId = d.route.id;
+      if ($('studio-view') && !$('studio-view').classList.contains('hidden')) {
+        updateBrowserUrl(state.channel, getShortJourneyId(d.route.id), true);
+      }
       isDirty = false;
       invalidateJourneysCache();
       setAutosavePill('☁️ Auto-Saved', false);
@@ -3935,7 +4106,7 @@ function renderHomeJourneysTable(rawList) {
       <td><input type="checkbox" data-act="sel" ${selectedJourneyIds.has(rt.id) ? 'checked' : ''} /></td>
       <td><button type="button" class="prio-pill ${pm.cls}" data-act="prio" title="Click to cycle Priority">${pm.label}</button></td>
       <td>
-        <button type="button" class="jt-name-btn" data-act="open-name" title="Open Journey">${rt.name || 'Untitled Journey'}</button>
+        <button type="button" class="jt-name-btn" data-act="open-name" title="Open Journey">${rt.name || 'Untitled Journey'}<span class="short-id-badge">#${getShortJourneyId(rt.id)}</span></button>
         <div class="jt-route">${meta.startName || 'Start'} → ${meta.endName || 'End'}</div>
       </td>
       <td>${meta.stages || 1} Stage(s) • ₹${Math.round(meta.totalCost || 0)}</td>
@@ -3982,6 +4153,7 @@ function renderHomeJourneysTable(rawList) {
       renderKeyframes();
       await rebuildRoute();
       renderMultiTrackTimeline();
+      updateBrowserUrl(state.channel, getShortJourneyId(rt.id));
       toast(`✓ Opened "${rt.name}"`);
     };
     tr.querySelector('[data-act="open-name"]')?.addEventListener('click', handleOpenJourney);
@@ -4141,6 +4313,7 @@ $('btn-home-bulk-del')?.addEventListener('click', async () => {
 function showHomeView() {
   stopPlayback();
   $('studio-view')?.classList.add('hidden');
+  $('mobile-mode-bar')?.classList.add('hidden');
   $('home-view')?.classList.remove('hidden');
   loadHomeJourneys();
 }
@@ -4148,6 +4321,8 @@ function showHomeView() {
 function openStudioView() {
   $('home-view')?.classList.add('hidden');
   $('studio-view')?.classList.remove('hidden');
+  $('mobile-mode-bar')?.classList.remove('hidden');
+  setMobileStudioMode('edit');
   setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 60);
 }
 
@@ -4210,6 +4385,7 @@ async function switchChannel(chId) {
   if ($('saved-routes-list')) {
     await refreshSavedRoutes();
   }
+  renderDrawerChannels();
   toast(`📺 Switched to ${preset.name}`);
 }
 

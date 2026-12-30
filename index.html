@@ -6,7 +6,7 @@
   <title>Jaunpur Ki Life — Pro Studio</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="/style.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Noto+Sans+Devanagari:wght@500;700;800;900&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,500,1,0&display=swap" rel="stylesheet" />
@@ -37,8 +37,9 @@
   <section id="home-view" class="home-shell hidden">
     <header class="topbar">
       <div class="topbar-left" style="gap:8px;">
+        <button id="btn-home-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
         <span id="lbl-home-badge" class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio</span>
-        <select id="sel-home-channel" title="Switch Channel" style="width:auto;padding:4px 8px;font-size:12px;font-weight:700;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:8px;">
+        <select id="sel-home-channel" class="hidden" title="Switch Channel">
           <option value="jaunpur">🟠 Jaunpur Ki Life</option>
           <option value="up">🔵 UP Ki Life</option>
           <option value="bharat">🟢 Bharat Ki Life</option>
@@ -48,7 +49,7 @@
       <div class="topbar-right">
         <button id="btn-home-admin-users" type="button" class="btn-ghost hidden" title="Manage Users & Approvals"><span class="ms-ico">manage_accounts</span> Users</button>
         <span id="lbl-home-cloud" class="cloud-pill">☁️ Supabase Ready</span>
-        <button id="btn-home-logout" type="button" class="btn-ghost"><span class="ms-ico">logout</span> Logout</button>
+        <button id="btn-home-logout" type="button" class="btn-ghost hidden"><span class="ms-ico">logout</span> Logout</button>
       </div>
     </header>
     <div class="home-body">
@@ -80,25 +81,24 @@
   </section>
 
   <!-- MAIN 3-COLUMN PRO FUSION STUDIO v4 -->
-  <section id="studio-view" class="studio-shell hidden">
+  <section id="studio-view" class="studio-shell mob-mode-edit hidden">
     <header class="topbar">
       <div class="topbar-left" style="gap:8px;">
-        <button id="btn-go-home" type="button" class="btn-ghost" title="My Journeys Home"><span class="ms-ico">home</span> Journeys</button>
-        <select id="sel-studio-channel" title="Switch Channel" style="width:auto;padding:4px 8px;font-size:11px;font-weight:700;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:8px;">
+        <button id="btn-studio-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
+        <button id="btn-go-home" type="button" class="btn-ghost hidden" title="My Journeys Home"><span class="ms-ico">home</span> Journeys</button>
+        <select id="sel-studio-channel" class="hidden" title="Switch Channel">
           <option value="jaunpur">🟠 Jaunpur Ki Life</option>
           <option value="up">🔵 UP Ki Life</option>
           <option value="bharat">🟢 Bharat Ki Life</option>
           <option value="routemath">🟣 Route Math</option>
         </select>
-        <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:165px;padding:4px 8px;font-size:12px;font-weight:700;" />
+        <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:185px;padding:4px 8px;font-size:12px;font-weight:700;" />
         <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
       </div>
       <div class="topbar-right">
-        <button id="btn-export-json" type="button" class="btn-ghost" title="Export Journey JSON"><span class="ms-ico">download</span> JSON</button>
-        <label class="btn-ghost" style="cursor:pointer;margin:0;" title="Import Journey JSON"><span class="ms-ico">upload_file</span> Import<input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" /></label>
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
         <button id="btn-studio-admin-users" type="button" class="btn-ghost hidden" title="Manage Users & Approvals"><span class="ms-ico">manage_accounts</span> Users</button>
-        <button id="btn-logout" type="button" class="btn-ghost"><span class="ms-ico">logout</span> Logout</button>
+        <button id="btn-logout" type="button" class="btn-ghost hidden"><span class="ms-ico">logout</span> Logout</button>
       </div>
     </header>
 
@@ -602,6 +602,45 @@
     </div>
   </div>
 
+    <!-- STICKY MOBILE MODE BAR (Visible <= 820px inside Studio) -->
+  <nav id="mobile-mode-bar" class="mobile-mode-bar hidden" aria-label="Mobile Studio View">
+    <button id="btn-mob-edit" type="button" class="mob-mode-btn active"><span class="ms-ico">tune</span> Edit</button>
+    <button id="btn-mob-preview" type="button" class="mob-mode-btn"><span class="ms-ico">movie</span> Preview</button>
+  </nav>
+
+  <!-- LEFT SLIDE-OVER NAVIGATION DRAWER (☰) -->
+  <div id="nav-drawer-backdrop" class="drawer-backdrop hidden">
+    <aside id="nav-drawer" class="nav-drawer" aria-label="Studio Navigation">
+      <div class="drawer-head">
+        <div>
+          <div style="font-weight:800;font-size:14px;color:#f8fafc;">🟠 MapStudio <span class="pro">PRO v2</span></div>
+          <div id="drawer-user-info" style="font-size:11px;color:#94a3b8;margin-top:2px;">Creator</div>
+        </div>
+        <button id="btn-drawer-close" type="button" class="btn-xs" title="Close Menu">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-sec-lbl">Channels</div>
+        <div id="drawer-channels-list" class="drawer-list"></div>
+
+        <div class="drawer-sec-lbl">Workspace</div>
+        <div class="drawer-list">
+          <button id="btn-drawer-home" type="button" class="drawer-item"><span class="ms-ico">home</span> My Journeys (Home)</button>
+          <button id="btn-drawer-new" type="button" class="drawer-item"><span class="ms-ico">add_circle</span> Create New Journey</button>
+        </div>
+
+        <div class="drawer-sec-lbl">Studio Settings &amp; Backup</div>
+        <div class="drawer-list">
+          <button id="btn-export-json" type="button" class="drawer-item"><span class="ms-ico">download</span> Export Journey JSON</button>
+          <label class="drawer-item" style="cursor:pointer;margin:0;"><span class="ms-ico">upload_file</span> Import Journey JSON<input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" /></label>
+          <button id="btn-drawer-admin-users" type="button" class="drawer-item hidden"><span class="ms-ico">manage_accounts</span> User Approvals (Admin)</button>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button id="btn-drawer-logout" type="button" class="drawer-item drawer-logout"><span class="ms-ico">logout</span> Logout</button>
+      </div>
+    </aside>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -614,7 +653,7 @@
       }
     }
   </script>
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="/js/app.js"></script>
 
   <!-- ADMIN USERS APPROVAL MODAL -->
   <div id="admin-users-modal" class="modal-backdrop hidden">
