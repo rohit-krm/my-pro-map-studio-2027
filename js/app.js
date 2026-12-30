@@ -113,11 +113,14 @@ const state = {
     vehSize: 1.2,
     cameraMode: 'smooth_follow',
     variant: 'suv',
+    modelAssetSlug: '',
     flightColor: '#00f0ff',
     roadPatternSlug: 'road-highway-dark',
     roadLightsOn: false,
     convoyCount: 1,
     showLabels: false,
+    labelFilter: 'popular_cities',
+    labelStyle: 'upright',
     labelSize: 1.0,
     cost: 180,
     cta: JAUNPUR_CONFIG.defaultEndingCta
@@ -136,7 +139,7 @@ const state = {
   costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
   kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
-  outro: { style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showKm: true, showTime: true, showCost: true, customSummary: '', yPct: 84 },
+  outro: { enabled: true, style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showKm: true, showTime: true, showCost: true, customSummary: '', yPct: 84 },
   shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
@@ -468,8 +471,11 @@ function resolveDriveWithSponsorOrbits(rawDriveSec) {
   };
 }
 
+function getOutroHoldSec() {
+  return state.outro?.enabled === false ? 0.35 : Math.max(3.5, Number(state.trip.endHoldSec) || 3.5);
+}
 function getTotalSec() {
-  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + getTotalStagesDriveSec() + getSponsorOrbitTotalSec() + Math.max(3.5, Number(state.trip.endHoldSec) || 3.5);
+  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + getTotalStagesDriveSec() + getSponsorOrbitTotalSec() + getOutroHoldSec();
 }
 function fmtSec(s) { return `${Math.max(0, Number(s) || 0).toFixed(1)}s`; }
 
@@ -711,14 +717,14 @@ async function loadStudioAssets() {
     const d = await r.json();
     if (r.ok && d.ok && Array.isArray(d.assets)) {
       window.STUDIO_ASSETS = d.assets;
-      // Refresh Stage 1 & Stage 2+ headers & train variant dropdowns live
+      // Refresh Stage 1 & Stage 2+ headers, DB .glb model dropdowns & patterns live
       syncStage1Accordion();
-      if (state.routeMode === 'train') {
-        state.trip.variant = populateVariantSelect($('sel-s1-variant'), 'train', state.trip.variant) || getDefaultVariant('train');
-      }
+      const s1ModeNow = state.routeMode || 'road';
+      state.trip.variant = populateVariantSelect($('sel-s1-variant'), s1ModeNow, state.trip.modelAssetSlug || state.trip.variant) || getDefaultVariant(s1ModeNow);
       if ($('sel-s1-pattern')) {
-        state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), state.routeMode || 'road', state.trip.roadPatternSlug);
+        state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), s1ModeNow, state.trip.roadPatternSlug);
       }
+      if (typeof autoHydrateStageDbGlbs === 'function') autoHydrateStageDbGlbs();
       if (typeof renderLegsList === 'function') renderLegsList();
     }
   } catch {}
@@ -1493,13 +1499,16 @@ function syncInputs() {
   }
   if ($('sel-s1-cammode')) $('sel-s1-cammode').value = state.trip.cameraMode || state.camera.mode || 'smooth_follow';
   if ($('chk-s1-labels')) $('chk-s1-labels').checked = Boolean(state.trip.showLabels);
+  $('wrap-s1-label-opts')?.classList.toggle('hidden', !state.trip.showLabels);
+  if ($('sel-s1-labelfilter')) $('sel-s1-labelfilter').value = state.trip.labelFilter || 'popular_cities';
+  if ($('sel-s1-labelstyle')) $('sel-s1-labelstyle').value = state.trip.labelStyle || 'upright';
   if ($('inp-s1-labelsize')) {
     const ls1 = Number(state.trip.labelSize) || 1.0;
     $('inp-s1-labelsize').value = ls1;
     if ($('val-s1-labelsize')) $('val-s1-labelsize').textContent = `${ls1.toFixed(2).replace(/\.00$/, '.0')}x`;
   }
   if ($('sel-s1-mode')) $('sel-s1-mode').value = state.routeMode || 'road';
-  state.trip.variant = populateVariantSelect($('sel-s1-variant'), state.routeMode || 'road', state.trip.variant) || getDefaultVariant(state.routeMode || 'road');
+  state.trip.variant = populateVariantSelect($('sel-s1-variant'), state.routeMode || 'road', state.trip.modelAssetSlug || state.trip.variant) || getDefaultVariant(state.routeMode || 'road');
   if ($('sel-s1-sound')) $('sel-s1-sound').value = state.trip.soundMode || 'auto';
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
   $('wrap-s1-flightcol')?.classList.toggle('hidden', state.routeMode !== 'flight');
@@ -1572,6 +1581,8 @@ function syncInputs() {
   if ($('inp-km-size')) { $('inp-km-size').value = state.kmChip.fontSize || 16; $('val-km-size').textContent = `${state.kmChip.fontSize || 16}px`; }
   if ($('inp-km-color')) $('inp-km-color').value = state.kmChip.color || '#38bdf8';
   if ($('chk-km-bg')) $('chk-km-bg').checked = state.kmChip.showBg !== false;
+  if ($('inp-outro-on')) $('inp-outro-on').checked = state.outro.enabled !== false;
+  if (typeof syncHookOutroToggleUI === 'function') syncHookOutroToggleUI();
   if ($('sel-outro-style')) $('sel-outro-style').value = state.outro.style || 'pop_zoom_neon';
   if ($('inp-outro-dur')) { $('inp-outro-dur').value = state.trip.endHoldSec || 3.5; $('val-outro-dur').textContent = `${(state.trip.endHoldSec || 3.5).toFixed(1)}s`; }
   if ($('sel-outro-fx')) $('sel-outro-fx').value = state.outro.fx || 'confetti';
@@ -1834,7 +1845,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelSize = Number(state.trip.labelSize) || 1.0;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -1871,7 +1882,11 @@ async function rebuildRoute() {
       roadLightsOn: Boolean(lg.roadLightsOn),
       convoyCount: Math.max(1, Math.min(7, Number(lg.convoyCount) || 1)),
       showLabels: Boolean(lg.showLabels),
-      labelSize: Number(lg.labelSize) || 1.0
+      labelFilter: lg.labelFilter || 'popular_cities',
+      labelStyle: lg.labelStyle || 'upright',
+      labelSize: Number(lg.labelSize) || 1.0,
+      modelAssetSlug: lg.modelAssetSlug || '',
+      trainCoaches: Number(lg.trainCoaches) || Number(state.trainCoaches) || 5
     });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
@@ -2751,6 +2766,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   if (isEnd) {
     // Immediately hide WebGL flight/road/rail tracks before camera jump so ZERO 1-frame blink or overshoot occurs!
     setTrackModeVisibility('none');
+    if (state.outro?.enabled === false) {
+      activeBearing = smoothBearing;
+      map.jumpTo({
+        center: [finalEnd.lng, finalEnd.lat],
+        zoom: smoothZoom,
+        pitch: smoothTilt,
+        bearing: activeBearing,
+        padding: { top: shiftDownPx * 2, bottom: 0, left: 0, right: 0 }
+      });
+    } else {
     const outroFitZ = Math.max(2.0, fitZ - 0.12);
     const oStyle = state.outro?.style || 'pop_zoom_neon';
     if (oStyle === 'hero_freeze') {
@@ -2820,6 +2845,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         bearing: activeBearing,
         padding: { top: Math.round(shiftDownPx * 2 * (1 - endK)), bottom: 0, left: 0, right: 0 }
       });
+    }
     }
   } else if (orbitShop) {
     // Sprint 4A: Calm Center-Locked Promo Spotlight (+0.9 max zoom, ±24° calm sweep, exact screen center!)
@@ -2987,7 +3013,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   if (isEnd) {
     setTrackModeVisibility('none');
-    if (state.outro?.showNeon !== false && outroElapsed >= 0.6 && state.routeTable?.totalKm > 0) {
+    if (state.outro?.enabled !== false && state.outro?.showNeon !== false && outroElapsed >= 0.6 && state.routeTable?.totalKm > 0) {
       const revTraceProg = easeInOutCubic(Math.min(1, (outroElapsed - 0.6) / 1.4));
       const totalKmEnd = state.routeTable.totalKm;
       const revSpanKm = totalKmEnd * revTraceProg;
@@ -3070,7 +3096,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     } else if (curMode === 'train') {
       const rawTrainVar = activeSegNow?.variant || getDefaultVariant('train');
       const dbTrainAsset = getTrainDbAssetBySlug(rawTrainVar);
-      const coaches = Math.max(2, Math.min(12, Number(dbTrainAsset?.coach_count) || state.trainCoaches || 5));
+      const coaches = Math.max(2, Math.min(12, Number(dbTrainAsset?.coach_count) || Number(activeSegNow?.trainCoaches) || state.trainCoaches || 5));
       const trainVar = ['express', 'vande_bharat', 'metro'].includes(rawTrainVar)
         ? rawTrainVar
         : (/vande/i.test(rawTrainVar) ? 'vande_bharat' : /metro/i.test(rawTrainVar) ? 'metro' : 'express');
@@ -3297,7 +3323,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
     drawRadarPin(ctx, ePt.x, ePt.y, 17 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
     // MEGA Finale Celebration right as car arrives (clears in 1.6s before full zoom-out settles!)
-    if (isEnd && outroElapsed <= 1.75 && state.outro?.fx && state.outro.fx !== 'none') {
+    if (isEnd && state.outro?.enabled !== false && outroElapsed <= 1.75 && state.outro?.fx && state.outro.fx !== 'none') {
       drawCelebrationBurst(ctx, ePt.x, ePt.y - 22, outroElapsed, state.outro.fx, 'mega');
     }
   }
@@ -3345,10 +3371,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   lastPipRects = drawPipLayers(ctx, w, h, state.pips, s);
   lastOverlayRects = drawCustomOverlays(ctx, w, h, state.overlays, s);
 
-  if (isEnd) {
+  if (isEnd && state.outro?.enabled !== false) {
     const totalJourneyMins = computeStageClockSchedule().reduce((a, sc) => a + (sc.realMins || 0), 0);
     const endingTimeLabel = totalJourneyMins > 0 ? formatMinutesHuman(totalJourneyMins) : state.trip.timeLabel;
     lastOutroRect = drawMinimalEnding(ctx, w, h, state.routeTable.totalKm, endingTimeLabel, legState.totalCost, state.trip.cta, Math.min(1, (rawDriveSec - totalDriveWithOrbits) / 0.5), state.outro);
+  } else if (isEnd) {
+    lastOutroRect = null;
   }
 }
 
@@ -3473,8 +3501,10 @@ $('btn-exp-start')?.addEventListener('click', async () => {
             sfxEvents.push({ sec: 0.04, type: 'hook_riser', dur: Math.min(2.2, Math.max(1.2, hookDurE - 0.15)) });
             sfxEvents.push({ sec: hookDurE, type: 'whoosh' });
           }
-          sfxEvents.push({ sec: outroStartE, type: 'whoosh' });
-          sfxEvents.push({ sec: outroStartE + 0.08, type: 'pop' });
+          if (state.outro?.enabled !== false) {
+            sfxEvents.push({ sec: outroStartE, type: 'whoosh' });
+            sfxEvents.push({ sec: outroStartE + 0.08, type: 'pop' });
+          }
 
           let prevOrbitId = null;
           for (let t = hookDurE + glideDurE; t < outroStartE; t += 0.12) {
@@ -3633,36 +3663,122 @@ $('btn-exp-start')?.addEventListener('click', async () => {
   }
 });
 
+const stageActiveTabs = { s1: 'route' };
+
+function setStage1ActiveTab(tabKey = 'route') {
+  stageActiveTabs.s1 = tabKey || 'route';
+  const body = $('stage1-acc-body');
+  if (!body) return;
+  body.querySelectorAll('[data-stage-tabs="s1"] .stage-tab-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.stab === stageActiveTabs.s1);
+  });
+  body.querySelectorAll(':scope > .stage-tab-pane').forEach((p) => {
+    p.classList.toggle('hidden', p.dataset.spane !== stageActiveTabs.s1);
+  });
+}
+
+$('stage1-acc-body')?.querySelectorAll('[data-stage-tabs="s1"] .stage-tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setStage1ActiveTab(btn.dataset.stab));
+});
+
+function getOnRoadDbAsset(slug, mode = '') {
+  if (!slug) return null;
+  return (window.STUDIO_ASSETS || []).find(
+    (a) => a.is_active !== false && a.placement === 'on_road' && a.slug === slug && (!mode || a.mode === mode || a.mode === 'general')
+  ) || null;
+}
+
 function getVariantOptionsForMode(mode = 'road') {
+  const dbModels = (window.STUDIO_ASSETS || [])
+    .filter((a) => a.is_active !== false && a.placement === 'on_road' && a.mode === mode)
+    .map((a) => ({
+      v: a.slug,
+      l: `${a.asset_type === 'glb' && a.file_url ? '🧊 ' : ''}${a.name}${a.coach_count ? ` (${a.coach_count}C)` : ''}`
+    }));
+  let defaults;
   if (mode === 'train') {
-    const dbTrains = (window.STUDIO_ASSETS || [])
-      .filter((a) => a.is_active !== false && a.placement === 'on_road' && a.mode === 'train')
-      .map((a) => ({
-        v: a.slug,
-        l: `${a.name}${a.coach_count ? ` (${a.coach_count}C)` : ''}`
-      }));
-    const defaults = [
+    defaults = [
       { v: 'express', l: 'Express (Blue/Red)' },
       { v: 'vande_bharat', l: 'Vande Bharat' },
       { v: 'metro', l: 'Metro' }
     ];
-    const seen = new Set(dbTrains.map((x) => x.v));
-    return [...dbTrains, ...defaults.filter((d) => !seen.has(d.v))];
-  }
-  if (mode === 'flight') {
-    return [
+  } else if (mode === 'flight') {
+    defaults = [
       { v: 'airliner', l: '✈️ 3D Airliner' },
       { v: 'helicopter', l: '🚁 3D Helicopter' }
     ];
+  } else if (mode === 'walk') {
+    defaults = [{ v: 'walker', l: '🚶 Walker' }];
+  } else {
+    defaults = [
+      { v: 'suv', l: '🚙 3D SUV' },
+      { v: 'sedan', l: '🚗 3D Sedan' },
+      { v: 'auto', l: '🛺 3D Auto' }
+    ];
   }
-  if (mode === 'walk') {
-    return [{ v: 'walker', l: '🚶 Walker' }];
+  const seen = new Set(dbModels.map((x) => x.v));
+  return [...dbModels, ...defaults.filter((d) => !seen.has(d.v))];
+}
+
+async function applyStageModelSelection(stageKey, slug, mode, spinnerEl = null, onAfter = null) {
+  const asset = getOnRoadDbAsset(slug, mode);
+  const hasRemoteGlb = Boolean(asset && asset.asset_type === 'glb' && asset.file_url && String(asset.file_url).trim().startsWith('http'));
+  if (hasRemoteGlb) {
+    if (spinnerEl) spinnerEl.classList.remove('hidden');
+    await glbEngine.loadStageGlbUrl(
+      stageKey,
+      asset.file_url,
+      asset.name || asset.slug,
+      ({ name }) => {
+        if (spinnerEl) spinnerEl.classList.add('hidden');
+        if (stageKey === 's1') {
+          if ($('lbl-s1-glb')) $('lbl-s1-glb').textContent = name.slice(0, 18);
+          $('btn-s1-glb-clear')?.classList.remove('hidden');
+        }
+        renderFrame(curSec, true, 0.033);
+        if (onAfter) onAfter(true);
+      },
+      () => {
+        if (spinnerEl) spinnerEl.classList.add('hidden');
+        if (glbEngine.isStageGlbRemote(stageKey)) glbEngine.clearStageGlb(stageKey);
+        toast('⚠️ Remote .GLB load failed — using built-in 3D model');
+        renderFrame(curSec, true, 0.033);
+        if (onAfter) onAfter(false);
+      }
+    );
+  } else {
+    if (glbEngine.isStageGlbRemote(stageKey)) {
+      glbEngine.clearStageGlb(stageKey);
+      if (stageKey === 's1') {
+        if ($('lbl-s1-glb')) $('lbl-s1-glb').textContent = 'Upload .glb';
+        $('btn-s1-glb-clear')?.classList.add('hidden');
+      }
+    }
+    renderFrame(curSec, true, 0.033);
+    if (onAfter) onAfter(false);
   }
-  return [
-    { v: 'suv', l: '🚙 3D SUV' },
-    { v: 'sedan', l: '🚗 3D Sedan' },
-    { v: 'auto', l: '🛺 3D Auto' }
-  ];
+}
+
+function autoHydrateStageDbGlbs() {
+  if (state.trip.modelAssetSlug) {
+    applyStageModelSelection('s1', state.trip.modelAssetSlug, state.routeMode || 'road', $('s1-glb-spinner'));
+  }
+  (state.legs || []).forEach((lg) => {
+    if (lg && lg.id && lg.modelAssetSlug) {
+      applyStageModelSelection(lg.id, lg.modelAssetSlug, lg.mode || 'road', null, () => {
+        if (typeof renderLegsList === 'function') renderLegsList();
+      });
+    }
+  });
+}
+
+function syncHookOutroToggleUI() {
+  const hookOn = state.hook.enabled !== false;
+  const outroOn = state.outro.enabled !== false;
+  if ($('inp-hook-on')) $('inp-hook-on').checked = hookOn;
+  if ($('inp-outro-on')) $('inp-outro-on').checked = outroOn;
+  $('wrap-hook-settings')?.classList.toggle('hidden', !hookOn);
+  $('wrap-outro-settings')?.classList.toggle('hidden', !outroOn);
 }
 
 function getDefaultVariant(mode = 'road') {
@@ -3687,6 +3803,7 @@ function resolveStageSoundProfile(seg) {
 
 $('sel-s1-mode')?.addEventListener('change', (e) => {
   state.routeMode = e.target.value || 'road';
+  state.trip.modelAssetSlug = '';
   state.trip.variant = populateVariantSelect($('sel-s1-variant'), state.routeMode, state.trip.variant) || getDefaultVariant(state.routeMode);
   if (state.routeMode === 'flight' && (Number(state.trip.stageZoom) || 14.2) > 9.0) {
     state.trip.stageZoom = 6.0;
@@ -3695,6 +3812,14 @@ $('sel-s1-mode')?.addEventListener('change', (e) => {
   }
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
   $('wrap-s1-flightcol')?.classList.toggle('hidden', state.routeMode !== 'flight');
+  const showPatMode = state.routeMode === 'road' || state.routeMode === 'train';
+  $('wrap-s1-pattern')?.classList.toggle('hidden', !showPatMode);
+  $('wrap-s1-lights')?.classList.toggle('hidden', state.routeMode !== 'road');
+  $('wrap-s1-convoy')?.classList.toggle('hidden', state.routeMode !== 'road');
+  if (showPatMode && $('sel-s1-pattern')) {
+    state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), state.routeMode, getDefaultRoadPatternSlug(state.routeMode));
+  }
+  applyStageModelSelection('s1', state.trip.variant, state.routeMode, $('s1-glb-spinner'));
   syncStage1Accordion();
   markDirty();
   rebuildRoute();
@@ -3708,7 +3833,20 @@ $('sel-s1-cammode')?.addEventListener('change', (e) => {
 });
 $('chk-s1-labels')?.addEventListener('change', (e) => {
   state.trip.showLabels = e.target.checked;
+  $('wrap-s1-label-opts')?.classList.toggle('hidden', !state.trip.showLabels);
   if (state.legSegments?.[0]) state.legSegments[0].showLabels = state.trip.showLabels;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('sel-s1-labelfilter')?.addEventListener('change', (e) => {
+  state.trip.labelFilter = e.target.value || 'popular_cities';
+  if (state.legSegments?.[0]) state.legSegments[0].labelFilter = state.trip.labelFilter;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('sel-s1-labelstyle')?.addEventListener('change', (e) => {
+  state.trip.labelStyle = e.target.value || 'upright';
+  if (state.legSegments?.[0]) state.legSegments[0].labelStyle = state.trip.labelStyle;
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
@@ -3762,10 +3900,16 @@ $('inp-s1-flightcol')?.addEventListener('input', (e) => {
   renderFrame(curSec, true, 0.033);
 });
 $('sel-s1-variant')?.addEventListener('change', (e) => {
-  state.trip.variant = e.target.value || getDefaultVariant(state.routeMode);
-  if (state.legSegments?.[0]) state.legSegments[0].variant = state.trip.variant;
+  const chosen = e.target.value || getDefaultVariant(state.routeMode);
+  state.trip.variant = chosen;
+  const dbAst = getOnRoadDbAsset(chosen, state.routeMode || 'road');
+  state.trip.modelAssetSlug = (dbAst && dbAst.asset_type === 'glb' && dbAst.file_url) ? chosen : '';
+  if (state.legSegments?.[0]) {
+    state.legSegments[0].variant = chosen;
+    state.legSegments[0].modelAssetSlug = state.trip.modelAssetSlug;
+  }
   markDirty();
-  renderFrame(curSec, true, 0.033);
+  applyStageModelSelection('s1', chosen, state.routeMode || 'road', $('s1-glb-spinner'));
 });
 $('sel-s1-sound')?.addEventListener('change', (e) => {
   state.trip.soundMode = e.target.value || 'auto';
@@ -3797,7 +3941,24 @@ $('btn-pick-start').addEventListener('click', () => enterPickMode('start'));
 $('btn-pick-end').addEventListener('click', () => enterPickMode('end'));
 $('btn-add-stop').addEventListener('click', () => enterPickMode('stop'));
 
-$('inp-hook-on').addEventListener('change', (e) => { state.hook.enabled = e.target.checked; renderKeyframes(); renderFrame(curSec, true, 0.033); });
+$('inp-hook-on').addEventListener('change', (e) => {
+  state.hook.enabled = e.target.checked;
+  syncHookOutroToggleUI();
+  if (!state.hook.enabled) curSec = 0;
+  syncStage1Accordion();
+  renderLegsList();
+  renderKeyframes();
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-outro-on')?.addEventListener('change', (e) => {
+  state.outro.enabled = e.target.checked;
+  syncHookOutroToggleUI();
+  if (curSec > getTotalSec()) curSec = getTotalSec();
+  renderKeyframes();
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
 $('inp-hook-style').addEventListener('change', (e) => { state.hook.style = e.target.value; renderFrame(curSec, true, 0.033); });
 $('inp-hook-title-on').addEventListener('change', (e) => { state.hook.titleOn = e.target.checked; renderFrame(curSec, true, 0.033); });
 $('inp-hook-title').addEventListener('input', (e) => { state.hook.title = e.target.value; renderFrame(curSec, true, 0.033); });
@@ -4325,133 +4486,192 @@ function renderLegsList() {
   if (!el) return;
   el.innerHTML = '';
   if (!state.legs || !state.legs.length) return;
-  const icons = { road: '🚗', walk: '🚶', train: '🚆', flight: '✈️' };
   const sched = computeStageClockSchedule();
   state.legs.forEach((lg, idx) => {
     if (!lg.realTime) lg.realTime = '30m';
     const stageNum = idx + 2;
     const isOpen = openStageIdx === idx + 1;
+    const activeTab = stageActiveTabs[lg.id] || 'route';
     const prevName = idx === 0 ? state.end.name : (state.legs[idx - 1]?.name || `Stage ${idx + 1}`);
     const sc = sched[idx + 1] || { startMins: parseStartClockMinutes(state.clock.startTime) + 60 };
     const startHHMM = formatMinutesToHHMM(sc.startMins);
+    const modeNow = lg.mode || 'road';
+    const curVariantVal = lg.modelAssetSlug || lg.variant || getDefaultVariant(modeNow);
     const wrap = document.createElement('div');
-    wrap.className = `stage-group mode-${lg.mode || 'road'}`;
+    wrap.className = `stage-group mode-${modeNow}`;
     wrap.innerHTML = `
-      <div class="halt-connector">
-        <span>⏳ Wait before S${stageNum}:</span>
-        <input type="number" min="0" data-k="haltMins" value="${lg.haltMins ?? 0}" style="width:50px;padding:2px 4px;font-size:11px;" title="Wait minutes before Stage ${stageNum}" />
-        <span>m</span>
-        <select data-k="haltEffect" style="flex:1;padding:2px 4px;font-size:10px;">
-          <option value="clock_spin" ${(!lg.haltEffect || lg.haltEffect === 'clock_spin') ? 'selected' : ''}>🕰️ Center Clock Spin</option>
-          <option value="zoom_swap" ${lg.haltEffect === 'zoom_swap' ? 'selected' : ''}>⚡ Zoom Swap</option>
-          <option value="title_cut" ${lg.haltEffect === 'title_cut' ? 'selected' : ''}>🎬 Title Cut</option>
-        </select>
-      </div>
       <div class="acc-head stage-col-${(idx + 1) % 4} ${isOpen ? 'open' : ''}" data-act="acc">
-        <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${getHeaderModeIconHtml(lg.mode || 'road')} ${lg.name || 'Next Stop'}</span>
+        <span>${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${getHeaderModeIconHtml(modeNow)} ${lg.name || 'Next Stop'}</span>
         <span class="acc-meta">${(() => { const rg = getStageVideoTimeRanges()[idx + 1]; return rg ? `${fmtMinSec(rg.startSec)}–${fmtMinSec(rg.endSec)} • ${rg.durSec}s` : `${Math.round(lg.durSec || 12)}s`; })()}</span>
       </div>
       <div class="stop-card acc-body ${isOpen ? '' : 'collapsed'}">
-        <div class="stop-head">
-          <span class="hint">From: <strong>${prevName}</strong></span>
-          <div style="display:flex;gap:4px">
-            <button class="btn-xs" data-act="pin" title="Pin on Map">📌 Map</button>
-            <button class="btn-xs btn-danger" data-act="del">✕</button>
+        <div class="stage-tabs" data-stage-tabs="${lg.id}">
+          <button type="button" class="stage-tab-btn ${activeTab === 'route' ? 'active' : ''}" data-stab="route">Route</button>
+          <button type="button" class="stage-tab-btn ${activeTab === 'look' ? 'active' : ''}" data-stab="look">Look</button>
+          <button type="button" class="stage-tab-btn ${activeTab === 'trip' ? 'active' : ''}" data-stab="trip">Trip</button>
+          <button type="button" class="stage-tab-btn ${activeTab === 'labels' ? 'active' : ''}" data-stab="labels">Labels</button>
+          <button type="button" class="stage-tab-btn ${activeTab === 'shot' ? 'active' : ''}" data-stab="shot">Shot</button>
+        </div>
+
+        <!-- TAB 1: ROUTE -->
+        <div class="stage-tab-pane ${activeTab === 'route' ? '' : 'hidden'}" data-spane="route">
+          <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:6px;">Mode
+            <select data-k="mode" style="width:100%;margin-top:2px;">
+              <option value="road" ${modeNow === 'road' ? 'selected' : ''}>🚗 Car / Road</option>
+              <option value="train" ${modeNow === 'train' ? 'selected' : ''}>🚆 Train</option>
+              <option value="flight" ${modeNow === 'flight' ? 'selected' : ''}>✈️ Flight</option>
+              <option value="walk" ${modeNow === 'walk' ? 'selected' : ''}>🚶 Walk</option>
+            </select>
+          </label>
+          <div class="stage-locked-start">
+            <span>🟢 Start: <strong>${prevName}</strong></span>
+            <span class="stage-locked-badge">Auto-locked</span>
+          </div>
+          <div class="row-between" style="margin-bottom:4px;">
+            <span class="lbl" style="font-size:11px;">🔴 End Location</span>
+            <button type="button" class="btn-xs" data-act="pin" title="Pin on Map">📌 Map</button>
+          </div>
+          <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Stage ${stageNum} End Name..." style="margin-bottom:5px;" />
+          <input type="text" data-act="legcoords" value="${Number(lg.lat).toFixed(5)}, ${Number(lg.lng).toFixed(5)}" placeholder="End Lat, Lng (e.g. 25.70, 82.50)" style="font-size:11px;" />
+          <label class="btn-upload-inline" style="margin-top:6px;font-size:11px;">🖼️ End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
+          <label class="slider-lbl" style="margin-top:5px;">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
+        </div>
+
+        <!-- TAB 2: LOOK -->
+        <div class="stage-tab-pane ${activeTab === 'look' ? '' : 'hidden'}" data-spane="look">
+          <div class="row" style="gap:6px;align-items:flex-end;">
+            <label style="flex:1;font-size:10px;color:#94a3b8;">3D Model
+              <select data-k="variant" style="width:100%;margin-top:2px;">
+                ${getVariantOptionsForMode(modeNow).map((o) => `<option value="${o.v}" ${curVariantVal === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}
+              </select>
+            </label>
+            <span class="glb-spinner hidden" data-role="glb-spin" title="Loading 3D .GLB..."></span>
+            <button type="button" class="btn-xs" data-act="leg-glb-rot" style="height:30px;" title="Rotate 3D .GLB 90°">↻ 90°</button>
+          </div>
+          <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
+            <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span>${glbEngine.hasStageGlb(lg.id) ? glbEngine.getStageGlbName(lg.id).slice(0, 18) : 'Upload .glb'}</span> <input type="file" accept=".glb,.gltf" class="hidden" data-act="leg-glb" /></label>
+            <button type="button" class="btn-xs btn-danger ${glbEngine.hasStageGlb(lg.id) ? '' : 'hidden'}" data-act="leg-glb-clear" title="Remove Stage .GLB">✕</button>
+          </div>
+          <label class="slider-lbl" style="margin-top:8px;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
+          ${(modeNow === 'road' || modeNow === 'train') ? `
+          <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
+            <label style="flex:1;font-size:10px;color:#94a3b8;">Road Pattern
+              <select data-k="roadPatternSlug" style="width:100%;margin-top:2px;">
+                ${getRoadPatternOptionsForMode(modeNow).map((p) => `<option value="${p.slug}" ${(lg.roadPatternSlug || getDefaultRoadPatternSlug(modeNow)) === p.slug ? 'selected' : ''}>${p.name}</option>`).join('')}
+              </select>
+            </label>
+            ${modeNow === 'road' ? `
+            <label class="row-between" style="width:94px;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
+              <span>💡 Lights</span>
+              <input type="checkbox" data-k="roadLightsOn" ${lg.roadLightsOn ? 'checked' : ''} />
+            </label>` : ''}
+          </div>
+          <label class="slider-lbl" style="margin-top:6px;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>` : ''}
+          ${modeNow === 'road' ? `
+          <label class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong>${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}</strong><input type="range" data-k="convoyCount" min="1" max="7" step="1" value="${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}" /></label>` : ''}
+          ${modeNow === 'train' ? `
+          <label class="slider-lbl" style="margin-top:6px;">🚆 Coaches <strong>${Math.max(2, Math.min(12, Number(lg.trainCoaches) || state.trainCoaches || 5))}</strong><input type="range" data-k="trainCoaches" min="2" max="12" step="1" value="${Math.max(2, Math.min(12, Number(lg.trainCoaches) || state.trainCoaches || 5))}" /></label>` : ''}
+          ${modeNow === 'flight' ? `
+          <label class="row-between" style="margin-top:6px;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
+            <span>✨ Flight Neon Color</span>
+            <input type="color" data-k="flightColor" value="${lg.flightColor || '#00f0ff'}" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
+          </label>` : ''}
+        </div>
+
+        <!-- TAB 3: TRIP -->
+        <div class="stage-tab-pane ${activeTab === 'trip' ? '' : 'hidden'}" data-spane="trip">
+          <div class="row" style="gap:6px;">
+            <label style="flex:1;font-size:10px;color:#94a3b8;">🕐 Start Time
+              <input type="time" data-act="stageStartTime" value="${startHHMM}" style="width:100%;margin-top:2px;" title="Auto-synced with Wait mins" />
+            </label>
+            <label style="width:76px;font-size:10px;color:#94a3b8;">⏳ Wait (m)
+              <input type="number" min="0" data-k="haltMins" value="${lg.haltMins ?? 0}" style="width:100%;margin-top:2px;" />
+            </label>
+          </div>
+          <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">Transition
+            <select data-k="haltEffect" style="width:100%;margin-top:2px;">
+              <option value="clock_spin" ${(!lg.haltEffect || lg.haltEffect === 'clock_spin') ? 'selected' : ''}>🕰️ Clock Spin</option>
+              <option value="zoom_swap" ${lg.haltEffect === 'zoom_swap' ? 'selected' : ''}>⚡ Zoom Swap</option>
+              <option value="title_cut" ${lg.haltEffect === 'title_cut' ? 'selected' : ''}>🎬 Title Cut</option>
+            </select>
+          </label>
+          <div class="row" style="margin-top:6px;gap:6px;">
+            <label style="flex:1;font-size:10px;color:#94a3b8;">Real Time (m)
+              <input type="number" min="1" step="1" data-k="realTime" value="${toSafeMins(lg.realTime, 30)}" placeholder="30" style="width:100%;margin-top:2px;" />
+            </label>
+            <label style="flex:1;font-size:10px;color:#94a3b8;">₹ Cost
+              <input type="number" min="0" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" style="width:100%;margin-top:2px;" />
+            </label>
           </div>
         </div>
-        <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">End Location Name
-          <input type="text" data-k="name" value="${lg.name || ''}" placeholder="Stage ${stageNum} End Name..." style="margin-top:2px" />
-        </label>
-        <label style="display:block;font-size:10px;color:#94a3b8;margin-top:4px;">End Coordinates (Lat, Lng)
-          <input type="text" data-act="legcoords" value="${Number(lg.lat).toFixed(5)}, ${Number(lg.lng).toFixed(5)}" placeholder="End Lat, Lng (e.g. 25.70, 82.50)" style="margin-top:2px;font-size:11px;" />
-        </label>
-        <div class="row" style="margin-top:6px;gap:6px">
-          <label style="flex:1;font-size:10px;color:#94a3b8;">Mode
-            <select data-k="mode" style="width:100%;margin-top:2px">
-              <option value="road" ${lg.mode === 'road' ? 'selected' : ''}>🚗 Car / Road</option>
-              <option value="walk" ${lg.mode === 'walk' ? 'selected' : ''}>🚶 Walk</option>
-              <option value="train" ${lg.mode === 'train' ? 'selected' : ''}>🚆 Train</option>
-              <option value="flight" ${lg.mode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
-            </select>
-          </label>
-          <label style="flex:1;font-size:10px;color:#94a3b8;">3D Model
-            <select data-k="variant" style="width:100%;margin-top:2px">
-              ${getVariantOptionsForMode(lg.mode || 'road').map((o) => `<option value="${o.v}" ${(lg.variant || getDefaultVariant(lg.mode || 'road')) === o.v ? 'selected' : ''}>${o.l}</option>`).join('')}
-            </select>
-          </label>
-          <label style="width:74px;font-size:10px;color:#94a3b8;">₹ Cost
-            <input type="number" min="0" data-k="cost" value="${lg.cost ?? 100}" placeholder="₹" title="Stage Fare (₹)" style="width:100%;margin-top:2px;" />
-          </label>
-        </div>
-        ${lg.mode === 'flight' ? `
-        <label class="row-between" style="margin-top:6px;padding:4px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-          <span>✨ Flight Neon Color</span>
-          <input type="color" data-k="flightColor" value="${lg.flightColor || '#00f0ff'}" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
-        </label>` : ''}
-        ${(lg.mode === 'road' || lg.mode === 'train') ? `
-        <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
-          <label style="flex:1;font-size:10px;color:#94a3b8;">Pattern
-            <select data-k="roadPatternSlug" style="width:100%;margin-top:2px;">
-              ${getRoadPatternOptionsForMode(lg.mode).map((p) => `<option value="${p.slug}" ${(lg.roadPatternSlug || getDefaultRoadPatternSlug(lg.mode)) === p.slug ? 'selected' : ''}>${p.name}</option>`).join('')}
-            </select>
-          </label>
-          ${lg.mode === 'road' ? `
-          <label class="row-between" style="width:94px;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-            <span>💡 Lights</span>
-            <input type="checkbox" data-k="roadLightsOn" ${lg.roadLightsOn ? 'checked' : ''} />
-          </label>` : ''}
-        </div>` : ''}
-        ${lg.mode === 'road' ? `
-        <label class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong>${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}</strong><input type="range" data-k="convoyCount" min="1" max="7" step="1" value="${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}" /></label>` : ''}
-        <div class="row" style="margin-top:6px;gap:6px">
-          <label style="flex:1;font-size:10px;color:#94a3b8;">Start Time (HH:MM)
-            <input type="time" data-act="stageStartTime" value="${startHHMM}" style="width:100%;margin-top:2px;" title="Auto-synced with Wait mins" />
-          </label>
-          <label style="flex:1;font-size:10px;color:#94a3b8;">Real Time (m)
-            <input type="number" min="1" step="1" data-k="realTime" value="${toSafeMins(lg.realTime, 30)}" placeholder="30" style="width:100%;margin-top:2px;" title="Actual travel duration in minutes" />
-          </label>
-        </div>
-        <label class="slider-lbl" style="margin-top:6px">⏱️ Duration (s) <strong>${Math.round(lg.durSec || 12)}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${Math.round(lg.durSec || 12)}" /></label>
-        <div class="row" style="margin-top:4px;gap:8px;">
-          <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong>${(Number(lg.stageZoom) || (lg.mode === 'flight' ? 6.0 : 14.2)).toFixed(1)}</strong><input type="range" data-k="stageZoom" min="2.0" max="17.5" step="0.1" value="${Number(lg.stageZoom) || (lg.mode === 'flight' ? 6.0 : 14.2)}" /></label>
-          <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>
-        </div>
-        <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
-          <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
-            <select data-k="cameraMode" style="width:100%;margin-top:2px;">
-              <option value="smooth_follow" ${(!lg.cameraMode || lg.cameraMode === 'smooth_follow') ? 'selected' : ''}>🎥 Follow (Drone)</option>
-              <option value="steady_north" ${lg.cameraMode === 'steady_north' ? 'selected' : ''}>🧭 North-Up 3D</option>
-              <option value="orbit_360" ${lg.cameraMode === 'orbit_360' ? 'selected' : ''}>🔄 Orbit 360°</option>
-            </select>
-          </label>
-          <label class="row-between" style="flex:1;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-            <span>🏷️ Show Names</span>
+
+        <!-- TAB 4: LABELS -->
+        <div class="stage-tab-pane ${activeTab === 'labels' ? '' : 'hidden'}" data-spane="labels">
+          <label class="row-between" style="padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
+            <span>🏷️ Show Labels</span>
             <input type="checkbox" data-k="showLabels" ${lg.showLabels ? 'checked' : ''} />
           </label>
+          <div class="${lg.showLabels ? '' : 'hidden'}" data-role="label-opts" style="margin-top:8px;">
+            <div class="row" style="gap:6px;">
+              <label style="flex:1;font-size:10px;color:#94a3b8;">Filter
+                <select data-k="labelFilter" style="width:100%;margin-top:2px;">
+                  <option value="popular_cities" ${(!lg.labelFilter || lg.labelFilter === 'popular_cities') ? 'selected' : ''}>Popular Cities Only</option>
+                  <option value="cities_towns" ${lg.labelFilter === 'cities_towns' ? 'selected' : ''}>Cities + Major Towns</option>
+                  <option value="satellite_native" ${lg.labelFilter === 'satellite_native' ? 'selected' : ''}>Satellite Native</option>
+                </select>
+              </label>
+              <label style="width:104px;font-size:10px;color:#94a3b8;">Style
+                <select data-k="labelStyle" style="width:100%;margin-top:2px;">
+                  <option value="upright" ${(!lg.labelStyle || lg.labelStyle === 'upright') ? 'selected' : ''}>Upright</option>
+                  <option value="flat" ${lg.labelStyle === 'flat' ? 'selected' : ''}>Flat</option>
+                </select>
+              </label>
+            </div>
+            <label class="slider-lbl" style="margin-top:8px;">🔤 Font Size <strong>${(Number(lg.labelSize) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="labelSize" min="0.7" max="1.6" step="0.05" value="${Number(lg.labelSize) || 1.0}" /></label>
+          </div>
         </div>
-        <div class="row" style="margin-top:4px;gap:8px;">
-          <label class="slider-lbl" style="flex:1;margin:0;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
-          <label class="slider-lbl" style="flex:1;margin:0;">🔤 Label Size <strong>${(Number(lg.labelSize) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="labelSize" min="0.7" max="1.6" step="0.05" value="${Number(lg.labelSize) || 1.0}" /></label>
+
+        <!-- TAB 5: SHOT -->
+        <div class="stage-tab-pane ${activeTab === 'shot' ? '' : 'hidden'}" data-spane="shot">
+          <label class="slider-lbl">⏱️ Duration (s) <strong>${Math.round(lg.durSec || 12)}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${Math.round(lg.durSec || 12)}" /></label>
+          <label class="slider-lbl" style="margin-top:6px;">🔍 Map Zoom <strong>${(Number(lg.stageZoom) || (modeNow === 'flight' ? 6.0 : 14.2)).toFixed(1)}</strong><input type="range" data-k="stageZoom" min="2.0" max="17.5" step="0.1" value="${Number(lg.stageZoom) || (modeNow === 'flight' ? 6.0 : 14.2)}" /></label>
+          <div class="row" style="margin-top:8px;gap:6px;">
+            <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
+              <select data-k="cameraMode" style="width:100%;margin-top:2px;">
+                <option value="smooth_follow" ${(!lg.cameraMode || lg.cameraMode === 'smooth_follow') ? 'selected' : ''}>Follow Drone</option>
+                <option value="steady_north" ${lg.cameraMode === 'steady_north' ? 'selected' : ''}>North-Up 3D</option>
+                <option value="orbit_360" ${lg.cameraMode === 'orbit_360' ? 'selected' : ''}>Orbit 360°</option>
+              </select>
+            </label>
+            <label style="flex:1;font-size:10px;color:#94a3b8;">🔊 Sound
+              <select data-k="soundMode" style="width:100%;margin-top:2px;">
+                <option value="auto" ${(!lg.soundMode || lg.soundMode === 'auto') ? 'selected' : ''}>Auto</option>
+                <option value="car" ${lg.soundMode === 'car' ? 'selected' : ''}>🚗 Car</option>
+                <option value="train" ${lg.soundMode === 'train' ? 'selected' : ''}>🚆 Train</option>
+                <option value="flight" ${lg.soundMode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
+                <option value="mute" ${lg.soundMode === 'mute' ? 'selected' : ''}>🔇 Mute</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
-        <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
-        <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">🔊 Sound
-          <select data-k="soundMode" style="width:100%;margin-top:2px;">
-            <option value="auto" ${(!lg.soundMode || lg.soundMode === 'auto') ? 'selected' : ''}>Auto</option>
-            <option value="car" ${lg.soundMode === 'car' ? 'selected' : ''}>🚗 Car</option>
-            <option value="train" ${lg.soundMode === 'train' ? 'selected' : ''}>🚆 Train</option>
-            <option value="flight" ${lg.soundMode === 'flight' ? 'selected' : ''}>✈️ Flight</option>
-            <option value="mute" ${lg.soundMode === 'mute' ? 'selected' : ''}>🔇 Mute</option>
-          </select>
-        </label>
-        <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
-          <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span>${glbEngine.hasStageGlb(lg.id) ? glbEngine.getStageGlbName(lg.id).slice(0, 18) : 'Custom 3D .GLB'}</span> <input type="file" accept=".glb,.gltf" class="hidden" data-act="leg-glb" /></label>
-          <button type="button" class="btn-xs" data-act="leg-glb-rot" title="Rotate Stage .GLB 90°">↻ 90°</button>
-          <button type="button" class="btn-xs btn-danger ${glbEngine.hasStageGlb(lg.id) ? '' : 'hidden'}" data-act="leg-glb-clear" title="Remove Stage .GLB">✕</button>
+
+        <div class="stage-footer-row">
+          <button type="button" class="btn-primary" data-act="apply">✓ Apply</button>
+          <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete Stage ${stageNum}">✕ Delete</button>
         </div>
-        <button type="button" class="btn-primary" data-act="apply" style="width:100%;margin-top:8px;padding:7px 10px;font-size:12px;">✓ Apply & Update Route</button>
       </div>
     `;
+
+    // 5-Tab Switcher
+    wrap.querySelectorAll('.stage-tab-btn').forEach((tb) => {
+      tb.addEventListener('click', () => {
+        const nextTab = tb.dataset.stab || 'route';
+        stageActiveTabs[lg.id] = nextTab;
+        wrap.querySelectorAll('.stage-tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.stab === nextTab));
+        wrap.querySelectorAll('.stage-tab-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.spane !== nextTab));
+      });
+    });
+
     wrap.querySelector('[data-act="acc"]').addEventListener('click', () => {
       const opening = openStageIdx !== idx + 1;
       openStageIdx = opening ? (idx + 1) : -1;
@@ -4467,6 +4687,10 @@ function renderLegsList() {
       }
     });
     wrap.querySelector('[data-act="del"]').addEventListener('click', () => {
+      const ok = window.confirm(`Delete Stage ${stageNum} (${lg.name || 'Next Stop'})?`);
+      if (!ok) return;
+      glbEngine.clearStageGlb(lg.id);
+      delete stageActiveTabs[lg.id];
       state.legs.splice(idx, 1);
       openStageIdx = 0;
       syncAutoHudTitle();
@@ -4481,6 +4705,7 @@ function renderLegsList() {
     wrap.querySelector('[data-act="leg-glb"]')?.addEventListener('change', (e) => {
       const f = e.target.files?.[0]; if (!f) return;
       glbEngine.loadStageGlb(lg.id, f, ({ name }) => {
+        lg.modelAssetSlug = '';
         renderLegsList();
         renderFrame(curSec, true, 0.033);
         toast(`✓ Stage ${stageNum} 3D .GLB loaded: ${name}`);
@@ -4495,11 +4720,12 @@ function renderLegsList() {
     });
     wrap.querySelector('[data-act="leg-glb-clear"]')?.addEventListener('click', () => {
       glbEngine.clearStageGlb(lg.id);
+      lg.modelAssetSlug = '';
+      if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].modelAssetSlug = '';
       renderLegsList();
       renderFrame(curSec, true, 0.033);
       toast(`✓ Stage ${stageNum} 3D .GLB removed`);
     });
-    // 2-Way Smart Time Sync: Start Time (HH:MM) -> Wait mins
     wrap.querySelector('[data-act="stageStartTime"]')?.addEventListener('input', (e) => {
       const val = e.target.value;
       if (!val || !val.includes(':')) return;
@@ -4514,7 +4740,6 @@ function renderLegsList() {
       markDirty();
       renderFrame(curSec, true, 0.033);
     });
-    // Explicit Apply & Update Route button
     wrap.querySelector('[data-act="apply"]')?.addEventListener('click', async () => {
       syncAutoHudTitle();
       markDirty();
@@ -4528,7 +4753,11 @@ function renderLegsList() {
       inp.addEventListener(evt, (e) => {
         if (k === 'showLabels') {
           lg.showLabels = Boolean(e.target.checked);
+          wrap.querySelector('[data-role="label-opts"]')?.classList.toggle('hidden', !lg.showLabels);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].showLabels = lg.showLabels;
+        } else if (k === 'labelFilter' || k === 'labelStyle') {
+          lg[k] = e.target.value;
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1][k] = lg[k];
         } else if (k === 'roadLightsOn') {
           lg.roadLightsOn = Boolean(e.target.checked);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightsOn = lg.roadLightsOn;
@@ -4537,6 +4766,11 @@ function renderLegsList() {
           const stLbl = inp.parentElement.querySelector('strong');
           if (stLbl) stLbl.textContent = String(lg.convoyCount);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].convoyCount = lg.convoyCount;
+        } else if (k === 'trainCoaches') {
+          lg.trainCoaches = Math.max(2, Math.min(12, parseInt(e.target.value, 10) || 5));
+          const stLbl = inp.parentElement.querySelector('strong');
+          if (stLbl) stLbl.textContent = String(lg.trainCoaches);
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].trainCoaches = lg.trainCoaches;
         } else if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'roadWidth' || k === 'vehSize' || k === 'labelSize') {
           lg[k] = Math.max(0, parseFloat(e.target.value) || 0);
           if (k === 'durSec') lg[k] = Math.round(lg[k]);
@@ -4549,117 +4783,76 @@ function renderLegsList() {
               else stLbl.textContent = `${Math.round(lg[k])}s`;
             }
           }
-          if (k === 'stageZoom' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].stageZoom = lg[k];
-          if (k === 'roadWidth' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadWidth = lg[k];
-          if (k === 'vehSize' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].vehSize = lg[k];
-          if (k === 'labelSize' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].labelSize = lg[k];
-          if (k === 'durSec' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].durSec = lg[k];
           if (k === 'haltMins') refreshAllStageTimeInputs();
+          if (state.legSegments?.[idx + 1]) {
+            if (k === 'stageZoom') state.legSegments[idx + 1].stageZoom = lg.stageZoom;
+            if (k === 'roadWidth') state.legSegments[idx + 1].roadWidth = lg.roadWidth;
+            if (k === 'vehSize') state.legSegments[idx + 1].vehSize = lg.vehSize;
+            if (k === 'labelSize') state.legSegments[idx + 1].labelSize = lg.labelSize;
+            if (k === 'durSec') state.legSegments[idx + 1].durSec = Math.max(3, lg.durSec);
+          }
         } else if (k === 'realTime') {
-          lg.realTime = Math.max(1, Math.round(Number(e.target.value) || 1));
+          lg.realTime = `${Math.max(1, parseInt(e.target.value, 10) || 1)}m`;
           refreshAllStageTimeInputs();
+        } else if (k === 'variant') {
+          const chosen = e.target.value || getDefaultVariant(lg.mode || 'road');
+          lg.variant = chosen;
+          const dbAst = getOnRoadDbAsset(chosen, lg.mode || 'road');
+          lg.modelAssetSlug = (dbAst && dbAst.asset_type === 'glb' && dbAst.file_url) ? chosen : '';
+          if (state.legSegments?.[idx + 1]) {
+            state.legSegments[idx + 1].variant = chosen;
+            state.legSegments[idx + 1].modelAssetSlug = lg.modelAssetSlug;
+          }
+          const spinEl = wrap.querySelector('[data-role="glb-spin"]');
+          markDirty();
+          applyStageModelSelection(lg.id, chosen, lg.mode || 'road', spinEl, () => renderLegsList());
+          return;
         } else {
           lg[k] = e.target.value;
-          if (k === 'soundMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].soundMode = lg[k];
-          if (k === 'cameraMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].cameraMode = lg[k];
-          if (k === 'variant' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].variant = lg[k];
-          if (k === 'flightColor' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].flightColor = lg[k];
           if (k === 'roadPatternSlug') {
             const pat = getRoadPatternBySlug(lg.roadPatternSlug, lg.mode || 'road');
             if (pat?.config?.lights) {
               lg.roadLightsOn = true;
               if ((Number(lg.convoyCount) || 1) <= 1) lg.convoyCount = 4;
-              renderLegsList();
             }
-            if (state.legSegments?.[idx + 1]) {
+          }
+          if (state.legSegments?.[idx + 1]) {
+            if (k === 'soundMode') state.legSegments[idx + 1].soundMode = lg.soundMode;
+            if (k === 'cameraMode') state.legSegments[idx + 1].cameraMode = lg.cameraMode;
+            if (k === 'flightColor') state.legSegments[idx + 1].flightColor = lg.flightColor;
+            if (k === 'roadPatternSlug') {
               state.legSegments[idx + 1].roadPatternSlug = lg.roadPatternSlug;
               state.legSegments[idx + 1].roadLightsOn = Boolean(lg.roadLightsOn);
               state.legSegments[idx + 1].convoyCount = Number(lg.convoyCount) || 1;
             }
           }
-          if (k === 'mode') {
-            lg.variant = getDefaultVariant(lg.mode);
-            renderLegsList();
-          }
-          if (k === 'mode' && lg.mode === 'flight' && (Number(lg.stageZoom) || 14.2) > 9.0) {
-            lg.stageZoom = 6.0;
-            renderLegsList();
-          }
-          if (k === 'name') {
-            const headSpan = wrap.querySelector('[data-act="acc"] > span:first-child');
-            if (headSpan) headSpan.innerHTML = `${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${getHeaderModeIconHtml(lg.mode || 'road')} ${lg.name || 'Next Stop'}`;
-            syncAutoHudTitle();
-          }
         }
-        const metaSpan = wrap.querySelector('.acc-meta');
-        const rgNow = getStageVideoTimeRanges()[idx + 1];
-        if (metaSpan && rgNow) metaSpan.textContent = `${fmtMinSec(rgNow.startSec)}–${fmtMinSec(rgNow.endSec)} • ${rgNow.durSec}s`;
-        syncStage1Accordion();
         markDirty();
-        if (k === 'mode') rebuildRoute();
-        else renderFrame(curSec, true, 0.033);
+        if (k === 'mode') {
+          lg.modelAssetSlug = '';
+          lg.variant = getDefaultVariant(lg.mode || 'road');
+          if (lg.mode === 'road' || lg.mode === 'train') lg.roadPatternSlug = getDefaultRoadPatternSlug(lg.mode);
+          if (lg.mode === 'flight' && (!lg.stageZoom || lg.stageZoom > 9.0)) lg.stageZoom = 6.0;
+          applyStageModelSelection(lg.id, lg.variant, lg.mode || 'road');
+          renderLegsList();
+          rebuildRoute();
+        } else if (k === 'roadPatternSlug') {
+          renderLegsList();
+          renderFrame(curSec, true, 0.033);
+        } else if (k === 'durSec') {
+          syncStage1Accordion();
+          renderFrame(curSec, true, 0.033);
+        } else if (k === 'name') {
+          syncAutoHudTitle();
+          renderFrame(curSec, true, 0.033);
+        } else {
+          renderFrame(curSec, true, 0.033);
+        }
       });
     });
     el.appendChild(wrap);
   });
 }
-
-$('btn-add-leg')?.addEventListener('click', () => {
-  const prev = state.legs.length > 0 ? state.legs[state.legs.length - 1] : state.end;
-  const stageNum = state.legs.length + 2;
-  state.legs.push({
-    id: `leg_${Date.now()}`,
-    name: `Stage ${stageNum} Destination`,
-    lat: Number((prev.lat + 0.04).toFixed(5)),
-    lng: Number((prev.lng + 0.04).toFixed(5)),
-    mode: 'road',
-    cost: 100,
-    haltMins: 0,
-    realTime: 30,
-    haltEffect: 'clock_spin',
-    durSec: 12,
-    stageZoom: 14.2,
-    roadWidth: 1.0,
-    vehSize: 1.2,
-    cameraMode: 'smooth_follow',
-    showLabels: false,
-    labelSize: 1.0,
-    soundMode: 'auto',
-    pinSize: 1.2
-  });
-  openStageIdx = state.legs.length; // Auto-collapse previous stages & open the new Stage card!
-  syncAutoHudTitle();
-  markDirty();
-  renderLegsList();
-  rebuildRoute();
-  toast(`✓ Stage ${stageNum} added — set End Location or click 📌 Map!`);
-});
-
-$('inp-start-time')?.addEventListener('input', (e) => {
-  state.clock.startTime = e.target.value || '06:30';
-  if ($('inp-clock-start')) $('inp-clock-start').value = state.clock.startTime;
-  if (state.legs?.length) refreshAllStageTimeInputs();
-  markDirty();
-  renderFrame(curSec, true, 0.033);
-});
-$('inp-clock-start')?.addEventListener('input', (e) => {
-  if ($('inp-start-time')) $('inp-start-time').value = e.target.value || '06:30';
-});
-
-$('inp-clock-size')?.addEventListener('input', (e) => {
-  state.clock.scale = parseFloat(e.target.value) || 1.0;
-  $('val-clock-size').textContent = `${state.clock.scale.toFixed(1)}x`;
-  markDirty();
-  renderFrame(curSec, true, 0.033);
-});
-
-$('chk-chip-cost')?.addEventListener('change', (e) => { state.costChip.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
-$('chk-chip-km')?.addEventListener('change', (e) => { state.kmChip.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
-
-
-// ==============================================================================
-// V10: LIVE AUTO-CHECKLIST + PLAY/EXPORT VALIDATION ALERT DIALOG
-// ==============================================================================
 function getSetupStatus() {
   const hasStart = Boolean(state.start && Number.isFinite(state.start.lat) && Number.isFinite(state.start.lng) && String(state.start.name || '').trim());
   const hasEnd = Boolean(state.end && Number.isFinite(state.end.lat) && Number.isFinite(state.end.lng) && String(state.end.name || '').trim());
@@ -4860,7 +5053,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -4898,8 +5091,11 @@ function hydrateJourneyPayload(p, id, name) {
   if (p.kmChip) Object.assign(state.kmChip, p.kmChip);
   if (p.trip) Object.assign(state.trip, p.trip);
   if (p.camera) Object.assign(state.camera, p.camera);
+  if (state.outro.enabled === undefined) state.outro.enabled = true;
   state.keyframes = Array.isArray(p.keyframes) ? p.keyframes : [];
   if (p.mapStyle) state.mapStyle = p.mapStyle;
+  if (typeof syncHookOutroToggleUI === 'function') syncHookOutroToggleUI();
+  if (typeof autoHydrateStageDbGlbs === 'function') autoHydrateStageDbGlbs();
 }
 
 function setAutosavePill(text, saving = false) {
@@ -5303,7 +5499,9 @@ $('inp-s1-glb')?.addEventListener('change', (e) => {
 });
 $('btn-s1-glb-clear')?.addEventListener('click', () => {
   glbEngine.clearStageGlb('s1');
-  if ($('lbl-s1-glb')) $('lbl-s1-glb').textContent = 'Custom 3D .GLB';
+  state.trip.modelAssetSlug = '';
+  if (state.legSegments?.[0]) state.legSegments[0].modelAssetSlug = '';
+  if ($('lbl-s1-glb')) $('lbl-s1-glb').textContent = 'Upload .glb';
   if ($('inp-s1-glb')) $('inp-s1-glb').value = '';
   $('btn-s1-glb-clear')?.classList.add('hidden');
   renderFrame(curSec, true, 0.033);

@@ -2127,3 +2127,111 @@ input[type="range"] {
   transform: translateX(16px);
 }
 .playback-bar #btn-fullscreen { position: static; }
+
+/* ===== STEP 1: 5-TAB CLEAN STAGE UI + GLB SPINNER + STRICT HOOK/OUTRO TOGGLE ===== */
+.stage-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  margin: 6px 0 8px;
+  background: #070d19;
+  border: 1px solid #1e2d4a;
+  border-radius: 9px;
+}
+.stage-tab-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 5px 2px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.stage-tab-btn:hover {
+  color: #e2e8f0;
+  background: rgba(56, 189, 248, 0.08);
+}
+.stage-tab-btn.active {
+  background: linear-gradient(135deg, #2563eb, #0284c7);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.35);
+}
+.stage-tab-pane {
+  display: block;
+}
+.stage-tab-pane.hidden {
+  display: none !important;
+}
+.stage-locked-start {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #08101f;
+  border: 1px dashed #243656;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+.stage-locked-badge {
+  font-size: 9.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.glb-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(56, 189, 248, 0.28);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: glbSpin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes glbSpin {
+  to { transform: rotate(360deg); }
+}
+.toggle-master-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.34), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.toggle-master-card span {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.toggle-master-card input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+.stage-footer-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.stage-footer-row .btn-primary {
+  flex: 1;
+  padding: 6px 10px;
+  font-size: 11.5px;
+}

@@ -909,8 +909,65 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return Boolean(stageKey && stageGlbs.has(stageKey));
   }
 
+  const glbUrlCache = new Map();
+  async function loadStageGlbUrl(stageKey, url, name = 'model.glb', onLoaded = null, onError = null) {
+    if (!stageKey || !url) {
+      if (onError) onError(new Error('Missing stageKey or URL'));
+      return false;
+    }
+    try {
+      let bufPromise = glbUrlCache.get(url);
+      if (!bufPromise) {
+        bufPromise = fetch(url, { mode: 'cors' }).then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        });
+        glbUrlCache.set(url, bufPromise);
+      }
+      const arrayBuffer = await bufPromise;
+      return await new Promise((resolve) => {
+        sharedLoader.parse(
+          arrayBuffer.slice(0),
+          '',
+          (gltf) => {
+            clearStageGlb(stageKey);
+            const studio = createStudioScene(true);
+            const model = gltf.scene;
+            const wrapper = normalizeModelIntoWrapper(model, 2.05, studio.shadowMesh);
+            studio.scene.add(wrapper);
+            const lights = detectLightMaterials(model);
+            let mixer = null;
+            if (gltf.animations && gltf.animations.length > 0) {
+              mixer = new THREE.AnimationMixer(model);
+              gltf.animations.forEach((clip) => {
+                try { mixer.clipAction(clip).play(); } catch {}
+              });
+            }
+            const cleanName = name || url.split('/').pop() || 'model.glb';
+            stageGlbs.set(stageKey, { studio, root: wrapper, mixer, lights, clockPrev: 0, name: cleanName, url, isRemote: true });
+            if (onLoaded) onLoaded({ hasAnim: Boolean(mixer), name: cleanName, url });
+            resolve(true);
+          },
+          (err) => {
+            glbUrlCache.delete(url);
+            if (onError) onError(err);
+            resolve(false);
+          }
+        );
+      });
+    } catch (err) {
+      glbUrlCache.delete(url);
+      if (onError) onError(err);
+      return false;
+    }
+  }
+
   function getStageGlbName(stageKey) {
     return stageGlbs.get(stageKey)?.name || '';
+  }
+
+  function isStageGlbRemote(stageKey) {
+    return Boolean(stageKey && stageGlbs.get(stageKey)?.isRemote);
   }
 
   function renderMainSnapshot({ angRad, sec, tiltDeg, rotOffset, animOn, animSpeed, spdFactor, isStopped, isNight = false, braking = false, stageKey = null }) {
@@ -1089,9 +1146,11 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
   return {
     loadMainGlb,
     loadStageGlb,
+    loadStageGlbUrl,
     clearStageGlb,
     hasStageGlb,
     getStageGlbName,
+    isStageGlbRemote,
     loadKidsGlb,
     loadPropAsset,
     disposeProp,
