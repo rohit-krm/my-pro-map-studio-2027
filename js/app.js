@@ -111,6 +111,9 @@ const state = {
     roadWidth: 1.0,
     soundMode: 'auto',
     vehSize: 1.2,
+    cameraMode: 'smooth_follow',
+    showLabels: false,
+    labelSize: 1.0,
     cost: 180,
     cta: JAUNPUR_CONFIG.defaultEndingCta
   },
@@ -289,69 +292,164 @@ function getHaltPauseTotalSec() {
   return (state.legs || []).reduce((acc, lg) => acc + (shouldTriggerStageHalt(lg) ? 2.0 : 0), 0);
 }
 
+function getTotalStagesDriveSec() {
+  const segs = state.legSegments;
+  if (Array.isArray(segs) && segs.length) {
+    return Math.max(0.5, segs.reduce((acc, sg, idx) => acc + Math.max(1, Number(idx === 0 ? state.trip.durationSec : sg.durSec) || 12), 0));
+  }
+  const s1 = Math.max(1, Number(state.trip.durationSec) || 22);
+  const extra = (state.legs || []).reduce((acc, lg) => acc + Math.max(3, Number(lg.durSec) || 12), 0);
+  return s1 + extra;
+}
+
+function getDriveTimeForKm(targetKm) {
+  const segs = state.legSegments;
+  if (!Array.isArray(segs) || !segs.length) {
+    const totalKm = Math.max(0.01, state.routeTable?.totalKm || 1);
+    return Math.max(0, Math.min(1, targetKm / totalKm)) * Math.max(1, Number(state.trip.durationSec) || 22);
+  }
+  let tAcc = 0;
+  for (let i = 0; i < segs.length; i++) {
+    const sg = segs[i];
+    const dur = Math.max(1, Number(i === 0 ? state.trip.durationSec : sg.durSec) || 12);
+    if (targetKm <= sg.kmEnd + 0.001 || i === segs.length - 1) {
+      const span = Math.max(0.0001, sg.kmEnd - sg.kmStart);
+      const frac = Math.max(0, Math.min(1, (targetKm - sg.kmStart) / span));
+      return tAcc + frac * dur;
+    }
+    tAcc += dur;
+  }
+  return tAcc;
+}
+
+function mapStageDriveTimeToKmAndSpeed(driveT) {
+  const totalKm = Math.max(0.001, state.routeTable?.totalKm || 1);
+  const segs = state.legSegments;
+  if (!Array.isArray(segs) || !segs.length) {
+    const baseDur = Math.max(0.1, Number(state.trip.durationSec) || 22);
+    const u = Math.max(0, Math.min(1, driveT / baseDur));
+    return { km: u * totalKm, distFrac: u, speedFactor: 1.0, activeSeg: null };
+  }
+  let tAcc = 0;
+  for (let i = 0; i < segs.length; i++) {
+    const sg = segs[i];
+    const dur = Math.max(1, Number(i === 0 ? state.trip.durationSec : sg.durSec) || 12);
+    if (driveT <= tAcc + dur + 0.0001 || i === segs.length - 1) {
+      const localT = Math.max(0, Math.min(dur, driveT - tAcc));
+      const u = localT / dur;
+      // Gentle smooth pickup on first 1.0s of stage if physicsOn
+      let segFrac = u;
+      let speedFactor = 1.0;
+      if (state.camera.physicsOn && dur >= 4) {
+        const pFrac = Math.min(0.18, 1.0 / dur);
+        if (u < pFrac) {
+          const k = u / pFrac;
+          segFrac = pFrac * (0.35 * k + 0.65 * k * k);
+          speedFactor = 0.35 + 0.65 * k;
+        } else {
+          const startPos = pFrac * 1.0;
+          segFrac = startPos + ((u - pFrac) / Math.max(0.01, 1 - pFrac)) * (1 - startPos);
+          speedFactor = 1.0;
+        }
+      }
+      const km = sg.kmStart + (sg.kmEnd - sg.kmStart) * Math.max(0, Math.min(1, segFrac));
+      return {
+        km,
+        distFrac: Math.max(0, Math.min(1, km / totalKm)),
+        speedFactor,
+        activeSeg: sg
+      };
+    }
+    tAcc += dur;
+  }
+  const lastSeg = segs[segs.length - 1];
+  return { km: totalKm, distFrac: 1, speedFactor: 1.0, activeSeg: lastSeg };
+}
+
 function getSponsorOrbitTotalSec() {
   const shopSec = (state.shops || []).reduce((acc, sh) => acc + (sh.enabled !== false && sh.orbitZoom ? Math.max(1.5, Math.min(2.5, sh.orbitSec || 2.0)) : 0), 0);
   return shopSec + getHaltPauseTotalSec();
 }
 
 function resolveDriveWithSponsorOrbits(rawDriveSec) {
-  const activeShops = (state.shops || [])
+  const totalDriveDur = getTotalStagesDriveSec();
+  const events = [];
+
+  (state.shops || [])
     .filter((sh) => sh.enabled !== false && sh.orbitZoom && Number.isFinite(sh.km))
-    .sort((a, b) => a.km - b.km);
-  const baseDur = Math.max(0.1, state.trip.durationSec);
-  const totalKm = state.routeTable ? state.routeTable.totalKm : 1;
+    .forEach((sh) => {
+      const tDrive = Math.max(0.05, Math.min(totalDriveDur - 0.05, getDriveTimeForKm(sh.km)));
+      events.push({
+        kind: 'shop',
+        driveT: tDrive,
+        dur: Math.max(1.5, Math.min(2.5, sh.orbitSec || 2.0)),
+        shop: sh
+      });
+    });
 
-  let elapsed = rawDriveSec;
-  let pausedBefore = 0;
-
-  for (const sh of activeShops) {
-    const shopFrac = Math.max(0.02, Math.min(0.98, sh.km / Math.max(0.01, totalKm)));
-    const arriveTime = shopFrac * baseDur + pausedBefore;
-    const pauseDur = Math.max(1.5, Math.min(2.5, sh.orbitSec || 2.0));
-    if (elapsed >= arriveTime && elapsed <= arriveTime + pauseDur) {
-      return {
-        driveT: shopFrac * baseDur,
-        orbitShop: sh,
-        orbitProg: (elapsed - arriveTime) / pauseDur
-      };
-    }
-    if (elapsed > arriveTime + pauseDur) {
-      pausedBefore += pauseDur;
-    }
-  }
-  // Check Stage-to-Stage Halt / Wait windows (2.0s Cinematic Transition!)
   const segs = state.legSegments || [];
-  for (let i = 1; i < segs.length; i++) {
+  let stageTAcc = 0;
+  for (let i = 0; i < segs.length; i++) {
     const sg = segs[i];
-    const lgObj = state.legs[i - 1];
-    if (!shouldTriggerStageHalt(lgObj)) continue;
-    const hFrac = Math.max(0.02, Math.min(0.98, sg.kmStart / Math.max(0.01, totalKm)));
-    const arriveT = hFrac * baseDur + pausedBefore;
-    const hDur = 2.0;
-    if (elapsed >= arriveT && elapsed <= arriveT + hDur) {
-      const prevSeg = segs[i - 1];
-      return {
-        driveT: hFrac * baseDur,
-        orbitShop: null,
-        orbitProg: 0,
-        haltEvent: {
+    if (i > 0) {
+      const lgObj = state.legs[i - 1];
+      if (shouldTriggerStageHalt(lgObj)) {
+        const prevSeg = segs[i - 1];
+        events.push({
+          kind: 'halt',
+          driveT: stageTAcc,
+          dur: 2.0,
           stageIdx: i,
           haltMins: Number(sg.haltMins) || 0,
           effect: (lgObj?.haltEffect) || 'clock_spin',
-          prog: (elapsed - arriveT) / hDur,
           placeName: sg.startPt?.name || `Stage ${i + 1}`,
           prevMode: prevSeg?.mode || state.routeMode,
           nextMode: sg.mode || 'road',
           fromClockMins: Number.isFinite(prevSeg?.clockEndMins) ? prevSeg.clockEndMins : null,
           toClockMins: Number.isFinite(sg.clockStartMins) ? sg.clockStartMins : null
+        });
+      }
+    }
+    stageTAcc += Math.max(1, Number(i === 0 ? state.trip.durationSec : sg.durSec) || 12);
+  }
+
+  events.sort((a, b) => a.driveT - b.driveT);
+
+  const elapsed = Math.max(0, rawDriveSec);
+  let pausedBefore = 0;
+  for (const ev of events) {
+    const arriveT = ev.driveT + pausedBefore;
+    if (elapsed >= arriveT && elapsed <= arriveT + ev.dur) {
+      if (ev.kind === 'shop') {
+        return {
+          driveT: ev.driveT,
+          orbitShop: ev.shop,
+          orbitProg: (elapsed - arriveT) / ev.dur,
+          haltEvent: null
+        };
+      }
+      return {
+        driveT: ev.driveT,
+        orbitShop: null,
+        orbitProg: 0,
+        haltEvent: {
+          stageIdx: ev.stageIdx,
+          haltMins: ev.haltMins,
+          effect: ev.effect,
+          prog: (elapsed - arriveT) / ev.dur,
+          placeName: ev.placeName,
+          prevMode: ev.prevMode,
+          nextMode: ev.nextMode,
+          fromClockMins: ev.fromClockMins,
+          toClockMins: ev.toClockMins
         }
       };
     }
-    if (elapsed > arriveT + hDur) pausedBefore += hDur;
+    if (elapsed > arriveT + ev.dur) pausedBefore += ev.dur;
   }
 
   return {
-    driveT: Math.max(0, elapsed - pausedBefore),
+    driveT: Math.max(0, Math.min(totalDriveDur, elapsed - pausedBefore)),
     orbitShop: null,
     orbitProg: 0,
     haltEvent: null
@@ -359,10 +457,58 @@ function resolveDriveWithSponsorOrbits(rawDriveSec) {
 }
 
 function getTotalSec() {
-  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + state.trip.durationSec + getSponsorOrbitTotalSec() + state.trip.endHoldSec;
+  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + getTotalStagesDriveSec() + getSponsorOrbitTotalSec() + state.trip.endHoldSec;
 }
 function fmtSec(s) { return `${Math.max(0, Number(s) || 0).toFixed(1)}s`; }
 
+// Smart 9:16 Bounding-Box Auto-Fit (supports 10 km road up to 2,500+ km flights, minZoom = 2.0!)
+function computeSmartRouteFit(viewportW = 360, viewportH = 640) {
+  const finalEnd = getFinalDestination();
+  const pts = (state.routeTable?.coords && state.routeTable.coords.length >= 2)
+    ? state.routeTable.coords
+    : [[state.start.lng, state.start.lat], [finalEnd.lng, finalEnd.lat]];
+
+  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const pt of pts) {
+    const lng = Number(pt[0]), lat = Number(pt[1]);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  [state.start, finalEnd].forEach((p) => {
+    if (!p) return;
+    if (p.lng < minLng) minLng = p.lng;
+    if (p.lng > maxLng) maxLng = p.lng;
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lat > maxLat) maxLat = p.lat;
+  });
+
+  if (!Number.isFinite(minLng)) {
+    return { centerLng: state.start.lng, centerLat: state.start.lat, fitZ: 10.0 };
+  }
+
+  const usableW = Math.max(80, viewportW * 0.68); // 16% left + 16% right padding
+  const usableH = Math.max(120, viewportH * 0.52); // 22% top + 26% bottom padding
+  const mercY = (latDeg) => {
+    const cl = Math.max(-85, Math.min(85, latDeg));
+    const r = (cl * Math.PI) / 180;
+    return Math.log(Math.tan(Math.PI / 4 + r / 2));
+  };
+
+  const dLng = Math.max(0.012, maxLng - minLng);
+  const dMercY = Math.max(0.00025, Math.abs(mercY(maxLat) - mercY(minLat)));
+  const zLng = Math.log2((usableW * 360) / (dLng * 512));
+  const zLat = Math.log2((usableH * 2 * Math.PI) / (dMercY * 512));
+  const fitZ = Math.max(2.0, Math.min(13.2, Number(Math.min(zLng, zLat).toFixed(2))));
+
+  // Slight vertical shift so route sits cleanly between Top HUD (22%) and Bottom Outro Card (26%)
+  const latSpan = maxLat - minLat;
+  const centerLng = (minLng + maxLng) / 2;
+  const centerLat = (minLat + maxLat) / 2 - latSpan * 0.03;
+  return { centerLng, centerLat, fitZ };
+}
 function refreshSpeedProfile() {
   if (!state.routeTable) return;
   state.routeTable.speedProfile = buildSpeedCurve(state.routeTable, state.trip.durationSec, {
@@ -487,6 +633,13 @@ function syncInputs() {
     $('inp-s1-vehsize').value = vs1;
     if ($('val-s1-vehsize')) $('val-s1-vehsize').textContent = `${vs1.toFixed(2).replace(/\.00$/, '.0')}x`;
   }
+  if ($('sel-s1-cammode')) $('sel-s1-cammode').value = state.trip.cameraMode || state.camera.mode || 'smooth_follow';
+  if ($('chk-s1-labels')) $('chk-s1-labels').checked = Boolean(state.trip.showLabels);
+  if ($('inp-s1-labelsize')) {
+    const ls1 = Number(state.trip.labelSize) || 1.0;
+    $('inp-s1-labelsize').value = ls1;
+    if ($('val-s1-labelsize')) $('val-s1-labelsize').textContent = `${ls1.toFixed(2).replace(/\.00$/, '.0')}x`;
+  }
   if ($('sel-s1-mode')) $('sel-s1-mode').value = state.routeMode || 'road';
   if ($('sel-s1-sound')) $('sel-s1-sound').value = state.trip.soundMode || 'auto';
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
@@ -562,13 +715,34 @@ function buildMapStyleSpec(styleKey) {
   return {
     version: 8,
     sources: {
-      sat: { type: 'raster', tiles: [tileUrl], tileSize: 256, maxzoom: styleKey === 'esri_hd' ? 17 : 20 }
+      sat: { type: 'raster', tiles: [tileUrl], tileSize: 256, maxzoom: styleKey === 'esri_hd' ? 17 : 20 },
+      'ms-labels-src': { type: 'raster', tiles: ['https://mt1.google.com/vt/lyrs=h&x={x}&y={y}&z={z}'], tileSize: 256, maxzoom: 20 }
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#0b1410' } },
-      { id: 'sat-layer', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 0 } }
+      { id: 'sat-layer', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 0 } },
+      { id: 'ms-map-labels', type: 'raster', source: 'ms-labels-src', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0, 'raster-opacity': 0.92 } }
     ]
   };
+}
+
+let lastLabelsVis = null;
+let lastLabelsSize = null;
+function applyStageMapLabels(showLabels = false, labelSize = 1.0) {
+  if (!map || !map.isStyleLoaded() || !map.getLayer('ms-map-labels')) return;
+  const vis = showLabels ? 'visible' : 'none';
+  if (lastLabelsVis !== vis) {
+    lastLabelsVis = vis;
+    try { map.setLayoutProperty('ms-map-labels', 'visibility', vis); } catch {}
+  }
+  const sz = Math.max(0.7, Math.min(1.6, Number(labelSize) || 1.0));
+  if (showLabels && (lastLabelsSize === null || Math.abs(lastLabelsSize - sz) > 0.02)) {
+    lastLabelsSize = sz;
+    try {
+      map.setPaintProperty('ms-map-labels', 'raster-opacity', Math.min(1, 0.72 + (sz - 0.7) * 0.32));
+      map.setPaintProperty('ms-map-labels', 'raster-contrast', Math.max(-0.15, Math.min(0.45, (sz - 1.0) * 0.55)));
+    } catch {}
+  }
 }
 
 function initMap() {
@@ -616,6 +790,8 @@ function initMap() {
 function ensureTrackLayers() {
   if (!map || !map.isStyleLoaded()) return;
   lastAppliedRoadWidth = null;
+  lastLabelsVis = null;
+  lastLabelsSize = null;
   const empty = { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } };
   if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: empty });
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
@@ -731,7 +907,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelSize = Number(state.trip.labelSize) || 1.0;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -760,7 +936,10 @@ async function rebuildRoute() {
       stageKey: lg.id,
       soundMode: lg.soundMode || 'auto',
       rotOffset: Number.isFinite(lg.rotOffset) ? lg.rotOffset : (state.vehicle.rotOffset || 0),
-      vehSize: Number(lg.vehSize) || Number(state.vehicle.size) || 1.2
+      vehSize: Number(lg.vehSize) || Number(state.vehicle.size) || 1.2,
+      cameraMode: lg.cameraMode || state.camera.mode || 'smooth_follow',
+      showLabels: Boolean(lg.showLabels),
+      labelSize: Number(lg.labelSize) || 1.0
     });
     allCoords = allCoords.concat(lc.slice(1));
     kmCursor += lt.totalKm;
@@ -789,7 +968,7 @@ async function rebuildRoute() {
   setRouteReadyUI(true);
   refreshSpeedProfile();
   if (state.hook.autoFit) {
-    state.hook.overviewZoom = computeFitZoom(state.start, state.end, logicalW, logicalH);
+    state.hook.overviewZoom = computeSmartRouteFit(logicalW, logicalH).fitZ;
     $('inp-hook-zoom').value = state.hook.overviewZoom;
     $('val-hook-zoom').textContent = state.hook.overviewZoom.toFixed(1);
   }
@@ -1413,10 +1592,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const startClockMins = parseStartClockMinutes(state.clock.startTime);
   const tripRealMins = toSafeMins(state.trip.timeLabel, 75);
   const finalEnd = getFinalDestination();
-  const midLng = (state.start.lng + finalEnd.lng) / 2;
-  const midLat = (state.start.lat + finalEnd.lat) / 2;
+  const smartFit = computeSmartRouteFit(w, h);
+  const midLng = smartFit.centerLng;
+  const midLat = smartFit.centerLat;
   const accent = state.brand.accent || '#38bdf8';
-  const fitZ = computeFitZoom(state.start, finalEnd, w, h);
+  const fitZ = smartFit.fitZ;
   const overviewBaseZ = state.hook.autoFit ? fitZ : state.hook.overviewZoom;
 
   // PHASE 1: 4 CREATIVE CINEMATIC OPENING HOOKS (Big Bold Pop Title, ZERO Clock Overlap!)
@@ -1542,15 +1722,17 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   // PHASE 3: BUTTER-SMOOTH DRIVING ENGINE + 3D SPONSOR SHOP 360° ORBIT SPOTLIGHT!
   const rawDriveSec = Math.max(0, s - hookDur - glideDur);
-  const totalDriveWithOrbits = state.trip.durationSec + getSponsorOrbitTotalSec();
+  const totalStagesDrive = getTotalStagesDriveSec();
+  const totalDriveWithOrbits = totalStagesDrive + getSponsorOrbitTotalSec();
   const isEnd = rawDriveSec >= totalDriveWithOrbits;
   const { driveT, orbitShop, orbitProg, haltEvent } = isEnd
-    ? { driveT: state.trip.durationSec, orbitShop: null, orbitProg: 0, haltEvent: null }
+    ? { driveT: totalStagesDrive, orbitShop: null, orbitProg: 0, haltEvent: null }
     : resolveDriveWithSponsorOrbits(rawDriveSec);
 
-  const timeFrac = Math.min(1, driveT / Math.max(0.1, state.trip.durationSec));
-  const { distFrac, speedFactor } = mapTimeToDistAndSpeed(state.routeTable, timeFrac);
-  const km = distFrac * state.routeTable.totalKm;
+  const stagePos = mapStageDriveTimeToKmAndSpeed(driveT);
+  const km = stagePos.km;
+  const distFrac = stagePos.distFrac;
+  const speedFactor = stagePos.speedFactor;
   const pose = sampleAtKm(state.routeTable, km);
   const aheadPose = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, km + 0.05));
   const braking = !isEnd && (speedFactor < 0.70 || Boolean(orbitShop));
@@ -1662,7 +1844,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     });
   } else {
     const targetZ = getDynamicTurnZoom(km);
-    const isNorthUp3D = state.camera.mode === 'steady_north';
+    const activeSegCam = stagePos.activeSeg || getActiveStageSegment(km);
+    const activeCamMode = activeSegCam?.cameraMode || state.camera.mode || 'smooth_follow';
+    const isNorthUp3D = activeCamMode === 'steady_north';
     const desiredTilt = isNorthUp3D ? Math.max(48, Math.min(52, state.camera.driveTilt || 50)) : state.camera.driveTilt;
     smoothZoom = instant ? targetZ : smoothZoom + (targetZ - smoothZoom) * kZoom;
     smoothTilt = instant ? desiredTilt : smoothTilt + (desiredTilt - smoothTilt) * kZoom;
@@ -1751,8 +1935,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const isNight = Boolean(solar.isNight);
 
   // Route Track / Outro Glowing Neon Overview (Mid-Transition Vehicle Swap at prog = 0.5!)
-  const activeSegNow = getActiveStageSegment(km);
+  const activeSegNow = stagePos.activeSeg || getActiveStageSegment(km);
   applyRoadWidthScale(activeSegNow?.roadWidth ?? state.trip.roadWidth ?? 1.0);
+  applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0);
   const activeLegMetrics = getCumulativeLegMetrics(km, distFrac);
   const curMode = haltEvent
     ? (haltEvent.prog < 0.5 ? (haltEvent.prevMode || state.routeMode) : (haltEvent.nextMode || state.routeMode))
@@ -2061,7 +2246,7 @@ $('btn-export-mp4').addEventListener('click', async () => {
     const totalSec = getTotalSec();
     const hookDurE = getHookDur();
     const glideDurE = state.hook.enabled ? state.trip.glideSec : 0;
-    const driveTotalE = state.trip.durationSec + getSponsorOrbitTotalSec();
+    const driveTotalE = getTotalStagesDriveSec() + getSponsorOrbitTotalSec();
 
     // Pre-render offline SFX AudioBuffer & verify WebCodecs AudioEncoder (mp4a.40.2, 48kHz stereo)
     let offlineAudioBuf = null;
@@ -2090,10 +2275,8 @@ $('btn-export-mp4').addEventListener('click', async () => {
               if (rds >= driveTotalE) return 'off';
               const res = resolveDriveWithSponsorOrbits(rds);
               if (res.haltEvent || res.orbitShop) return 'off';
-              const tf = Math.min(1, res.driveT / Math.max(0.1, state.trip.durationSec));
-              const { distFrac } = mapTimeToDistAndSpeed(state.routeTable, tf);
-              const kmAt = distFrac * state.routeTable.totalKm;
-              const segAt = getActiveStageSegment(kmAt);
+              const stAt = mapStageDriveTimeToKmAndSpeed(res.driveT);
+              const segAt = stAt.activeSeg || getActiveStageSegment(stAt.km);
               const sp = resolveStageSoundProfile(segAt);
               if (sp && sp !== 'auto') return sp;
               const m = segAt?.mode || state.routeMode;
@@ -2105,9 +2288,8 @@ $('btn-export-mp4').addEventListener('click', async () => {
               if (rds >= driveTotalE) return { spd: 0, isStopped: true };
               const res = resolveDriveWithSponsorOrbits(rds);
               if (res.haltEvent || res.orbitShop) return { spd: 0, isStopped: true };
-              const tf = Math.min(1, res.driveT / Math.max(0.1, state.trip.durationSec));
-              const { speedFactor } = mapTimeToDistAndSpeed(state.routeTable, tf);
-              return { spd: speedFactor, isStopped: false };
+              const stAt = mapStageDriveTimeToKmAndSpeed(res.driveT);
+              return { spd: stAt.speedFactor, isStopped: false };
             },
             events: sfxEvents
           });
@@ -2284,10 +2466,36 @@ function resolveStageSoundProfile(seg) {
 
 $('sel-s1-mode')?.addEventListener('change', (e) => {
   state.routeMode = e.target.value || 'road';
+  if (state.routeMode === 'flight' && (Number(state.trip.stageZoom) || 14.2) > 9.0) {
+    state.trip.stageZoom = 6.0;
+    if ($('inp-s1-zoom')) $('inp-s1-zoom').value = 6.0;
+    if ($('val-s1-zoom')) $('val-s1-zoom').textContent = '6.0';
+  }
   $('train-coaches-wrap')?.classList.toggle('hidden', state.routeMode !== 'train');
   syncStage1Accordion();
   markDirty();
   rebuildRoute();
+});
+$('sel-s1-cammode')?.addEventListener('change', (e) => {
+  state.trip.cameraMode = e.target.value || 'smooth_follow';
+  if (state.legSegments?.[0]) state.legSegments[0].cameraMode = state.trip.cameraMode;
+  if (state.trip.cameraMode === 'steady_north') smoothBearing = 0;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-s1-labels')?.addEventListener('change', (e) => {
+  state.trip.showLabels = e.target.checked;
+  if (state.legSegments?.[0]) state.legSegments[0].showLabels = state.trip.showLabels;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-s1-labelsize')?.addEventListener('input', (e) => {
+  const ls = Math.max(0.7, Math.min(1.6, parseFloat(e.target.value) || 1.0));
+  state.trip.labelSize = ls;
+  if ($('val-s1-labelsize')) $('val-s1-labelsize').textContent = `${ls.toFixed(2).replace(/\.00$/, '.0')}x`;
+  if (state.legSegments?.[0]) state.legSegments[0].labelSize = ls;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
 });
 $('sel-s1-sound')?.addEventListener('change', (e) => {
   state.trip.soundMode = e.target.value || 'auto';
@@ -2304,7 +2512,7 @@ $('btn-s1-glb-rot')?.addEventListener('click', () => {
 });
 function jumpToOutroPreview() {
   stopPlayback();
-  const outroStart = getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + state.trip.durationSec + getSponsorOrbitTotalSec();
+  const outroStart = getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + getTotalStagesDriveSec() + getSponsorOrbitTotalSec();
   curSec = Math.min(getTotalSec(), outroStart + 1.1);
   renderFrame(curSec, true, 0.033);
 }
@@ -2878,10 +3086,25 @@ function renderLegsList() {
         </div>
         <label class="slider-lbl" style="margin-top:6px">⏱️ Reel Video Sec (Video me kitne second dikhe) <strong>${Math.round(lg.durSec || 12)}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${Math.round(lg.durSec || 12)}" /></label>
         <div class="row" style="margin-top:4px;gap:8px;">
-          <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong>${(Number(lg.stageZoom) || 14.2).toFixed(1)}</strong><input type="range" data-k="stageZoom" min="10.0" max="17.5" step="0.1" value="${Number(lg.stageZoom) || 14.2}" /></label>
+          <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong>${(Number(lg.stageZoom) || (lg.mode === 'flight' ? 6.0 : 14.2)).toFixed(1)}</strong><input type="range" data-k="stageZoom" min="2.0" max="17.5" step="0.1" value="${Number(lg.stageZoom) || (lg.mode === 'flight' ? 6.0 : 14.2)}" /></label>
           <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>
         </div>
-        <label class="slider-lbl" style="margin-top:4px;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
+        <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
+          <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
+            <select data-k="cameraMode" style="width:100%;margin-top:2px;">
+              <option value="smooth_follow" ${(!lg.cameraMode || lg.cameraMode === 'smooth_follow') ? 'selected' : ''}>🎥 Follow (Drone)</option>
+              <option value="steady_north" ${lg.cameraMode === 'steady_north' ? 'selected' : ''}>🧭 North-Up 3D</option>
+            </select>
+          </label>
+          <label class="row-between" style="flex:1;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
+            <span>🏷️ Show Names</span>
+            <input type="checkbox" data-k="showLabels" ${lg.showLabels ? 'checked' : ''} />
+          </label>
+        </div>
+        <div class="row" style="margin-top:4px;gap:8px;">
+          <label class="slider-lbl" style="flex:1;margin:0;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
+          <label class="slider-lbl" style="flex:1;margin:0;">🔤 Label Size <strong>${(Number(lg.labelSize) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="labelSize" min="0.7" max="1.6" step="0.05" value="${Number(lg.labelSize) || 1.0}" /></label>
+        </div>
         <label class="btn-upload-inline" style="margin-top:4px;font-size:11px;">🖼️ Stage End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
         <label class="slider-lbl" style="margin-top:4px">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
         <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">🔊 Sound
@@ -2971,9 +3194,12 @@ function renderLegsList() {
     });
     wrap.querySelectorAll('[data-k]').forEach((inp) => {
       const k = inp.dataset.k;
-      const evt = inp.tagName === 'SELECT' ? 'change' : 'input';
+      const evt = (inp.tagName === 'SELECT' || inp.type === 'checkbox') ? 'change' : 'input';
       inp.addEventListener(evt, (e) => {
-        if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'roadWidth' || k === 'vehSize') {
+        if (k === 'showLabels') {
+          lg.showLabels = Boolean(e.target.checked);
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].showLabels = lg.showLabels;
+        } else if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'roadWidth' || k === 'vehSize' || k === 'labelSize') {
           lg[k] = Math.max(0, parseFloat(e.target.value) || 0);
           if (k === 'durSec') lg[k] = Math.round(lg[k]);
           if (inp.type === 'range') {
@@ -2981,13 +3207,15 @@ function renderLegsList() {
             if (stLbl) {
               if (k === 'pinSize') stLbl.textContent = `${lg[k].toFixed(1)}x`;
               else if (k === 'stageZoom') stLbl.textContent = lg[k].toFixed(1);
-              else if (k === 'roadWidth' || k === 'vehSize') stLbl.textContent = `${lg[k].toFixed(2).replace(/\.00$/, '.0')}x`;
+              else if (k === 'roadWidth' || k === 'vehSize' || k === 'labelSize') stLbl.textContent = `${lg[k].toFixed(2).replace(/\.00$/, '.0')}x`;
               else stLbl.textContent = `${Math.round(lg[k])}s`;
             }
           }
           if (k === 'stageZoom' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].stageZoom = lg[k];
           if (k === 'roadWidth' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadWidth = lg[k];
           if (k === 'vehSize' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].vehSize = lg[k];
+          if (k === 'labelSize' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].labelSize = lg[k];
+          if (k === 'durSec' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].durSec = lg[k];
           if (k === 'haltMins') refreshAllStageTimeInputs();
         } else if (k === 'realTime') {
           lg.realTime = Math.max(1, Math.round(Number(e.target.value) || 1));
@@ -2995,6 +3223,11 @@ function renderLegsList() {
         } else {
           lg[k] = e.target.value;
           if (k === 'soundMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].soundMode = lg[k];
+          if (k === 'cameraMode' && state.legSegments?.[idx + 1]) state.legSegments[idx + 1].cameraMode = lg[k];
+          if (k === 'mode' && lg.mode === 'flight' && (Number(lg.stageZoom) || 14.2) > 9.0) {
+            lg.stageZoom = 6.0;
+            renderLegsList();
+          }
           if (k === 'name') {
             const headSpan = wrap.querySelector('[data-act="acc"] > span:first-child');
             if (headSpan) headSpan.textContent = `${isOpen ? '▾' : '▸'} Stage ${stageNum}: ${icons[lg.mode] || '🚗'} ${lg.name || 'Next Stop'}`;
@@ -3029,6 +3262,9 @@ $('btn-add-leg')?.addEventListener('click', () => {
     stageZoom: 14.2,
     roadWidth: 1.0,
     vehSize: 1.2,
+    cameraMode: 'smooth_follow',
+    showLabels: false,
+    labelSize: 1.0,
     soundMode: 'auto',
     pinSize: 1.2
   });
@@ -3263,7 +3499,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, roadWidth: l.roadWidth, vehSize: l.vehSize, cameraMode: l.cameraMode, showLabels: l.showLabels, labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -3736,10 +3972,10 @@ $('btn-ai-trip-go')?.addEventListener('click', async () => {
     const plan = d.plan;
     const pickSmartZoom = (mode, zVal) => {
       const n = Number(zVal);
-      if (Number.isFinite(n) && n >= 6 && n <= 17.5) return Number(Math.max(10.0, Math.min(17.5, n)).toFixed(1));
+      if (Number.isFinite(n) && n >= 2 && n <= 17.5) return Number(Math.max(2.0, Math.min(17.5, n)).toFixed(1));
       if (mode === 'walk') return 16.0;
       if (mode === 'train') return 12.0;
-      if (mode === 'flight') return 10.0;
+      if (mode === 'flight') return 6.0;
       return 14.2;
     };
 

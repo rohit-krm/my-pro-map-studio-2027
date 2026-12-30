@@ -204,10 +204,25 @@
             </div>
             <label class="slider-lbl" style="margin-top:6px;">⏱️ Reel Video Sec (Video me kitne second dikhe) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
             <div class="row" style="margin-top:4px;gap:8px;">
-              <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="10.0" max="17.5" step="0.1" value="14.2" /></label>
+              <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="2.0" max="17.5" step="0.1" value="14.2" /></label>
               <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong id="val-s1-roadw">1.0x</strong><input id="inp-s1-roadw" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /></label>
             </div>
-            <label class="slider-lbl" style="margin-top:4px;">🚗 Object Size <strong id="val-s1-vehsize">1.2x</strong><input id="inp-s1-vehsize" type="range" min="0.4" max="2.5" step="0.05" value="1.2" /></label>
+            <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
+              <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
+                <select id="sel-s1-cammode" style="width:100%;margin-top:2px;">
+                  <option value="smooth_follow">🎥 Follow (Drone)</option>
+                  <option value="steady_north">🧭 North-Up 3D</option>
+                </select>
+              </label>
+              <label class="row-between" style="flex:1;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
+                <span>🏷️ Show Names</span>
+                <input id="chk-s1-labels" type="checkbox" />
+              </label>
+            </div>
+            <div class="row" style="margin-top:4px;gap:8px;">
+              <label class="slider-lbl" style="flex:1;margin:0;">🚗 Object Size <strong id="val-s1-vehsize">1.2x</strong><input id="inp-s1-vehsize" type="range" min="0.4" max="2.5" step="0.05" value="1.2" /></label>
+              <label class="slider-lbl" style="flex:1;margin:0;">🔤 Label Size <strong id="val-s1-labelsize">1.0x</strong><input id="inp-s1-labelsize" type="range" min="0.7" max="1.6" step="0.05" value="1.0" /></label>
+            </div>
             <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
               <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span id="lbl-s1-glb">Custom 3D .GLB</span> <input id="inp-s1-glb" type="file" accept=".glb,.gltf" class="hidden" /></label>
               <button id="btn-s1-glb-rot" type="button" class="btn-xs" title="Rotate 3D .GLB 90°">↻ 90°</button>
