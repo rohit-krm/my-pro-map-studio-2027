@@ -1,4 +1,5 @@
 import { JAUNPUR_CONFIG, CHANNEL_PRESETS } from './config.js';
+import { INDIA_CITIES } from './indiaCities.js';
 import { vaultSet, vaultGet, vaultDel } from './vault.js';
 import { createGlbEngine } from './glbEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
@@ -1620,21 +1621,124 @@ function buildMapStyleSpec(styleKey) {
 
 let lastLabelsVis = null;
 let lastLabelsSize = null;
-function applyStageMapLabels(showLabels = false, labelSize = 1.0) {
+function applyStageMapLabels(showLabels = false, labelSize = 1.0, labelFilter = 'popular_cities') {
   if (!map || !map.isStyleLoaded() || !map.getLayer('ms-map-labels')) return;
-  const vis = showLabels ? 'visible' : 'none';
+  const useSatelliteRaster = Boolean(showLabels) && (labelFilter === 'satellite' || labelFilter === 'satellite_native');
+  const vis = useSatelliteRaster ? 'visible' : 'none';
   if (lastLabelsVis !== vis) {
     lastLabelsVis = vis;
     try { map.setLayoutProperty('ms-map-labels', 'visibility', vis); } catch {}
   }
   const sz = Math.max(0.7, Math.min(1.6, Number(labelSize) || 1.0));
-  if (showLabels && (lastLabelsSize === null || Math.abs(lastLabelsSize - sz) > 0.02)) {
+  if (useSatelliteRaster && (lastLabelsSize === null || Math.abs(lastLabelsSize - sz) > 0.02)) {
     lastLabelsSize = sz;
     try {
       map.setPaintProperty('ms-map-labels', 'raster-opacity', Math.min(1, 0.72 + (sz - 0.7) * 0.32));
       map.setPaintProperty('ms-map-labels', 'raster-contrast', Math.max(-0.15, Math.min(0.45, (sz - 1.0) * 0.55)));
     } catch {}
   }
+}
+
+function drawCuratedCityLabels(ctx, w, h, { showLabels = false, labelFilter = 'popular_cities', labelStyle = 'upright', labelSize = 1.0, tiltDeg = 0, bearingDeg = 0, channel = 'jaunpur', avoidPts = [] } = {}) {
+  if (!showLabels) return;
+  if (labelFilter === 'satellite' || labelFilter === 'satellite_native') return;
+  if (!Array.isArray(INDIA_CITIES) || !INDIA_CITIES.length) return;
+
+  const allowTier2 = (labelFilter === 'towns' || labelFilter === 'cities_towns');
+  const useEn = channel === 'routemath';
+  const scale = Math.max(0.7, Math.min(1.6, Number(labelSize) || 1.0));
+  const isFlat = labelStyle === 'flat';
+  const tiltRad = (Math.max(0, Math.min(72, Number(tiltDeg) || 0)) * Math.PI) / 180;
+  const flatYScale = Math.max(0.45, Math.cos(tiltRad));
+
+  // Gentle map-aligned rotation for Flat mode with auto-180-deg flip so text is NEVER upside down
+  let flatRot = -((Number(bearingDeg) || 0) * Math.PI) / 180;
+  while (flatRot > Math.PI) flatRot -= Math.PI * 2;
+  while (flatRot < -Math.PI) flatRot += Math.PI * 2;
+  if (flatRot > Math.PI / 2) flatRot -= Math.PI;
+  else if (flatRot < -Math.PI / 2) flatRot += Math.PI;
+
+  const occupied = [];
+  for (const ap of avoidPts) {
+    if (!ap || !Number.isFinite(ap.x) || !Number.isFinite(ap.y)) continue;
+    const rx = ap.rx || 44;
+    const ry = ap.ry || 34;
+    occupied.push([ap.x - rx, ap.y - ry, ap.x + rx, ap.y + ry]);
+  }
+  const overlapsAny = (b) => {
+    for (let i = 0; i < occupied.length; i++) {
+      const o = occupied[i];
+      if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return true;
+    }
+    return false;
+  };
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  // INDIA_CITIES is already ordered tier 1 before tier 2
+  for (let i = 0; i < INDIA_CITIES.length; i++) {
+    const city = INDIA_CITIES[i];
+    if (!allowTier2 && city.tier > 1) continue;
+    const pt = projectToVirtual([city.lng, city.lat]);
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    // Viewport & Top HUD safe zone (y < 95 skipped)
+    if (pt.x < 16 || pt.x > w - 24 || pt.y < 95 || pt.y > h - 22) continue;
+
+    const text = useEn ? city.en : city.hi;
+    const isT1 = city.tier === 1;
+    const fontPx = Math.round((isT1 ? 12.5 : 10.5) * scale);
+    ctx.font = `${isT1 ? '700' : '600'} ${fontPx}px "Noto Sans Devanagari", "Inter", sans-serif`;
+
+    const textW = ctx.measureText(text).width;
+    const dotR = isT1 ? 2.6 : 2.0;
+    const gapX = dotR + 4.5;
+    const padX = 5;
+    const padY = 4;
+    const boxH = fontPx * (isFlat ? flatYScale : 1) + padY * 2;
+    const box = [
+      pt.x - dotR - padX,
+      pt.y - boxH / 2,
+      pt.x + gapX + textW + padX,
+      pt.y + boxH / 2
+    ];
+    if (box[2] > w - 6 || overlapsAny(box)) continue;
+    occupied.push(box);
+
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    if (isFlat) {
+      ctx.scale(1, flatYScale);
+      ctx.rotate(flatRot);
+    }
+
+    // Crisp city dot
+    ctx.beginPath();
+    ctx.arc(0, 0, dotR, 0, Math.PI * 2);
+    ctx.fillStyle = isT1 ? '#facc15' : '#e2e8f0';
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)';
+    ctx.stroke();
+
+    // Clean bold text with crisp dark outline + soft drop shadow (NO heavy black box!)
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 1;
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.lineWidth = isT1 ? 3.4 : 2.8;
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+    ctx.strokeText(text, gapX, 0);
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = isT1 ? '#ffffff' : '#e2e8f0';
+    ctx.fillText(text, gapX, 0);
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 function initMap() {
@@ -3009,7 +3113,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const activePatternObj = getRoadPatternBySlug(activeSegNow?.roadPatternSlug || state.trip.roadPatternSlug, curMode);
   const activeRoadW = activeSegNow?.roadWidth ?? state.trip.roadWidth ?? 1.0;
   applyStageRoadPattern(activePatternObj, activeRoadW);
-  applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0);
+  const activeLabelFilter = activeSegNow?.labelFilter || state.trip.labelFilter || 'popular_cities';
+  const activeLabelStyle = activeSegNow?.labelStyle || state.trip.labelStyle || 'upright';
+  applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0, activeLabelFilter);
 
   if (isEnd) {
     setTrackModeVisibility('none');
@@ -3060,6 +3166,24 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const baraatLightsActive = !isEnd && curMode === 'road' && (Boolean(activeSegNow?.roadLightsOn) || Boolean(activePatternObj?.config?.lights));
   if (baraatLightsActive) {
     drawRoadsideBaraatLights(ctx, w, h, km, activeSegNow, activePatternObj?.config || {}, s, activeRoadW);
+  }
+  if (!isEnd && Boolean(activeSegNow?.showLabels)) {
+    const lblStartPt = projectToVirtual([state.start.lng, state.start.lat]);
+    const lblEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
+    const lblEndPt = projectToVirtual(lblEndC || [finalEnd.lng, finalEnd.lat]);
+    drawCuratedCityLabels(ctx, w, h, {
+      showLabels: true,
+      labelFilter: activeLabelFilter,
+      labelStyle: activeLabelStyle,
+      labelSize: Number(activeSegNow?.labelSize) || 1.0,
+      tiltDeg: smoothTilt,
+      bearingDeg: activeBearing,
+      channel: state.channel,
+      avoidPts: [
+        { x: lblStartPt.x, y: lblStartPt.y, rx: 46, ry: 34 },
+        { x: lblEndPt.x, y: lblEndPt.y, rx: 50, ry: 38 }
+      ]
+    });
   }
 
   // 1. DRAW VEHICLE FIRST -> Car naturally drives UNDERNEATH Highway Stop Boards!
@@ -5481,11 +5605,18 @@ function openStudioView() {
   setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 60);
 }
 
-$('btn-go-home')?.addEventListener('click', () => {
+const goToHomeJourneys = () => {
   if (isDirty) autoSaveCurrentJourney();
   showHomeView();
   updateBrowserUrl(state.channel, null);
-});
+};
+const goToActiveStudio = () => {
+  openStudioView();
+  updateBrowserUrl(state.channel, getShortJourneyId(state.journeyId), true);
+};
+$('btn-go-home')?.addEventListener('click', goToHomeJourneys);
+$('btn-studio-tab-journeys')?.addEventListener('click', goToHomeJourneys);
+$('btn-home-tab-studio')?.addEventListener('click', goToActiveStudio);
 $('btn-home-logout')?.addEventListener('click', performLogout);
 // Stage 1 Custom 3D .GLB Upload / Clear
 $('inp-s1-glb')?.addEventListener('change', (e) => {
@@ -5528,6 +5659,13 @@ function syncChannelUI() {
   if ($('sel-home-channel')) $('sel-home-channel').value = preset.id;
   if ($('sel-studio-channel')) $('sel-studio-channel').value = preset.id;
   if ($('lbl-home-badge')) $('lbl-home-badge').textContent = preset.badge;
+  ['dot-home-ch', 'dot-studio-ch'].forEach((dotId) => {
+    const d = $(dotId);
+    if (d) {
+      d.style.background = preset.accent;
+      d.style.boxShadow = `0 0 8px ${preset.accent}`;
+    }
+  });
   state.brand.accent = preset.accent;
   document.documentElement.style.setProperty('--accent', preset.accent);
 }
@@ -5544,6 +5682,9 @@ async function switchChannel(chId) {
     await refreshSavedRoutes();
   }
   renderDrawerChannels();
+  const inStudio = $('studio-view') && !$('studio-view').classList.contains('hidden');
+  updateBrowserUrl(preset.id, inStudio ? getShortJourneyId(state.journeyId) : null, true);
+  if (inStudio) renderFrame(curSec, true, 0.033);
   toast(`📺 Switched to ${preset.name}`);
 }
 

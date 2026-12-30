@@ -44,13 +44,19 @@
     <header class="topbar">
       <div class="topbar-left" style="gap:8px;">
         <button id="btn-home-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
-        <span id="lbl-home-badge" class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio</span>
-        <select id="sel-home-channel" class="hidden" title="Switch Channel">
-          <option value="jaunpur">🟠 Jaunpur Ki Life</option>
-          <option value="up">🔵 UP Ki Life</option>
-          <option value="bharat">🟢 Bharat Ki Life</option>
-          <option value="routemath">🟣 Route Math</option>
-        </select>
+        <div class="view-pill-switch" role="tablist" aria-label="Switch View">
+          <button id="btn-home-tab-journeys" type="button" class="vp-btn active" title="My Journeys"><span class="ms-ico">grid_view</span><span class="vp-lbl">Journeys</span></button>
+          <button id="btn-home-tab-studio" type="button" class="vp-btn" title="Open Studio"><span class="ms-ico">movie</span><span class="vp-lbl">Studio</span></button>
+        </div>
+        <div class="ch-dd-wrap" title="Switch Channel">
+          <span id="dot-home-ch" class="ch-dot"></span>
+          <select id="sel-home-channel" class="ch-select" aria-label="Switch Channel">
+            <option value="jaunpur">Jaunpur Ki Life</option>
+            <option value="up">UP Ki Life</option>
+            <option value="bharat">Bharat Ki Life</option>
+            <option value="routemath">Route Math</option>
+          </select>
+        </div>
       </div>
       <div class="topbar-right">
         <button id="btn-home-admin-users" type="button" class="btn-ghost hidden" title="Manage Users & Approvals"><span class="ms-ico">manage_accounts</span> Users</button>
@@ -91,14 +97,20 @@
     <header class="topbar">
       <div class="topbar-left" style="gap:8px;">
         <button id="btn-studio-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
-        <button id="btn-go-home" type="button" class="btn-menu-sq" title="My Journeys (Home)"><span class="ms-ico">home</span></button>
-        <select id="sel-studio-channel" class="hidden" title="Switch Channel">
-          <option value="jaunpur">🟠 Jaunpur Ki Life</option>
-          <option value="up">🔵 UP Ki Life</option>
-          <option value="bharat">🟢 Bharat Ki Life</option>
-          <option value="routemath">🟣 Route Math</option>
-        </select>
-        <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:185px;padding:4px 8px;font-size:12px;font-weight:700;" />
+        <div class="view-pill-switch" role="tablist" aria-label="Switch View">
+          <button id="btn-studio-tab-journeys" type="button" class="vp-btn" title="My Journeys"><span class="ms-ico">grid_view</span><span class="vp-lbl">Journeys</span></button>
+          <button id="btn-studio-tab-studio" type="button" class="vp-btn active" title="Active Studio"><span class="ms-ico">movie</span><span class="vp-lbl">Studio</span></button>
+        </div>
+        <div class="ch-dd-wrap" title="Switch Channel">
+          <span id="dot-studio-ch" class="ch-dot"></span>
+          <select id="sel-studio-channel" class="ch-select" aria-label="Switch Channel">
+            <option value="jaunpur">Jaunpur Ki Life</option>
+            <option value="up">UP Ki Life</option>
+            <option value="bharat">Bharat Ki Life</option>
+            <option value="routemath">Route Math</option>
+          </select>
+        </div>
+        <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:170px;padding:4px 8px;font-size:12px;font-weight:700;" />
         <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
       </div>
       <div class="topbar-right">
