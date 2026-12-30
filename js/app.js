@@ -520,16 +520,68 @@ function refreshSpeedProfile() {
 
 
 // ==============================================================================
-// 1. VERCEL PASSWORD GATE
+// 1. SUPABASE EMAIL/PASSWORD AUTH GATE & ADMIN USER APPROVAL PANEL
 // ==============================================================================
+let authMode = 'login'; // 'login' | 'register'
+
+function setAuthMode(mode) {
+  authMode = mode === 'register' ? 'register' : 'login';
+  $('tab-auth-login')?.classList.toggle('active', authMode === 'login');
+  $('tab-auth-register')?.classList.toggle('active', authMode === 'register');
+  $('auth-fullname')?.classList.toggle('hidden', authMode !== 'register');
+  if ($('auth-fullname')) $('auth-fullname').required = (authMode === 'register');
+  if ($('auth-submit')) $('auth-submit').textContent = authMode === 'register' ? 'Submit Access Request →' : 'Sign In →';
+  if ($('auth-subtitle')) {
+    $('auth-subtitle').textContent = authMode === 'register'
+      ? 'Request creator access — Admin approval ke baad aap sign in kar sakenge.'
+      : 'Sign in with your approved creator account or request access.';
+  }
+  $('auth-err')?.classList.add('hidden');
+  $('auth-ok')?.classList.add('hidden');
+}
+
+$('tab-auth-login')?.addEventListener('click', () => setAuthMode('login'));
+$('tab-auth-register')?.addEventListener('click', () => setAuthMode('register'));
+
+function applyUserPermissions(user) {
+  state.currentUser = user || null;
+  const isAdmin = user?.role === 'admin';
+  $('btn-home-admin-users')?.classList.toggle('hidden', !isAdmin);
+  $('btn-studio-admin-users')?.classList.toggle('hidden', !isAdmin);
+
+  const allowed = isAdmin
+    ? ['jaunpur', 'up', 'bharat', 'routemath']
+    : (Array.isArray(user?.allowed_channels) && user.allowed_channels.length ? user.allowed_channels : ['jaunpur']);
+
+  ['sel-home-channel', 'sel-studio-channel'].forEach((selId) => {
+    const sel = $(selId);
+    if (!sel) return;
+    Array.from(sel.options).forEach((opt) => {
+      const ok = allowed.includes(opt.value);
+      opt.hidden = !ok;
+      opt.disabled = !ok;
+    });
+  });
+
+  if (!allowed.includes(state.channel)) {
+    state.channel = allowed[0];
+    try { localStorage.setItem('ms_active_channel', state.channel); } catch {}
+  }
+  if (typeof syncChannelUI === 'function') syncChannelUI();
+}
+
 async function checkAuthOnBoot() {
   try {
     const r = await fetch('/api/auth', { credentials: 'include' });
     const d = await r.json();
     state.supabaseReady = Boolean(d.supabaseConfigured);
-    if (d.authenticated) { bootStudio(); return; }
+    if (d.authenticated) {
+      applyUserPermissions(d.user);
+      bootStudio();
+      return;
+    }
     if (!d.configured) {
-      $('auth-err').textContent = 'Vercel ENV में STUDIO_PASSWORD सेट करें।';
+      $('auth-err').textContent = 'Supabase ENV (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY) Vercel me set karein.';
       $('auth-err').classList.remove('hidden');
     }
     $('auth-gate').classList.remove('hidden');
@@ -542,27 +594,188 @@ $('auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('auth-submit').disabled = true;
   $('auth-err').classList.add('hidden');
+  $('auth-ok')?.classList.add('hidden');
   try {
+    const payload = authMode === 'register'
+      ? {
+          action: 'register',
+          full_name: $('auth-fullname')?.value.trim() || '',
+          email: $('auth-email')?.value.trim() || '',
+          password: $('auth-password')?.value || ''
+        }
+      : {
+          action: 'login',
+          email: $('auth-email')?.value.trim() || '',
+          password: $('auth-password')?.value || ''
+        };
+
     const r = await fetch('/api/auth', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-      body: JSON.stringify({ password: $('auth-password').value })
+      body: JSON.stringify(payload)
     });
     const d = await r.json();
     if (!r.ok || !d.ok) {
-      $('auth-err').textContent = d.error || 'Galat password';
+      $('auth-err').textContent = d.error || 'Authentication failed';
       $('auth-err').classList.remove('hidden');
       return;
     }
+    if (authMode === 'register') {
+      if ($('auth-ok')) {
+        $('auth-ok').textContent = d.message || 'Request submitted! Wait for Admin approval.';
+        $('auth-ok').classList.remove('hidden');
+      }
+      if ($('auth-password')) $('auth-password').value = '';
+      return;
+    }
     $('auth-password').value = '';
+    applyUserPermissions(d.user);
     bootStudio();
+  } catch (err) {
+    $('auth-err').textContent = err?.message || 'Network error';
+    $('auth-err').classList.remove('hidden');
   } finally {
     $('auth-submit').disabled = false;
   }
 });
 
-$('btn-logout').addEventListener('click', async () => {
-  await fetch('/api/auth', { method: 'DELETE', credentials: 'include' });
+async function performLogout() {
+  try {
+    await fetch('/api/auth', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+      body: JSON.stringify({ action: 'logout' })
+    });
+  } catch {}
   location.reload();
+}
+
+$('btn-logout').addEventListener('click', performLogout);
+
+// Admin Approval Modal Logic
+const ADMIN_CHANNELS = [
+  { id: 'jaunpur', label: 'Jaunpur' },
+  { id: 'up', label: 'UP' },
+  { id: 'bharat', label: 'Bharat' },
+  { id: 'routemath', label: 'RouteMath' }
+];
+
+async function loadAdminUsers() {
+  const body = $('admin-users-body');
+  if (!body) return;
+  body.innerHTML = '<div class="hint" style="padding:16px;text-align:center;">⏳ Loading users...</div>';
+  try {
+    const r = await fetch('/api/admin-users', { credentials: 'include' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      body.innerHTML = `<div class="auth-err" style="margin:8px;">${d.error || 'Failed to load users'}</div>`;
+      return;
+    }
+    const users = d.users || [];
+    if (!users.length) {
+      body.innerHTML = '<div class="hint" style="padding:16px;text-align:center;">No users found.</div>';
+      return;
+    }
+    body.innerHTML = `
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Name &amp; Email</th>
+            <th>Status</th>
+            <th>Role</th>
+            <th>Allowed Channels</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    `;
+    const tbody = body.querySelector('tbody');
+    users.forEach((u) => {
+      const isSelf = state.currentUser && state.currentUser.id === u.id;
+      const isAdminRow = u.role === 'admin';
+      const allowed = Array.isArray(u.allowed_channels) ? u.allowed_channels : ['jaunpur'];
+      const stCls = u.status === 'approved' ? 'st-approved' : (u.status === 'blocked' ? 'st-blocked' : 'st-pending');
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>
+          <div style="font-weight:700;color:#f8fafc;">${u.full_name || 'Creator'}${isSelf ? ' <span style="font-size:10px;color:#38bdf8;">(You)</span>' : ''}</div>
+          <div style="font-size:11px;color:#94a3b8;">${u.email}</div>
+        </td>
+        <td><span class="st-badge ${stCls}">${u.status || 'pending'}</span></td>
+        <td>
+          <select data-act="role" style="padding:3px 6px;font-size:11px;" ${isSelf ? 'disabled' : ''}>
+            <option value="user" ${u.role !== 'admin' ? 'selected' : ''}>User</option>
+            <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+          </select>
+        </td>
+        <td>
+          <div class="ch-checks">
+            ${ADMIN_CHANNELS.map((c) => `
+              <label class="ch-chk-lbl">
+                <input type="checkbox" data-ch="${c.id}" ${(isAdminRow || allowed.includes(c.id)) ? 'checked' : ''} ${isAdminRow ? 'disabled' : ''} />
+                ${c.label}
+              </label>
+            `).join('')}
+          </div>
+        </td>
+        <td>
+          <div class="jt-actions">
+            ${u.status !== 'approved' ? '<button type="button" class="btn-primary" data-act="approve" style="width:auto;padding:4px 8px;font-size:11px;">✓ Approve</button>' : ''}
+            ${(!isSelf && u.status !== 'blocked') ? '<button type="button" class="btn-xs" data-act="block" title="Block User">Block</button>' : ''}
+            ${(!isSelf && !isAdminRow) ? '<button type="button" class="btn-xs btn-danger" data-act="delete" title="Delete User"><span class="ms-ico">delete</span></button>' : ''}
+          </div>
+        </td>
+      `;
+
+      const patchUser = async (patchBody, msg) => {
+        const pr = await fetch('/api/admin-users', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ id: u.id, ...patchBody })
+        });
+        const pd = await pr.json();
+        if (!pr.ok || !pd.ok) { toast(pd.error || 'Update failed', 4000); return; }
+        toast(msg);
+        loadAdminUsers();
+      };
+
+      tr.querySelector('[data-act="approve"]')?.addEventListener('click', () => patchUser({ status: 'approved' }, `✓ Approved ${u.email}`));
+      tr.querySelector('[data-act="block"]')?.addEventListener('click', () => patchUser({ status: 'blocked' }, `Blocked ${u.email}`));
+      tr.querySelector('[data-act="role"]')?.addEventListener('change', (ev) => patchUser({ role: ev.target.value }, `Role updated for ${u.email}`));
+      tr.querySelectorAll('input[data-ch]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const picked = Array.from(tr.querySelectorAll('input[data-ch]:checked')).map((el) => el.dataset.ch);
+          patchUser({ allowed_channels: picked.length ? picked : ['jaunpur'] }, `Channels updated for ${u.email}`);
+        });
+      });
+      tr.querySelector('[data-act="delete"]')?.addEventListener('click', async () => {
+        if (!window.confirm(`Delete user "${u.email}"?`)) return;
+        const dr = await fetch(`/api/admin-users?id=${encodeURIComponent(u.id)}`, { method: 'DELETE', credentials: 'include' });
+        const dd = await dr.json();
+        if (!dr.ok || !dd.ok) { toast(dd.error || 'Delete failed', 4000); return; }
+        toast(`🗑 Deleted ${u.email}`);
+        loadAdminUsers();
+      });
+
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    body.innerHTML = `<div class="auth-err" style="margin:8px;">${err?.message || 'Error loading users'}</div>`;
+  }
+}
+
+function openAdminUsersModal() {
+  $('admin-users-modal')?.classList.remove('hidden');
+  loadAdminUsers();
+}
+function closeAdminUsersModal() {
+  $('admin-users-modal')?.classList.add('hidden');
+}
+
+$('btn-home-admin-users')?.addEventListener('click', openAdminUsersModal);
+$('btn-studio-admin-users')?.addEventListener('click', openAdminUsersModal);
+$('btn-admin-refresh')?.addEventListener('click', loadAdminUsers);
+$('btn-admin-close')?.addEventListener('click', closeAdminUsersModal);
+$('admin-users-modal')?.addEventListener('click', (e) => {
+  if (e.target === $('admin-users-modal')) closeAdminUsersModal();
 });
 
 // ==============================================================================
@@ -3942,10 +4155,7 @@ $('btn-go-home')?.addEventListener('click', () => {
   autoSaveCurrentJourney();
   showHomeView();
 });
-$('btn-home-logout')?.addEventListener('click', async () => {
-  await fetch('/api/auth', { method: 'DELETE', credentials: 'include' });
-  location.reload();
-});
+$('btn-home-logout')?.addEventListener('click', performLogout);
 // Stage 1 Custom 3D .GLB Upload / Clear
 $('inp-s1-glb')?.addEventListener('change', (e) => {
   const f = e.target.files?.[0]; if (!f) return;
