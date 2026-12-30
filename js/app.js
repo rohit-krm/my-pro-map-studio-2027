@@ -596,6 +596,7 @@ function applyUserPermissions(user) {
   }
   $('btn-drawer-admin-users')?.classList.toggle('hidden', !isAdmin);
   $('btn-drawer-assets')?.classList.toggle('hidden', !isAdmin);
+  $('btn-objects-upload')?.classList.toggle('hidden', !isAdmin);
 }
 
 // ==============================================================================
@@ -1056,6 +1057,203 @@ document.querySelectorAll('.af-pill[data-af]').forEach((btn) => {
     btn.classList.add('active');
     activeAssetFilter = btn.dataset.af || 'all';
     renderAdminAssetsList();
+  });
+});
+
+// ==============================================================================
+// 3D OBJECTS GALLERY MODAL (Live 3/4 Isometric Previews + 1-Click Use on Map)
+// ==============================================================================
+let activeObjFilter = 'all';
+
+const BUILTIN_OBJECTS_CATALOG = [
+  { id: 'vande_bharat', name: 'Vande Bharat', mode: 'train', source: 'builtin', thumbKey: 'vande_bharat', defaultCoaches: 5 },
+  { id: 'express', name: 'IRCTC LHB Express', mode: 'train', source: 'builtin', thumbKey: 'express', defaultCoaches: 5 },
+  { id: 'metro', name: 'Urban Metro', mode: 'train', source: 'builtin', thumbKey: 'metro', defaultCoaches: 4 },
+  { id: 'suv', name: '3D SUV', mode: 'road', source: 'builtin', thumbKey: 'suv' },
+  { id: 'sedan', name: '3D Sedan', mode: 'road', source: 'builtin', thumbKey: 'sedan' },
+  { id: 'auto', name: '3D Auto', mode: 'road', source: 'builtin', thumbKey: 'auto' },
+  { id: 'airliner', name: '3D Airliner', mode: 'flight', source: 'builtin', thumbKey: 'airliner' },
+  { id: 'helicopter', name: '3D Helicopter', mode: 'flight', source: 'builtin', thumbKey: 'helicopter' }
+];
+
+function getObjectsGalleryItems() {
+  const dbRows = (window.STUDIO_ASSETS || [])
+    .filter((a) => a.is_active !== false && a.placement === 'on_road')
+    .map((a) => {
+      const m = a.mode === 'train' ? 'train' : (a.mode === 'flight' ? 'flight' : 'road');
+      const hasUrl = Boolean(a.asset_type === 'glb' && a.file_url && String(a.file_url).trim().startsWith('http'));
+      const fallbackThumb = m === 'train'
+        ? (/vande/i.test(a.slug || a.name) ? 'vande_bharat' : /metro/i.test(a.slug || a.name) ? 'metro' : 'express')
+        : (m === 'flight' ? 'airliner' : 'suv');
+      return {
+        id: a.slug,
+        name: a.name || a.slug,
+        mode: m,
+        source: 'db',
+        fileUrl: hasUrl ? a.file_url : '',
+        thumbKey: hasUrl ? a.file_url : fallbackThumb,
+        defaultCoaches: Math.max(2, Math.min(8, Number(a.coach_count) || 5))
+      };
+    });
+  return [...BUILTIN_OBJECTS_CATALOG, ...dbRows];
+}
+
+async function applyObjectToActiveStage(item, chosenCoaches = 5) {
+  const targetStageIdx = openStageIdx >= 1 && state.legs?.[openStageIdx - 1] ? openStageIdx : 0;
+  const targetMode = item.mode || 'road';
+
+  if (targetStageIdx === 0) {
+    const modeChanged = state.routeMode !== targetMode;
+    state.routeMode = targetMode;
+    if (targetMode === 'train') {
+      state.trainCoaches = Math.max(2, Math.min(12, Number(chosenCoaches) || 5));
+      if ($('inp-train-coaches')) $('inp-train-coaches').value = state.trainCoaches;
+      if ($('val-train-coaches')) $('val-train-coaches').textContent = String(state.trainCoaches);
+    }
+    if (targetMode === 'flight' && (Number(state.trip.stageZoom) || 14.2) > 9.0) {
+      state.trip.stageZoom = 6.0;
+    }
+    state.trip.variant = item.id;
+    state.trip.modelAssetSlug = (item.source === 'db' && item.fileUrl) ? item.id : '';
+    if (targetMode === 'road' || targetMode === 'train') {
+      state.trip.roadPatternSlug = getDefaultRoadPatternSlug(targetMode);
+    }
+    if (state.legSegments?.[0]) {
+      state.legSegments[0].mode = targetMode;
+      state.legSegments[0].variant = item.id;
+      state.legSegments[0].modelAssetSlug = state.trip.modelAssetSlug;
+      if (targetMode === 'train') state.legSegments[0].trainCoaches = state.trainCoaches;
+    }
+    syncInputsFromState();
+    await applyStageModelSelection('s1', item.id, targetMode, $('s1-glb-spinner'));
+    markDirty();
+    if (modeChanged) await rebuildRoute();
+    else renderFrame(curSec, true, 0.033);
+    toast(`✓ Stage 1 updated: ${item.name}`);
+  } else {
+    const lg = state.legs[targetStageIdx - 1];
+    const modeChanged = (lg.mode || 'road') !== targetMode;
+    lg.mode = targetMode;
+    lg.variant = item.id;
+    lg.modelAssetSlug = (item.source === 'db' && item.fileUrl) ? item.id : '';
+    if (targetMode === 'train') {
+      lg.trainCoaches = Math.max(2, Math.min(12, Number(chosenCoaches) || 5));
+    }
+    if (targetMode === 'flight' && (!lg.stageZoom || lg.stageZoom > 9.0)) {
+      lg.stageZoom = 6.0;
+    }
+    if (targetMode === 'road' || targetMode === 'train') {
+      lg.roadPatternSlug = getDefaultRoadPatternSlug(targetMode);
+    }
+    if (state.legSegments?.[targetStageIdx]) {
+      state.legSegments[targetStageIdx].mode = targetMode;
+      state.legSegments[targetStageIdx].variant = item.id;
+      state.legSegments[targetStageIdx].modelAssetSlug = lg.modelAssetSlug;
+      if (targetMode === 'train') state.legSegments[targetStageIdx].trainCoaches = lg.trainCoaches;
+    }
+    await applyStageModelSelection(lg.id, item.id, targetMode);
+    renderLegsList();
+    markDirty();
+    if (modeChanged) await rebuildRoute();
+    else renderFrame(curSec, true, 0.033);
+    toast(`✓ Stage ${targetStageIdx + 1} updated: ${item.name}`);
+  }
+
+  closeObjectsModal();
+  if ($('studio-view')?.classList.contains('hidden')) {
+    openStudioView();
+    updateBrowserUrl(state.channel, getShortJourneyId(state.journeyId), true);
+  }
+}
+
+function renderObjectsGallery() {
+  const grid = $('objects-grid');
+  if (!grid) return;
+  const allItems = getObjectsGalleryItems();
+  const filtered = allItems.filter((it) => {
+    if (activeObjFilter === 'all') return true;
+    if (activeObjFilter === 'custom') return it.source === 'db';
+    return it.mode === activeObjFilter;
+  });
+
+  grid.innerHTML = '';
+  if (!filtered.length) {
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:28px 12px;color:#94a3b8;font-size:12.5px;">No objects in this category yet.</div>';
+    return;
+  }
+
+  const modeLabels = { train: 'Train', road: 'Car', flight: 'Flight' };
+  filtered.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'obj-card';
+    const isTrain = item.mode === 'train';
+    const defC = item.defaultCoaches || 5;
+    card.innerHTML = `
+      <div class="obj-thumb-wrap">
+        <span class="glb-spinner" data-role="thumb-spin"></span>
+        <img class="hidden" alt="${item.name}" />
+      </div>
+      <div class="obj-card-body">
+        <div class="obj-card-title" title="${item.name}">${item.name}</div>
+        <div class="obj-badges">
+          <span class="obj-badge obj-badge-mode">${modeLabels[item.mode] || 'Car'}</span>
+          <span class="obj-badge ${item.source === 'db' ? 'obj-badge-db' : 'obj-badge-builtin'}">${item.source === 'db' ? 'DB' : 'Built-in'}</span>
+        </div>
+        <div class="obj-card-foot">
+          ${isTrain ? `
+            <select class="obj-coach-sel" title="Coaches">
+              ${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}" ${n === defC ? 'selected' : ''}>${n} C</option>`).join('')}
+            </select>` : ''}
+          <button type="button" class="obj-use-btn">Use</button>
+        </div>
+      </div>
+    `;
+    const imgEl = card.querySelector('img');
+    const spinEl = card.querySelector('[data-role="thumb-spin"]');
+    glbEngine.renderPreviewThumb(item.thumbKey).then((dataUrl) => {
+      if (spinEl) spinEl.classList.add('hidden');
+      if (dataUrl && imgEl) {
+        imgEl.src = dataUrl;
+        imgEl.classList.remove('hidden');
+      }
+    });
+
+    card.querySelector('.obj-use-btn')?.addEventListener('click', () => {
+      const cSel = card.querySelector('.obj-coach-sel');
+      const coachesVal = cSel ? Number(cSel.value) || defC : defC;
+      applyObjectToActiveStage(item, coachesVal);
+    });
+    grid.appendChild(card);
+  });
+}
+
+function openObjectsModal() {
+  $('objects-modal')?.classList.remove('hidden');
+  renderObjectsGallery();
+}
+
+function closeObjectsModal() {
+  $('objects-modal')?.classList.add('hidden');
+}
+
+$('btn-drawer-objects')?.addEventListener('click', () => {
+  closeNavDrawer();
+  openObjectsModal();
+});
+$('btn-objects-close')?.addEventListener('click', closeObjectsModal);
+$('objects-modal')?.addEventListener('click', (e) => { if (e.target === $('objects-modal')) closeObjectsModal(); });
+$('btn-objects-upload')?.addEventListener('click', () => {
+  closeObjectsModal();
+  openAssetsModal();
+  setAssetsModalTab('add');
+  syncAssetAddFields();
+});
+document.querySelectorAll('.obj-fpill[data-of]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.obj-fpill[data-of]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeObjFilter = btn.dataset.of || 'all';
+    renderObjectsGallery();
   });
 });
 
@@ -3229,7 +3427,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const metersPerCssPx = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
       const coachDrawSz = Math.round(drawSize * 0.96);
       // Consistent world arc-length spacing tightly matched to sleek 3D coach length (zero pixel-hunting scatter!)
-      const coachStepKm = Math.max(0.012, (coachDrawSz * 0.78 * cssPerVirtual * metersPerCssPx) / 1000);
+      const coachStepKm = Math.max(0.011, (coachDrawSz * 0.76 * cssPerVirtual * metersPerCssPx) / 1000);
       const segMinKm = Number(activeSegNow?.kmStart) || 0;
       const tangentEpsKm = Math.max(0.015, coachStepKm * 0.25);
 
@@ -3822,9 +4020,9 @@ function getVariantOptionsForMode(mode = 'road') {
   let defaults;
   if (mode === 'train') {
     defaults = [
-      { v: 'express', l: 'Express (Blue/Red)' },
-      { v: 'vande_bharat', l: 'Vande Bharat' },
-      { v: 'metro', l: 'Metro' }
+      { v: 'vande_bharat', l: '🚆 Vande Bharat' },
+      { v: 'express', l: '🚆 IRCTC LHB Express' },
+      { v: 'metro', l: '🚇 Urban Metro' }
     ];
   } else if (mode === 'flight') {
     defaults = [
