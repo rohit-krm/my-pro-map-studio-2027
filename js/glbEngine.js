@@ -101,6 +101,168 @@ function normalizeModelIntoWrapper(model, targetMaxDim, shadowMesh = null) {
   return wrapper;
 }
 
+
+function createDefault3DSUV() {
+  const root = new THREE.Group();
+  const wheels = [];
+  const headlights = [];
+  const taillights = [];
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.22,
+    metalness: 0.36
+  });
+  const silverTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.28,
+    metalness: 0.65
+  });
+  const skirtMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.65,
+    metalness: 0.2
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.1,
+    metalness: 0.82
+  });
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0f19,
+    roughness: 0.85,
+    metalness: 0.08
+  });
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.22,
+    metalness: 0.85
+  });
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: new THREE.Color(0xfff5cc),
+    emissiveIntensity: 0.2,
+    roughness: 0.15
+  });
+  const tailMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: new THREE.Color(0xff1e1e),
+    emissiveIntensity: 0.2,
+    roughness: 0.2
+  });
+  headlights.push(headMat);
+  taillights.push(tailMat);
+
+  // 1. Lower dark chassis skirt & bumpers (front = -Z, rear = +Z)
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.16, 2.08), skirtMat);
+  skirt.position.set(0, 0.22, 0);
+  root.add(skirt);
+
+  // 2. Main glossy pearl-white SUV body shell
+  const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.34, 2.02), bodyMat);
+  lowerBody.position.set(0, 0.44, 0);
+  root.add(lowerBody);
+
+  // Subtle sculpted hood slope at front (-Z)
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.10, 0.66), bodyMat);
+  hood.position.set(0, 0.62, -0.62);
+  hood.rotation.x = 0.09;
+  root.add(hood);
+
+  // Front mesh grille + chrome accent bar
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.05), skirtMat);
+  grille.position.set(0, 0.42, -1.015);
+  root.add(grille);
+  const chromeBar = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.035, 0.06), silverTrimMat);
+  chromeBar.position.set(0, 0.45, -1.02);
+  root.add(chromeBar);
+
+  // 3. Upper SUV cabin & beveled roof
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.34, 1.18), bodyMat);
+  cabin.position.set(0, 0.76, 0.14);
+  root.add(cabin);
+
+  // Panoramic dark sunroof panel on top
+  const sunroof = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.03, 0.72), glassMat);
+  sunroof.position.set(0, 0.935, 0.12);
+  root.add(sunroof);
+
+  // Twin sleek roof rails
+  [-0.38, 0.38].forEach((rx) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 1.02), silverTrimMat);
+    rail.position.set(rx, 0.95, 0.14);
+    root.add(rail);
+  });
+
+  // 4. Dark tinted windshield, rear glass & side windows (clearly visible in 3D side view!)
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.28, 0.06), glassMat);
+  windshield.position.set(0, 0.75, -0.45);
+  windshield.rotation.x = -0.34;
+  root.add(windshield);
+
+  const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.26, 0.05), glassMat);
+  rearGlass.position.set(0, 0.75, 0.73);
+  rearGlass.rotation.x = 0.22;
+  root.add(rearGlass);
+
+  // Side windows (left & right — front & rear panes)
+  [-0.455, 0.455].forEach((sx) => {
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.23, 0.98), glassMat);
+    sideWin.position.set(sx, 0.76, 0.14);
+    root.add(sideWin);
+    // B-pillar divider for realistic SUV profile
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.07), skirtMat);
+    pillar.position.set(sx, 0.76, 0.02);
+    root.add(pillar);
+  });
+
+  // Side wing mirrors
+  [-0.57, 0.57].forEach((mx) => {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.09), bodyMat);
+    mirror.position.set(mx, 0.65, -0.32);
+    root.add(mirror);
+  });
+
+  // 5. Four 3D Wheels + Alloy Rims + Dark Wheel Arches
+  const wheelPositions = [
+    [-0.54, 0.22, -0.62],
+    [0.54, 0.22, -0.62],
+    [-0.54, 0.22, 0.62],
+    [0.54, 0.22, 0.62]
+  ];
+  const tireGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.16, 18);
+  tireGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.175, 12);
+  rimGeo.rotateZ(Math.PI / 2);
+  const archGeo = new THREE.BoxGeometry(0.12, 0.24, 0.52);
+
+  wheelPositions.forEach(([wx, wy, wz]) => {
+    const wGroup = new THREE.Group();
+    wGroup.position.set(wx, wy, wz);
+    wGroup.add(new THREE.Mesh(tireGeo, tireMat));
+    wGroup.add(new THREE.Mesh(rimGeo, rimMat));
+    root.add(wGroup);
+    wheels.push(wGroup);
+
+    const arch = new THREE.Mesh(archGeo, skirtMat);
+    arch.position.set(wx * 0.94, 0.31, wz);
+    root.add(arch);
+  });
+
+  // 6. Glowing Front LED Headlights (-Z) & Rear Crimson Taillights (+Z)
+  [-0.36, 0.36].forEach((lx) => {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.10, 0.05), headMat);
+    hl.position.set(lx, 0.48, -1.015);
+    root.add(hl);
+
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.10, 0.05), tailMat);
+    tl.position.set(lx, 0.49, 1.015);
+    root.add(tl);
+  });
+
+  return { root, wheels, lights: { headlights, taillights } };
+}
+
 export function createGlbEngine({ onToast = () => {} } = {}) {
   // Single shared high-res WebGLRenderer for Vehicle, Happy Kids, Flags & Props
   const renderer = new THREE.WebGLRenderer({
@@ -166,6 +328,13 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
   let mainLights = null;
   let mainClockPrev = 0;
   const stageGlbs = new Map(); // stageKey -> { studio, root, mixer, lights, clockPrev, name }
+
+  // Built-in Default Procedural 3D SUV Scene (used automatically in Road mode when no custom .GLB is uploaded!)
+  const defaultSuvStudio = createStudioScene(true);
+  const defaultSuvObj = createDefault3DSUV();
+  const defaultSuvWrapper = normalizeModelIntoWrapper(defaultSuvObj.root, 2.08, defaultSuvStudio.shadowMesh);
+  defaultSuvStudio.scene.add(defaultSuvWrapper);
+  let defaultSuvPrevSec = 0;
 
   // Happy Kids Scene
   const kidsStudio = createStudioScene(true);
@@ -397,6 +566,28 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return renderer.domElement;
   }
 
+  function renderDefaultSuvSnapshot({ angRad, sec, tiltDeg, spdFactor = 1, isStopped = false, isNight = false, braking = false }) {
+    defaultSuvWrapper.rotation.set(0, -angRad, 0);
+    applyAutoLights(defaultSuvObj.lights, Boolean(isNight), Boolean(braking));
+
+    const dt = Math.min(0.1, Math.max(0, (sec || 0) - defaultSuvPrevSec));
+    defaultSuvPrevSec = sec || 0;
+    if (!isStopped && spdFactor > 0.03) {
+      const spin = dt * 11 * Math.max(0.25, spdFactor);
+      for (const w of defaultSuvObj.wheels) w.rotation.x -= spin;
+    }
+
+    const clampedTilt = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
+    const tiltRad = THREE.MathUtils.degToRad(Math.max(2, clampedTilt));
+    const dist = 3.65;
+    sharedCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
+    sharedCamera.lookAt(0, 0, 0);
+
+    renderer.clear();
+    renderer.render(defaultSuvStudio.scene, sharedCamera);
+    return renderer.domElement;
+  }
+
   function renderKidsSnapshot({ sec, tiltDeg, rotOffset, animOn, animSpeed }) {
     if (!kidsRoot) return null;
     kidsRoot.rotation.set(0, rotOffset, 0);
@@ -453,6 +644,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     loadPropAsset,
     disposeProp,
     renderMainSnapshot,
+    renderDefaultSuvSnapshot,
     renderKidsSnapshot,
     renderPropSnapshot,
     hasMainGlb: () => Boolean(mainRoot),

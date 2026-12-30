@@ -1662,10 +1662,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     });
   } else {
     const targetZ = getDynamicTurnZoom(km);
+    const isNorthUp3D = state.camera.mode === 'steady_north';
+    const desiredTilt = isNorthUp3D ? Math.max(48, Math.min(52, state.camera.driveTilt || 50)) : state.camera.driveTilt;
     smoothZoom = instant ? targetZ : smoothZoom + (targetZ - smoothZoom) * kZoom;
-    smoothTilt = instant ? state.camera.driveTilt : smoothTilt + (state.camera.driveTilt - smoothTilt) * kZoom;
-    const targetBearing = state.camera.mode === 'steady_north' ? 0 : getLookAheadBearing(state.routeTable, km);
-    if (instant) {
+    smoothTilt = instant ? desiredTilt : smoothTilt + (desiredTilt - smoothTilt) * kZoom;
+    const targetBearing = isNorthUp3D ? 0 : getLookAheadBearing(state.routeTable, km);
+    if (instant || isNorthUp3D) {
       smoothBearing = targetBearing;
     } else {
       // Sprint 7: 12° Deadzone — camera stays rock-solid on gentle bends, glides smoothly on real turns!
@@ -1825,7 +1827,23 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     } else if (curMode === 'flight') {
       drawAirplane(ctx, vp.x, vp.y, smoothAngle, activeVehSize, Math.sin(distFrac * Math.PI));
     } else {
-      drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, activeVehSize, smoothTilt, braking, wheelSteer, isNight);
+      if (isNight) {
+        drawVehicleHeadlights(ctx, vp.x, vp.y, smoothAngle, activeVehSize, false);
+      }
+      const suvSnap = glbEngine.renderDefaultSuvSnapshot({
+        angRad: smoothAngle,
+        sec: s,
+        tiltDeg: smoothTilt,
+        spdFactor: speedFactor,
+        isStopped: Boolean(orbitShop || haltEvent),
+        isNight,
+        braking
+      });
+      if (suvSnap) {
+        ctx.drawImage(suvSnap, vp.x - drawSize / 2, vp.y - drawSize / 2, drawSize, drawSize);
+      } else {
+        drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, activeVehSize, smoothTilt, braking, wheelSteer, isNight);
+      }
     }
 
     if (playing && state.camera.soundOn && !exporting) {
@@ -2366,7 +2384,7 @@ $('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = 
 
 $('inp-veh-size').addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
 $('inp-veh-anim').addEventListener('input', (e) => { state.vehicle.animSpeed = Number(e.target.value); $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
-$('inp-cam-mode').addEventListener('change', (e) => { state.camera.mode = e.target.value; renderFrame(curSec, true, 0.033); });
+$('inp-cam-mode').addEventListener('change', (e) => { state.camera.mode = e.target.value; if (state.camera.mode === 'steady_north') smoothBearing = 0; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-drive-zoom').addEventListener('input', (e) => { state.camera.driveZoom = Number(e.target.value); $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1); renderFrame(curSec, true, 0.033); });
 $('inp-drive-tilt').addEventListener('input', (e) => { state.camera.driveTilt = Number(e.target.value); $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`; renderFrame(curSec, true, 0.033); });
 $('inp-car-offset').addEventListener('input', (e) => { state.camera.carOffsetPct = Number(e.target.value); $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`; renderFrame(curSec, true, 0.033); });
