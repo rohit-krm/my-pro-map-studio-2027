@@ -57,29 +57,44 @@ export default async function handler(req, res) {
       const payload = body?.payload || {};
       const summary_meta = body?.summary_meta || {};
 
-      const record = {
+      const baseRecord = {
         channel,
         name,
         summary_meta,
         payload,
         updated_at: new Date().toISOString()
       };
+      const extendedRecord = {
+        ...baseRecord,
+        stage_count: Number(body?.stage_count ?? summary_meta?.stages ?? 1) || 1,
+        total_cost: Number(body?.total_cost ?? summary_meta?.totalCost ?? 0) || 0,
+        total_distance_km: Number(body?.total_distance_km ?? summary_meta?.totalDistanceKm ?? 0) || 0,
+        priority: String(body?.priority || summary_meta?.priority || 'normal'),
+        stages_summary: String(body?.stages_summary || summary_meta?.stagesSummary || '')
+      };
 
-      let r;
-      if (id) {
-        r = await fetch(`${tableUrl}?id=eq.${encodeURIComponent(id)}`, {
-          method: 'PATCH',
-          headers: supaHeaders(cfg.key),
-          body: JSON.stringify(record)
-        });
-      } else {
-        r = await fetch(tableUrl, {
+      const doWrite = async (recObj) => {
+        if (id) {
+          return fetch(`${tableUrl}?id=eq.${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: supaHeaders(cfg.key),
+            body: JSON.stringify(recObj)
+          });
+        }
+        return fetch(tableUrl, {
           method: 'POST',
           headers: supaHeaders(cfg.key),
-          body: JSON.stringify(record)
+          body: JSON.stringify(recObj)
         });
+      };
+
+      let r = await doWrite(extendedRecord);
+      let data = await r.json();
+      // Safe fallback if structured columns are not yet added in Supabase schema
+      if (!r.ok && r.status === 400 && /column|schema/i.test(String(data?.message || data?.details || ''))) {
+        r = await doWrite(baseRecord);
+        data = await r.json();
       }
-      const data = await r.json();
       if (!r.ok) return res.status(r.status).json({ error: data?.message || 'Supabase save error' });
       return res.status(200).json({ ok: true, route: Array.isArray(data) ? data[0] : data });
     }

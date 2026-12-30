@@ -313,7 +313,52 @@ export function createSoundEngine() {
     o.start(when); o.stop(when + 0.04);
   }
 
-  async function renderOfflineAudio({ startSec, lenSec, profile = 'car', getProfileAtSec = null, getSpeedAtSec, events = [] }) {
+  function triggerHookRiserAt(ac, dest, buf, when, dur = 1.8) {
+    // Cinematic sub-riser sweep + neon pop for Intro Hook (0.0s-2.5s)
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(70, when);
+    o.frequency.exponentialRampToValueAtTime(340, when + dur);
+    g.gain.setValueAtTime(0.001, when);
+    g.gain.exponentialRampToValueAtTime(0.14, when + dur * 0.85);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.08);
+    o.connect(g); g.connect(dest);
+    o.start(when); o.stop(when + dur + 0.1);
+
+    // Filtered airy riser shimmer
+    const ns = ac.createBufferSource(); ns.buffer = buf; ns.loop = true;
+    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.8;
+    f.frequency.setValueAtTime(260, when);
+    f.frequency.exponentialRampToValueAtTime(2100, when + dur);
+    const ng = ac.createGain();
+    ng.gain.setValueAtTime(0.001, when);
+    ng.gain.linearRampToValueAtTime(0.09, when + dur * 0.88);
+    ng.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.06);
+    ns.connect(f); f.connect(ng); ng.connect(dest);
+    ns.start(when); ns.stop(when + dur + 0.08);
+
+    triggerPopDingAt(ac, dest, when + dur * 0.92);
+  }
+
+  function triggerSponsorChimeAt(ac, dest, when) {
+    // Bright 2-note sparkling sponsor spotlight chime (A5 -> E6)
+    const notes = [[880, 0, 0.24], [1318.5, 0.11, 0.34]];
+    for (const [freq, offset, dur] of notes) {
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, when + offset);
+      g.gain.setValueAtTime(0.001, when + offset);
+      g.gain.linearRampToValueAtTime(0.16, when + offset + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + offset + dur);
+      o.connect(g); g.connect(dest);
+      o.start(when + offset);
+      o.stop(when + offset + dur + 0.02);
+    }
+  }
+
+  async function renderOfflineAudio({ startSec, lenSec, outroStartSec = Infinity, profile = 'car', getProfileAtSec = null, getSpeedAtSec, events = [] }) {
     if (!enabled || (!getProfileAtSec && profile === 'off') || lenSec <= 0) return null;
     const sampleRate = 48000;
     const totalSamples = Math.ceil(lenSec * sampleRate);
@@ -350,9 +395,9 @@ export function createSoundEngine() {
       const { spd, isStopped } = getSpeedAtSec(absSec);
       const s = (isStopped || activeProf === 'off') ? 0 : Math.max(0, Math.min(2.6, spd));
 
-      if (activeProf === 'off') {
-        eg.gain.setValueAtTime(0.0001, t);
-        wg.gain.setValueAtTime(0.0001, t);
+      if (activeProf === 'off' || absSec >= outroStartSec) {
+        eg.gain.setTargetAtTime(0.0001, t, 0.045);
+        wg.gain.setTargetAtTime(0.0001, t, 0.045);
       } else if (activeProf === 'car') {
         const gearMod = (s * 1.35) % 0.65;
         const hz = 48 + s * 54 + gearMod * 36;
@@ -408,7 +453,8 @@ export function createSoundEngine() {
     }
 
     o1.start(0); o2.start(0); wn.start(0);
-    o1.stop(lenSec); o2.stop(lenSec); wn.stop(lenSec);
+    const hardStopT = Number.isFinite(outroStartSec) ? Math.max(0.05, Math.min(lenSec, (outroStartSec - startSec) + 0.15)) : lenSec;
+    o1.stop(hardStopT); o2.stop(hardStopT); wn.stop(hardStopT);
 
     // 2. Schedule Event-Based SFX (Camera Whoosh, Stop Pop, Turbo Surge)
     events.forEach((ev) => {
@@ -418,6 +464,8 @@ export function createSoundEngine() {
       else if (ev.type === 'pop') triggerPopDingAt(off, outGain, t);
       else if (ev.type === 'turbo') triggerTurboAt(off, outGain, buf, t);
       else if (ev.type === 'clock_tick') triggerClockTickAt(off, outGain, t);
+      else if (ev.type === 'hook_riser') triggerHookRiserAt(off, outGain, buf, t, ev.dur || 1.8);
+      else if (ev.type === 'sponsor_chime') triggerSponsorChimeAt(off, outGain, t);
     });
 
     return await off.startRendering();
@@ -425,6 +473,17 @@ export function createSoundEngine() {
 
 
   let lastTickMs = 0;
+  let lastChimeMs = 0;
+  function playSponsorChime() {
+    if (!enabled) return;
+    const now = performance.now();
+    if (now - lastChimeMs < 900) return;
+    lastChimeMs = now;
+    const ac = ensureLiveCtx();
+    if (!ac) return;
+    triggerSponsorChimeAt(ac, masterGain, ac.currentTime);
+  }
+
   function playClockTick() {
     if (!enabled) return;
     const now = performance.now();
@@ -446,6 +505,7 @@ export function createSoundEngine() {
     updateLive,
     stopEngine,
     playClockTick,
+    playSponsorChime,
     playWhoosh,
     playPop,
     playTurbo,

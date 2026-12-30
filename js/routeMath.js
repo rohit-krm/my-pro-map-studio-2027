@@ -31,22 +31,56 @@ export function parseGoogleCoords(str) {
 }
 
 // Exact Old-App 65m Resample + 3-Pass Chaikin Corner-Cutting (silky sweeping turns, zero sharp cuts)
+function simplifyDouglasPeucker(pts, tol = 0.0018) {
+  if (!Array.isArray(pts) || pts.length <= 2) return pts;
+  const sqTol = tol * tol;
+  const sqSegDist = (p, a, b) => {
+    let x = a[0], y = a[1];
+    let dx = b[0] - x, dy = b[1] - y;
+    if (dx !== 0 || dy !== 0) {
+      const t = ((p[0] - x) * dx + (p[1] - y) * dy) / (dx * dx + dy * dy);
+      if (t > 1) { x = b[0]; y = b[1]; }
+      else if (t > 0) { x += dx * t; y += dy * t; }
+    }
+    dx = p[0] - x; dy = p[1] - y;
+    return dx * dx + dy * dy;
+  };
+  const simplifyStep = (arr, first, last, out) => {
+    let maxSq = sqTol;
+    let idx = -1;
+    for (let i = first + 1; i < last; i++) {
+      const sq = sqSegDist(arr[i], arr[first], arr[last]);
+      if (sq > maxSq) { maxSq = sq; idx = i; }
+    }
+    if (idx !== -1) {
+      if (idx - first > 1) simplifyStep(arr, first, idx, out);
+      out.push(arr[idx]);
+      if (last - idx > 1) simplifyStep(arr, idx, last, out);
+    }
+  };
+  const out = [pts[0]];
+  simplifyStep(pts, 0, pts.length - 1, out);
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
 export function smoothRoadCoords(raw, mode = 'road') {
   if (!Array.isArray(raw) || raw.length < 3) return raw;
   const isTrain = mode === 'train';
-  const minStepKm = isTrain ? 0.22 : 0.16;
+  const sourcePts = isTrain ? simplifyDouglasPeucker(raw, 0.0018) : raw;
+  const minStepKm = isTrain ? 0.30 : 0.16;
   const passes = isTrain ? 5 : 4;
   const maxPts = isTrain ? 5600 : 4800;
 
-  const resampled = [raw[0]];
-  let last = raw[0];
-  for (let i = 1; i < raw.length - 1; i++) {
-    if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= minStepKm) {
-      resampled.push(raw[i]);
-      last = raw[i];
+  const resampled = [sourcePts[0]];
+  let last = sourcePts[0];
+  for (let i = 1; i < sourcePts.length - 1; i++) {
+    if (haversineKm(last[1], last[0], sourcePts[i][1], sourcePts[i][0]) >= minStepKm) {
+      resampled.push(sourcePts[i]);
+      last = sourcePts[i];
     }
   }
-  resampled.push(raw[raw.length - 1]);
+  resampled.push(sourcePts[sourcePts.length - 1]);
   let pts = resampled;
   for (let pass = 0; pass < passes; pass++) {
     const next = [pts[0]];

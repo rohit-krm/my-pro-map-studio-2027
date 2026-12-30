@@ -53,11 +53,16 @@
       </div>
       <div class="journeys-toolbar">
         <input id="inp-home-search" type="text" placeholder="🔍 Search journeys or routes..." style="flex:1;min-width:160px;padding:6px 10px;font-size:12px;" />
-        <select id="sel-home-priority" style="width:auto;padding:6px 10px;font-size:12px;">
-          <option value="all">All Priorities</option>
-          <option value="high">★ High Priority</option>
-          <option value="normal">● Normal</option>
-          <option value="low">○ Low</option>
+        <select id="sel-home-sort" style="width:auto;padding:6px 10px;font-size:12px;" title="Sort Journeys">
+          <option value="latest">Sort: Latest Updated</option>
+          <option value="oldest">Sort: Oldest Updated</option>
+          <option value="priority">Sort: High Priority First</option>
+        </select>
+        <select id="sel-home-priority" style="width:auto;padding:6px 10px;font-size:12px;" title="Filter Priority">
+          <option value="all">Priority: All</option>
+          <option value="high">High</option>
+          <option value="normal">Normal</option>
+          <option value="low">Low</option>
         </select>
         <button id="btn-home-refresh" type="button" class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px;" title="Refresh from Supabase">↻ Refresh</button>
         <button id="btn-home-bulk-del" type="button" class="btn-xs btn-danger hidden" style="padding:6px 12px;font-size:12px;">🗑 Delete Selected (0)</button>
@@ -81,6 +86,8 @@
         <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
       </div>
       <div class="topbar-right">
+        <button id="btn-export-json" type="button" class="btn-ghost" title="Export Journey JSON"><span class="ms-ico">download</span> JSON</button>
+        <label class="btn-ghost" style="cursor:pointer;margin:0;" title="Import Journey JSON"><span class="ms-ico">upload_file</span> Import<input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" /></label>
         <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
         <button id="btn-logout" type="button" class="btn-ghost"><span class="ms-ico">lock</span> Lock</button>
       </div>

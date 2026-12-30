@@ -457,7 +457,7 @@ function resolveDriveWithSponsorOrbits(rawDriveSec) {
 }
 
 function getTotalSec() {
-  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + getTotalStagesDriveSec() + getSponsorOrbitTotalSec() + state.trip.endHoldSec;
+  return getHookDur() + (state.hook.enabled ? state.trip.glideSec : 0) + getTotalStagesDriveSec() + getSponsorOrbitTotalSec() + Math.max(3.5, Number(state.trip.endHoldSec) || 3.5);
 }
 function fmtSec(s) { return `${Math.max(0, Number(s) || 0).toFixed(1)}s`; }
 
@@ -582,7 +582,7 @@ async function bootStudio() {
   try { await refreshSavedRoutes(); } catch {}
   try { await rebuildRoute(); } catch (e) { toast('Route init error: ' + e.message, 4000); }
   if (typeof applyWizardStep === 'function') applyWizardStep(0);
-  if (typeof applyWizardStep === 'function') applyWizardStep(0);
+  showHomeView();
 }
 
 function syncInputs() {
@@ -1886,6 +1886,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
     ? Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2
     : 0;
+  if (isEnd && playing && !exporting) {
+    try { soundEngine.stopEngine(); } catch {}
+  }
+  if (orbitShop && orbitProg < 0.08 && playing && state.camera.soundOn && !exporting) {
+    try { soundEngine.playSponsorChime(); } catch {}
+  }
   if (!isEnd) {
     if (instant) {
       smoothAngle = rawAng;
@@ -2094,7 +2100,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   // 4. START & END PINS + MEGA DESTINATION CELEBRATION BURST!
   const roadStartC = state.routeTable.coords[0];
   const sPt3 = map.project(roadStartC || [state.start.lng, state.start.lat]);
-  if ((isEnd || km < 3.5) && sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
+  if (sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
     drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
   }
 
@@ -2256,18 +2262,33 @@ $('btn-export-mp4').addEventListener('click', async () => {
         const aSup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 });
         if (aSup?.supported) {
           const sfxEvents = [];
-          if (state.hook.enabled) sfxEvents.push({ sec: hookDurE, type: 'whoosh' });
-          sfxEvents.push({ sec: hookDurE + glideDurE + driveTotalE, type: 'whoosh' });
-          for (let t = hookDurE + glideDurE; t < hookDurE + glideDurE + driveTotalE; t += 0.14) {
+          const outroStartE = hookDurE + glideDurE + driveTotalE;
+          if (state.hook.enabled) {
+            sfxEvents.push({ sec: 0.04, type: 'hook_riser', dur: Math.min(2.2, Math.max(1.2, hookDurE - 0.15)) });
+            sfxEvents.push({ sec: hookDurE, type: 'whoosh' });
+          }
+          sfxEvents.push({ sec: outroStartE, type: 'whoosh' });
+          sfxEvents.push({ sec: outroStartE + 0.08, type: 'pop' });
+
+          // Sample exact stage-timeline windows for Clock Ticks & Sponsor Chimes
+          let prevOrbitId = null;
+          for (let t = hookDurE + glideDurE; t < outroStartE; t += 0.12) {
             const rds = t - hookDurE - glideDurE;
             const res = resolveDriveWithSponsorOrbits(rds);
             if (res.haltEvent && (!res.haltEvent.effect || res.haltEvent.effect === 'clock_spin')) {
               sfxEvents.push({ sec: t, type: 'clock_tick' });
             }
+            if (res.orbitShop && res.orbitShop.id !== prevOrbitId) {
+              prevOrbitId = res.orbitShop.id;
+              sfxEvents.push({ sec: t, type: 'sponsor_chime' });
+            } else if (!res.orbitShop) {
+              prevOrbitId = null;
+            }
           }
           offlineAudioBuf = await soundEngine.renderOfflineAudio({
             startSec: 0,
             lenSec: totalSec,
+            outroStartSec: outroStartE,
             profile: 'car',
             getProfileAtSec: (absSec) => {
               if (absSec < hookDurE + glideDurE) return 'off';
@@ -3557,9 +3578,18 @@ function scheduleAutoSave() {
 async function autoSaveCurrentJourney() {
   const payload = serializeJourneyPayload();
   const totalCost = (Number(state.trip.cost) || 0) + (state.legs || []).reduce((a, l) => a + (Number(l.cost) || 0), 0);
+  const totalDistKm = Number((state.routeTable?.totalKm || 0).toFixed(1));
+  const stageCount = 1 + (state.legs?.length || 0);
+  const stagesSummary = [
+    `${state.routeMode || 'road'}:${state.start.name}→${state.end.name}`,
+    ...(state.legs || []).map((l) => `${l.mode || 'road'}:→${l.name || 'End'}`)
+  ].join(' | ').slice(0, 240);
   const summary_meta = {
-    stages: 1 + (state.legs?.length || 0),
+    stages: stageCount,
     totalCost,
+    totalDistanceKm: totalDistKm,
+    priority: state.journeyPriority || 'normal',
+    stagesSummary,
     startName: state.start.name,
     endName: getFinalDestination().name
   };
@@ -3579,7 +3609,7 @@ async function autoSaveCurrentJourney() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ id: state.journeyId, channel: state.channel || 'jaunpur', name, summary_meta, payload })
+      body: JSON.stringify({ id: state.journeyId, channel: state.channel || 'jaunpur', name, summary_meta, payload, stage_count: stageCount, total_cost: totalCost, total_distance_km: totalDistKm, priority: summary_meta.priority, stages_summary: stagesSummary })
     });
     const d = await r.json();
     if (r.ok && d.ok && d.route?.id) {
@@ -3621,16 +3651,28 @@ function renderHomeJourneysTable(rawList) {
   const wrap = $('home-journeys-grid');
   if (!wrap) return;
   const filterPrio = $('sel-home-priority')?.value || 'all';
+  const sortMode = $('sel-home-sort')?.value || 'latest';
   const q = ($('inp-home-search')?.value || '').trim().toLowerCase();
+  const prioRank = { high: 0, normal: 1, low: 2 };
 
   const list = (rawList || []).filter((rt) => {
-    const pr = rt?.summary_meta?.priority || 'normal';
+    const pr = rt?.summary_meta?.priority || rt?.priority || 'normal';
     if (filterPrio !== 'all' && pr !== filterPrio) return false;
     if (q) {
       const hay = `${rt.name || ''} ${rt?.summary_meta?.startName || ''} ${rt?.summary_meta?.endName || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
+  }).sort((a, b) => {
+    if (sortMode === 'oldest') {
+      return new Date(a.updated_at || 0) - new Date(b.updated_at || 0);
+    }
+    if (sortMode === 'priority') {
+      const pa = prioRank[a?.summary_meta?.priority || a?.priority || 'normal'] ?? 1;
+      const pb = prioRank[b?.summary_meta?.priority || b?.priority || 'normal'] ?? 1;
+      if (pa !== pb) return pa - pb;
+    }
+    return new Date(b.updated_at || 0) - new Date(a.updated_at || 0);
   });
 
   if (!list.length) {
@@ -3641,9 +3683,9 @@ function renderHomeJourneysTable(rawList) {
 
   const allChecked = list.length > 0 && list.every((rt) => selectedJourneyIds.has(rt.id));
   const prioMeta = {
-    high: { cls: 'prio-high', label: '★ High', next: 'normal' },
-    normal: { cls: 'prio-normal', label: '● Normal', next: 'low' },
-    low: { cls: 'prio-low', label: '○ Low', next: 'high' }
+    high: { cls: 'prio-high', label: '<span class="ms-ico">star</span> High', txt: 'High', next: 'normal' },
+    normal: { cls: 'prio-normal', label: '<span class="ms-ico">radio_button_checked</span> Normal', txt: 'Normal', next: 'low' },
+    low: { cls: 'prio-low', label: '<span class="ms-ico">radio_button_unchecked</span> Low', txt: 'Low', next: 'high' }
   };
 
   wrap.innerHTML = `
@@ -3680,16 +3722,16 @@ function renderHomeJourneysTable(rawList) {
       <td><input type="checkbox" data-act="sel" ${selectedJourneyIds.has(rt.id) ? 'checked' : ''} /></td>
       <td><button type="button" class="prio-pill ${pm.cls}" data-act="prio" title="Click to cycle Priority">${pm.label}</button></td>
       <td>
-        <div class="jt-name">${rt.name || 'Untitled Journey'}</div>
+        <button type="button" class="jt-name-btn" data-act="open-name" title="Open Journey">${rt.name || 'Untitled Journey'}</button>
         <div class="jt-route">${meta.startName || 'Start'} → ${meta.endName || 'End'}</div>
       </td>
       <td>${meta.stages || 1} Stage(s) • ₹${Math.round(meta.totalCost || 0)}</td>
       <td style="font-size:11px;color:#94a3b8;">${dt}</td>
       <td>
         <div class="jt-actions">
-          <button type="button" class="btn-primary" data-act="open" style="width:auto;padding:4px 10px;font-size:11px;">▶ Open</button>
-          <button type="button" class="btn-xs" data-act="rename" title="Rename">✏️</button>
-          <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete">🗑</button>
+          <button type="button" class="btn-primary" data-act="open" style="width:auto;padding:4px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;" title="Open in Studio"><span class="ms-ico">open_in_new</span> Open</button>
+          <button type="button" class="btn-xs" data-act="rename" title="Rename"><span class="ms-ico">edit</span></button>
+          <button type="button" class="btn-xs btn-danger" data-act="del" title="Delete"><span class="ms-ico">delete</span></button>
         </div>
       </td>
     `;
@@ -3712,10 +3754,26 @@ function renderHomeJourneysTable(rawList) {
           });
         } catch {}
       }
-      toast(`Priority: ${prioMeta[nextPrio].label}`);
+      toast(`Priority: ${prioMeta[nextPrio].txt}`);
     });
 
-    tr.querySelector('[data-act="open"]').addEventListener('click', async () => {
+    const handleOpenJourney = async () => {
+      state.journeyPriority = rt?.summary_meta?.priority || 'normal';
+      hydrateJourneyPayload(rt.payload, rt.id, rt.name);
+      openStudioView();
+      syncInputs();
+      renderStopsList();
+      renderShopsList();
+      renderLegsList();
+      renderOverlaysList();
+      renderKeyframes();
+      await rebuildRoute();
+      renderMultiTrackTimeline();
+      toast(`✓ Opened "${rt.name}"`);
+    };
+    tr.querySelector('[data-act="open-name"]')?.addEventListener('click', handleOpenJourney);
+    tr.querySelector('[data-act="open"]').addEventListener('click', handleOpenJourney);
+    if (false) tr.querySelector('[data-act="open"]').addEventListener('click', async () => {
       hydrateJourneyPayload(rt.payload, rt.id, rt.name);
       openStudioView();
       syncInputs();
@@ -3784,6 +3842,62 @@ async function loadHomeJourneys(forceRefresh = false) {
 $('sel-home-priority')?.addEventListener('change', () => {
   const ch = state.channel || 'jaunpur';
   renderHomeJourneysTable(journeysCache.get(ch) || []);
+});
+$('sel-home-sort')?.addEventListener('change', () => {
+  const ch = state.channel || 'jaunpur';
+  renderHomeJourneysTable(journeysCache.get(ch) || []);
+});
+
+// JSON Export & Import (Complete Journey Backup / Share)
+$('btn-export-json')?.addEventListener('click', () => {
+  const data = {
+    version: 'mapstudio-v2',
+    channel: state.channel || 'jaunpur',
+    name: state.journeyName || `${state.start.name} → ${getFinalDestination().name}`,
+    exportedAt: new Date().toISOString(),
+    payload: serializeJourneyPayload()
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  const safeSlug = String(data.name || 'journey').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 48) || 'journey';
+  a.href = URL.createObjectURL(blob);
+  a.download = `${safeSlug}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  toast(`✓ Exported "${safeSlug}.json"`);
+});
+
+$('inp-import-json')?.addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  try {
+    const raw = await f.text();
+    const parsed = JSON.parse(raw);
+    const payload = parsed?.payload && typeof parsed.payload === 'object' ? parsed.payload : parsed;
+    if (!payload || !payload.start || !payload.end) {
+      toast('Invalid Journey JSON file', 4000);
+      return;
+    }
+    const jName = parsed?.name || f.name.replace(/\.json$/i, '') || 'Imported Journey';
+    hydrateJourneyPayload(payload, null, jName);
+    curSec = 0;
+    syncInputs();
+    renderLegsList();
+    renderStopsList();
+    renderShopsList();
+    renderOverlaysList();
+    renderKeyframes();
+    await rebuildRoute();
+    renderMultiTrackTimeline();
+    renderFrame(0, true, 0.033);
+    markDirty();
+    await autoSaveCurrentJourney();
+    toast(`✓ Imported "${jName}"`);
+  } catch (err) {
+    toast(`JSON Import Error: ${err?.message || 'Invalid JSON'}`, 5000);
+  } finally {
+    e.target.value = '';
+  }
 });
 $('inp-home-search')?.addEventListener('input', () => {
   const ch = state.channel || 'jaunpur';

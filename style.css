@@ -1307,3 +1307,34 @@ input[type="range"] {
   gap: 5px;
   white-space: nowrap;
 }
+
+.jt-name-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  color: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.15s ease;
+}
+
+.jt-name-btn:hover {
+  color: #38bdf8;
+  text-decoration: underline;
+}
+
+.prio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.prio-pill .ms-ico,
+.jt-actions .ms-ico {
+  font-size: 14px;
+  line-height: 1;
+}
