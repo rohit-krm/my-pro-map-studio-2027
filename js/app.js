@@ -2860,14 +2860,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   // Route Track / Outro Glowing Neon Overview (Mid-Transition Vehicle Swap at prog = 0.5!)
   const activeSegNow = stagePos.activeSeg || getActiveStageSegment(km);
-  const activePatternObj = getRoadPatternBySlug(activeSegNow?.roadPatternSlug || state.trip.roadPatternSlug, curMode);
-  const activeRoadW = activeSegNow?.roadWidth ?? state.trip.roadWidth ?? 1.0;
-  applyStageRoadPattern(activePatternObj, activeRoadW);
-  applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0);
   const activeLegMetrics = getCumulativeLegMetrics(km, distFrac);
   const curMode = haltEvent
     ? (haltEvent.prog < 0.5 ? (haltEvent.prevMode || state.routeMode) : (haltEvent.nextMode || state.routeMode))
     : (activeLegMetrics.activeMode || state.routeMode);
+  const activePatternObj = getRoadPatternBySlug(activeSegNow?.roadPatternSlug || state.trip.roadPatternSlug, curMode);
+  const activeRoadW = activeSegNow?.roadWidth ?? state.trip.roadWidth ?? 1.0;
+  applyStageRoadPattern(activePatternObj, activeRoadW);
+  applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0);
+  
   if (isEnd && state.outro?.showNeon !== false) {
     setTrackModeVisibility('none');
     if (outroElapsed >= 0.6) {
