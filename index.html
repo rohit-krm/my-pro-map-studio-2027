@@ -12,8 +12,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Noto+Sans+Devanagari:wght@500;700;800;900&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,500,1,0&display=swap" rel="stylesheet" />
 </head>
 <body>
+  <!-- ZERO-FLASH BOOT LOADER (Shown until /api/auth resolves) -->
+  <div id="boot-loader" class="boot-loader">
+    <div class="boot-spinner"></div>
+    <div class="boot-txt">Loading MapStudio...</div>
+  </div>
+
   <!-- EMAIL / PASSWORD AUTH GATE -->
-  <section id="auth-gate" class="fullscreen-gate">
+  <section id="auth-gate" class="fullscreen-gate hidden">
     <div class="gate-card">
       <div class="gate-logo">🟠</div>
       <h1>MapStudio <span class="pro">PRO v2</span></h1>
@@ -85,7 +91,7 @@
     <header class="topbar">
       <div class="topbar-left" style="gap:8px;">
         <button id="btn-studio-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
-        <button id="btn-go-home" type="button" class="btn-ghost hidden" title="My Journeys Home"><span class="ms-ico">home</span> Journeys</button>
+        <button id="btn-go-home" type="button" class="btn-menu-sq" title="My Journeys (Home)"><span class="ms-ico">home</span></button>
         <select id="sel-studio-channel" class="hidden" title="Switch Channel">
           <option value="jaunpur">🟠 Jaunpur Ki Life</option>
           <option value="up">🔵 UP Ki Life</option>
@@ -128,6 +134,12 @@
               <textarea id="inp-ai-trip" rows="2" placeholder="e.g. Subah 6:30 Shahi Pul se Station car ₹50, walk, 20m wait, train Lucknow ₹250..." style="resize:none;font-size:11px;width:100%;font-family:inherit;"></textarea>
               <button id="btn-ai-trip-go" type="button" class="btn-primary" style="margin-top:5px;padding:6px 10px;font-size:12px;">✨ Auto-Build Full Journey</button>
             </div>
+            <!-- UNIFIED JOURNEY STAGES BOX (Stage 1 + Stage 2+) -->
+            <div class="card">
+              <div class="row-between" style="margin-bottom:6px;">
+                <label class="lbl">🔗 Journey Stages</label>
+                <button id="btn-add-leg" type="button" class="btn-xs">+ Add Stage</button>
+              </div>
             <div id="stage1-group" class="stage-group mode-road">
             <div id="stage1-acc-head" class="acc-head open" title="Click to Expand / Collapse Stage 1">
               <span id="stage1-acc-title">▾ Stage 1: Start → End</span>
@@ -205,7 +217,7 @@
               <input id="inp-train-coaches" type="range" min="2" max="12" step="1" value="5" />
             </label>
             <div class="row" style="margin-top:6px;gap:6px;">
-              <label style="flex:1;font-size:10px;color:#94a3b8;">Real Journey Time (mins)
+              <label style="flex:1;font-size:10px;color:#94a3b8;">Real Time (m)
                 <input id="inp-time-label" type="number" min="1" step="1" placeholder="75" style="width:100%;margin-top:2px;" />
               </label>
               <label style="flex:1;font-size:10px;color:#94a3b8;">🔊 Sound
@@ -218,7 +230,7 @@
                 </select>
               </label>
             </div>
-            <label class="slider-lbl" style="margin-top:6px;">⏱️ Reel Video Sec (Video me kitne second dikhe) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
+            <label class="slider-lbl" style="margin-top:6px;">⏱️ Duration (s) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
             <div class="row" style="margin-top:4px;gap:8px;">
               <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="2.0" max="17.5" step="0.1" value="14.2" /></label>
               <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong id="val-s1-roadw">1.0x</strong><input id="inp-s1-roadw" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /></label>
@@ -248,12 +260,6 @@
 
             </div>
             </div>
-            <!-- MULTI-LEG JOURNEY (PER-STAGE ACCORDION) -->
-            <div class="card">
-              <div class="row-between">
-                <label class="lbl">🔗 Journey Stages (+ Halt/₹)</label>
-                <button id="btn-add-leg" type="button" class="btn-xs">+ Add Stage</button>
-              </div>
               <div id="legs-list" class="stops-list" style="margin-top:6px;"></div>
             </div>
 

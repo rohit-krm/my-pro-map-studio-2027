@@ -1848,3 +1848,38 @@ input[type="range"] {
     color: #ffffff;
   }
 }
+
+/* ============================================================================
+   v2.1 POLISH: ZERO-FLASH BOOT LOADER
+   ============================================================================ */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: #040814;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.boot-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(56, 189, 248, 0.2);
+  border-top-color: #38bdf8;
+  animation: bootSpin 0.75s linear infinite;
+}
+
+@keyframes bootSpin {
+  to { transform: rotate(360deg); }
+}
+
+.boot-txt {
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.03em;
+}

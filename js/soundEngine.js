@@ -313,32 +313,39 @@ export function createSoundEngine() {
     o.start(when); o.stop(when + 0.04);
   }
 
-  function triggerHookRiserAt(ac, dest, buf, when, dur = 1.8) {
-    // Cinematic sub-riser sweep + neon pop for Intro Hook (0.0s-2.5s)
-    const o = ac.createOscillator();
-    const g = ac.createGain();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(70, when);
-    o.frequency.exponentialRampToValueAtTime(340, when + dur);
-    g.gain.setValueAtTime(0.001, when);
-    g.gain.exponentialRampToValueAtTime(0.14, when + dur * 0.85);
-    g.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.08);
-    o.connect(g); g.connect(dest);
-    o.start(when); o.stop(when + dur + 0.1);
+  function triggerHookRiserAt(ac, dest, buf, when, dur = 2.0) {
+    // 1. Deep Cinematic Sub-Boom Impact at Intro Start
+    const boom = ac.createOscillator();
+    const boomG = ac.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(105, when);
+    boom.frequency.exponentialRampToValueAtTime(34, when + 0.55);
+    boomG.gain.setValueAtTime(0.001, when);
+    boomG.gain.linearRampToValueAtTime(0.32, when + 0.025);
+    boomG.gain.exponentialRampToValueAtTime(0.0001, when + 0.65);
+    boom.connect(boomG); boomG.connect(dest);
+    boom.start(when); boom.stop(when + 0.68);
 
-    // Filtered airy riser shimmer
+    // 2. Crisp Paper-Sketch / Scratchy Neon Trace Texture along full intro trace
     const ns = ac.createBufferSource(); ns.buffer = buf; ns.loop = true;
-    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.8;
-    f.frequency.setValueAtTime(260, when);
-    f.frequency.exponentialRampToValueAtTime(2100, when + dur);
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1450;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.4;
+    bp.frequency.setValueAtTime(1850, when + 0.12);
+    bp.frequency.exponentialRampToValueAtTime(3400, when + dur * 0.85);
     const ng = ac.createGain();
-    ng.gain.setValueAtTime(0.001, when);
-    ng.gain.linearRampToValueAtTime(0.09, when + dur * 0.88);
+    ng.gain.setValueAtTime(0.0001, when);
+    ng.gain.linearRampToValueAtTime(0.11, when + 0.18);
+    // Subtle sketch-stroke grain pulses
+    for (let k = 1; k <= 6; k++) {
+      const tk = when + 0.18 + (dur * 0.72) * (k / 6);
+      ng.gain.setValueAtTime(k % 2 === 0 ? 0.065 : 0.12, tk);
+    }
     ng.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.06);
-    ns.connect(f); f.connect(ng); ng.connect(dest);
+    ns.connect(hp); hp.connect(bp); bp.connect(ng); ng.connect(dest);
     ns.start(when); ns.stop(when + dur + 0.08);
 
-    triggerPopDingAt(ac, dest, when + dur * 0.92);
+    // 3. Destination Arrival Pop-Ding
+    triggerPopDingAt(ac, dest, when + dur * 0.88);
   }
 
   function triggerSponsorChimeAt(ac, dest, when) {
