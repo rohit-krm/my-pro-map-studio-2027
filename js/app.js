@@ -132,7 +132,7 @@ const state = {
     soundOn: true,
     bgmMode: 'auto'
   },
-  clock: { enabled: true, startTime: '06:30', style: 'both', scale: 1.0, sunlightOn: true, xPct: 83, yPct: 24 },
+  clock: { enabled: true, startTime: '06:30', style: 'both', scale: 1.0, sunlightOn: true, xPct: 83, yPct: 29 },
   costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
   kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
@@ -861,9 +861,9 @@ function drawRoadsideBaraatLights(ctx, w, h, km, activeSeg, patternCfg, sec, roa
     const p0 = sampleAtKm(state.routeTable, pKm);
     const p1 = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, pKm + 0.025));
     if (!p0 || !p1) continue;
-    const s0 = map.project([p0.lng, p0.lat]);
+    const s0 = projectToVirtual([p0.lng, p0.lat]);
     if (s0.x < -30 || s0.x > w + 30 || s0.y < -30 || s0.y > h + 30) continue;
-    const s1 = map.project([p1.lng, p1.lat]);
+    const s1 = projectToVirtual([p1.lng, p1.lat]);
     const dx = s1.x - s0.x;
     const dy = s1.y - s0.y;
     const len = Math.hypot(dx, dy) || 1;
@@ -1672,8 +1672,11 @@ function ensureTrackLayers() {
   lastLabelsSize = null;
   lastAppliedPatternSig = '';
   const empty = { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } };
-  if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: empty });
+  const emptyFC = { type: 'FeatureCollection', features: [] };
+  if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: emptyFC });
+  if (!map.getSource('ms-rail-full')) map.addSource('ms-rail-full', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
+  if (!map.getSource('ms-flight-trail')) map.addSource('ms-flight-trail', { type: 'geojson', data: empty });
 
   // CRISP REALISTIC BLACK-AND-WHITE HIGHWAY LAYERS
   if (!map.getLayer('ms-road-casing')) {
@@ -1691,16 +1694,16 @@ function ensureTrackLayers() {
 
   // CRISP REALISTIC WEBGL RAILWAY TRACK (Dark Gravel + Prominent Horizontal Sleepers + 2 Metallic Silver Rails)
   if (!map.getLayer('ms-rail-ballast')) {
-    map.addLayer({ id: 'ms-rail-ballast', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e293b', 'line-width': 16, 'line-opacity': 0.92 } });
+    map.addLayer({ id: 'ms-rail-ballast', type: 'line', source: 'ms-rail-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e293b', 'line-width': 16, 'line-opacity': 0.92 } });
   }
   if (!map.getLayer('ms-rail-ties')) {
-    map.addLayer({ id: 'ms-rail-ties', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#e2e8f0', 'line-width': 13.5, 'line-dasharray': [0.32, 0.68], 'line-opacity': 0.95 } });
+    map.addLayer({ id: 'ms-rail-ties', type: 'line', source: 'ms-rail-full', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#e2e8f0', 'line-width': 13.5, 'line-dasharray': [0.32, 0.68], 'line-opacity': 0.95 } });
   }
   if (!map.getLayer('ms-rail-steel-outer')) {
-    map.addLayer({ id: 'ms-rail-steel-outer', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f1f5f9', 'line-width': 7.2 } });
+    map.addLayer({ id: 'ms-rail-steel-outer', type: 'line', source: 'ms-rail-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f1f5f9', 'line-width': 7.2 } });
   }
   if (!map.getLayer('ms-rail-steel-inner')) {
-    map.addLayer({ id: 'ms-rail-steel-inner', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': 4.0 } });
+    map.addLayer({ id: 'ms-rail-steel-inner', type: 'line', source: 'ms-rail-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f172a', 'line-width': 4.0 } });
   }
   if (!map.getLayer('ms-rail-done-glow')) {
     map.addLayer({ id: 'ms-rail-done-glow', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#38bdf8', 'line-width': 2.8, 'line-opacity': 0.85 } });
@@ -1714,21 +1717,46 @@ function ensureTrackLayers() {
   if (!map.getLayer('ms-pick-guide-core')) {
     map.addLayer({ id: 'ms-pick-guide-core', type: 'line', source: 'ms-pick-guide-src', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#facc15', 'line-width': 4, 'line-opacity': 1 } });
   }
-  if (state.routeTable && state.routeTable.coords && map.getSource('ms-road-full')) {
-    map.getSource('ms-road-full').setData({
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: state.routeTable.coords }
-    });
+  // NATIVE WEBGL FLIGHT NEON TRAIL (Zero behind-camera projection flip, zero double/ahead line!)
+  if (!map.getLayer('ms-flight-glow')) {
+    map.addLayer({ id: 'ms-flight-glow', type: 'line', source: 'ms-flight-trail', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#00f0ff', 'line-width': 13, 'line-blur': 6, 'line-opacity': 0.42 } });
   }
+  if (!map.getLayer('ms-flight-mid')) {
+    map.addLayer({ id: 'ms-flight-mid', type: 'line', source: 'ms-flight-trail', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#00f0ff', 'line-width': 5.5, 'line-opacity': 0.92 } });
+  }
+  if (!map.getLayer('ms-flight-core')) {
+    map.addLayer({ id: 'ms-flight-core', type: 'line', source: 'ms-flight-trail', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 2.2, 'line-opacity': 1.0 } });
+  }
+  syncStageGeoJsonSources();
 }
 
-function setTrackModeVisibility(modeToShow, doneCoords = []) {
+function syncStageGeoJsonSources() {
   if (!map || !map.isStyleLoaded()) return;
-  if (!map.getLayer('ms-rail-ballast')) ensureTrackLayers();
+  const segs = state.legSegments || [];
+  const roadFeatures = [];
+  const railFeatures = [];
+  segs.forEach((sg) => {
+    if (!Array.isArray(sg.coords) || sg.coords.length < 2) return;
+    const feat = { type: 'Feature', geometry: { type: 'LineString', coordinates: sg.coords } };
+    if (sg.mode === 'road') roadFeatures.push(feat);
+    else if (sg.mode === 'train') railFeatures.push(feat);
+  });
+  map.getSource('ms-road-full')?.setData({ type: 'FeatureCollection', features: roadFeatures });
+  map.getSource('ms-rail-full')?.setData({ type: 'FeatureCollection', features: railFeatures });
+}
+
+let lastFlightColApplied = '';
+function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], flightColor = '#00f0ff') {
+  if (!map || !map.isStyleLoaded()) return;
+  if (!map.getLayer('ms-rail-ballast') || !map.getLayer('ms-flight-core')) ensureTrackLayers();
   const roadIds = ['ms-road-casing', 'ms-road-asphalt', 'ms-road-dash', 'ms-road-done-line'];
   const railIds = ['ms-rail-ballast', 'ms-rail-ties', 'ms-rail-steel-outer', 'ms-rail-steel-inner', 'ms-rail-done-glow'];
+  const flightIds = ['ms-flight-glow', 'ms-flight-mid', 'ms-flight-core'];
+
   roadIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'road' ? 'visible' : 'none'); });
   railIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'train' ? 'visible' : 'none'); });
+  flightIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'flight' ? 'visible' : 'none'); });
+
   if (!pickTarget) {
     if (map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'none');
     if (map.getLayer('ms-pick-guide-core')) map.setLayoutProperty('ms-pick-guide-core', 'visibility', 'none');
@@ -1739,6 +1767,18 @@ function setTrackModeVisibility(modeToShow, doneCoords = []) {
       type: 'Feature',
       geometry: { type: 'LineString', coordinates: showDone ? doneCoords : [] }
     });
+  }
+  if (map.getSource('ms-flight-trail')) {
+    const showFl = modeToShow === 'flight' && flightCoords.length >= 2;
+    map.getSource('ms-flight-trail').setData({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: showFl ? flightCoords : [] }
+    });
+    if (showFl && flightColor && lastFlightColApplied !== flightColor) {
+      lastFlightColApplied = flightColor;
+      try { map.setPaintProperty('ms-flight-glow', 'line-color', flightColor); } catch {}
+      try { map.setPaintProperty('ms-flight-mid', 'line-color', flightColor); } catch {}
+    }
   }
 }
 
@@ -1863,7 +1903,7 @@ async function rebuildRoute() {
   }
   if (map && map.isStyleLoaded()) {
     ensureTrackLayers();
-    map.getSource('ms-road-full')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords } });
+    syncStageGeoJsonSources();
   }
   smoothBearing = getLookAheadBearing(state.routeTable, 0);
   smoothZoom = state.camera.driveZoom;
@@ -1880,16 +1920,35 @@ async function rebuildRoute() {
   if (!isInitialBoot) toast(`✓ Ultra-Smooth Route Ready (${state.routeTable.totalKm.toFixed(1)} km)`);
 }
 
+// Fixed Virtual 360x640 Coordinate Space — guarantees 100% 1:1 WYSIWYG Preview & MP4 Export!
+const VIRTUAL_W = 360;
+const VIRTUAL_H = 640;
+
+function projectToVirtual(lngLat) {
+  if (!map) return { x: 0, y: 0 };
+  const p = map.project(lngLat);
+  const frame = $('preview-frame');
+  const r = frame ? frame.getBoundingClientRect() : null;
+  const cssW = (r && r.width > 20) ? r.width : VIRTUAL_W;
+  const cssH = (r && r.height > 20) ? r.height : VIRTUAL_H;
+  return {
+    x: (p.x / cssW) * VIRTUAL_W,
+    y: (p.y / cssH) * VIRTUAL_H
+  };
+}
+
+const virtualMap = { project: (c) => projectToVirtual(c) };
+
 function resizeCanvas() {
   if (exporting) return;
   const frame = $('preview-frame'), cv = $('overlay-canvas');
   if (!frame || !cv) return;
   const r = frame.getBoundingClientRect();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  logicalW = Math.max(100, Math.round(r.width));
-  logicalH = Math.max(100, Math.round(r.height));
-  cv.width = Math.round(logicalW * dpr);
-  cv.height = Math.round(logicalH * dpr);
+  logicalW = VIRTUAL_W;
+  logicalH = VIRTUAL_H;
+  cv.width = Math.max(100, Math.round(r.width * dpr));
+  cv.height = Math.max(100, Math.round(r.height * dpr));
   if (map) map.resize();
 }
 
@@ -2464,9 +2523,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const cv = $('overlay-canvas');
   if (!cv || !map || !state.routeTable || pickTarget) return;
   const ctx = cv.getContext('2d');
-  const w = logicalW, h = logicalH;
-  const dpr = cv.width / Math.max(1, w);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  logicalW = VIRTUAL_W;
+  logicalH = VIRTUAL_H;
+  const w = VIRTUAL_W, h = VIRTUAL_H;
+  ctx.setTransform(cv.width / VIRTUAL_W, 0, 0, cv.height / VIRTUAL_H, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
   const hookDur = getHookDur();
@@ -2528,17 +2588,17 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
 
     map.jumpTo({ center: camCenter, zoom: camZ, pitch: camPitch, bearing: camBear, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
-    const sPt = map.project([state.start.lng, state.start.lat]);
+    const sPt = projectToVirtual([state.start.lng, state.start.lat]);
     if (Array.isArray(state.legSegments) && state.legSegments.length > 1) {
     for (let i = 0; i < state.legSegments.length - 1; i++) {
       const sg = state.legSegments[i];
       if (sg.mode === 'walk' || !sg.endPt) continue;
-      const wp = map.project([sg.endPt.lng, sg.endPt.lat]);
+      const wp = projectToVirtual([sg.endPt.lng, sg.endPt.lat]);
       drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
     }
   }
   const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
-  const ePt = map.project(roadEndC || [finalEnd.lng, finalEnd.lat]);
+  const ePt = projectToVirtual(roadEndC || [finalEnd.lng, finalEnd.lat]);
 
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, camBear);
     // Distance-uniform slicing by real km so Road+Flight mixed routes trace smoothly with ZERO jump!
@@ -2552,7 +2612,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         if (dp) introSlice.push([dp.lng, dp.lat]);
       }
       if (introSlice.length >= 2) {
-        tip = drawNeonLaser(ctx, map, introSlice, 1, neonCol, w, h);
+        tip = drawNeonLaser(ctx, virtualMap, introSlice, 1, neonCol, w, h);
       }
     }
     if (tip && traceProg > 0.02 && traceProg < 0.99 && state.hook.style !== 'pulse_laser') {
@@ -2565,7 +2625,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       for (let i = 0; i < state.legSegments.length - 1; i++) {
         const sg = state.legSegments[i];
         if (sg.mode === 'walk' || !sg.endPt) continue;
-        const wp = map.project([sg.endPt.lng, sg.endPt.lat]);
+        const wp = projectToVirtual([sg.endPt.lng, sg.endPt.lat]);
         drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
       }
     }
@@ -2613,8 +2673,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     smoothZoom = state.camera.driveZoom;
     smoothTilt = state.camera.driveTilt;
     setTrackModeVisibility(state.routeMode === 'train' ? 'train' : 'none', []);
-    if (state.routeMode !== 'train') drawNeonLaser(ctx, map, state.routeTable.coords, 1, neonCol, w, h);
-    const sPt = map.project([state.start.lng, state.start.lat]);
+    if (state.routeMode !== 'train') drawNeonLaser(ctx, virtualMap, state.routeTable.coords, 1, neonCol, w, h);
+    const sPt = projectToVirtual([state.start.lng, state.start.lat]);
     if (state.clock.sunlightOn) drawDirectionalSunlight(ctx, w, h, startClockMins / 60, 0);
     drawRadarPin(ctx, sPt.x, sPt.y, 19 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, 1, s, '', w, { photoZoom: state.start.photoZoom });
     lastClockRect = drawLiveClock(ctx, w, h, startClockMins, state.clock);
@@ -2796,11 +2856,21 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     });
   }
 
-  const doneCoords = state.routeTable.coords.slice(0, Math.max(2, pose.idx + 1));
-  doneCoords.push([pose.lng, pose.lat]);
+  // Active-stage-only doneCoords (segStartKm -> km) so Road/Rail progress never bleeds from/into other stages!
+  const activeSegPre = stagePos.activeSeg || getActiveStageSegment(km);
+  const doneStartKm = Number(activeSegPre?.kmStart) || 0;
+  const doneSpanKm = Math.max(0, km - doneStartKm);
+  const doneCoords = [];
+  if (doneSpanKm > 0.002) {
+    const dSteps = Math.max(8, Math.min(90, Math.ceil(doneSpanKm * 4) + 10));
+    for (let di = 0; di <= dSteps; di++) {
+      const dp = sampleAtKm(state.routeTable, doneStartKm + (doneSpanKm * di) / dSteps);
+      if (dp) doneCoords.push([dp.lng, dp.lat]);
+    }
+  }
   // Compute Vehicle Screen Pose FIRST (for real ground-illuminating headlights + clean Z-order!)
-  const vp = map.project([pose.lng, pose.lat]);
-  const vpAhead = map.project([aheadPose.lng, aheadPose.lat]);
+  const vp = projectToVirtual([pose.lng, pose.lat]);
+  const vpAhead = projectToVirtual([aheadPose.lng, aheadPose.lat]);
   const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
     ? Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2
     : 0;
@@ -2858,7 +2928,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     : { isNight: false };
   const isNight = Boolean(solar.isNight);
 
-  // Route Track / Outro Glowing Neon Overview (Mid-Transition Vehicle Swap at prog = 0.5!)
+  // Route Track / Outro Glowing Neon Overview (curMode declared FIRST — zero TDZ!)
   const activeSegNow = stagePos.activeSeg || getActiveStageSegment(km);
   const activeLegMetrics = getCumulativeLegMetrics(km, distFrac);
   const curMode = haltEvent
@@ -2868,13 +2938,13 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const activeRoadW = activeSegNow?.roadWidth ?? state.trip.roadWidth ?? 1.0;
   applyStageRoadPattern(activePatternObj, activeRoadW);
   applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0);
-  
+
   if (isEnd && state.outro?.showNeon !== false) {
     setTrackModeVisibility('none');
     if (outroElapsed >= 0.6) {
       const revTraceProg = easeInOutCubic(Math.min(1, (outroElapsed - 0.6) / 1.4));
       const revCoords = [...state.routeTable.coords].reverse();
-      drawNeonLaser(ctx, map, revCoords, revTraceProg, neonCol, w, h);
+      drawNeonLaser(ctx, virtualMap, revCoords, revTraceProg, neonCol, w, h);
     }
   } else if (curMode === 'road') {
     setTrackModeVisibility('road', doneCoords);
@@ -2882,29 +2952,26 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     setTrackModeVisibility('train', doneCoords);
   } else if (curMode === 'walk') {
     setTrackModeVisibility('none');
-    drawWalkFootpath(ctx, map, state.routeTable.coords, distFrac);
+    drawWalkFootpath(ctx, virtualMap, doneCoords.length >= 2 ? doneCoords : state.routeTable.coords, 1);
   } else {
-    // Flight Mode: Strictly hide all road/rail/guide layers & draw ONLY 1 clean neon trail ending at the plane's TAIL!
-    setTrackModeVisibility('none');
+    // Native WebGL Flight Neon Trail strictly from segStartKm to plane's TAIL (zero behind-camera flip, zero double/ahead line!)
     const segStartKm = Number(activeSegNow?.kmStart) || 0;
     const fVehSz = Math.max(0.4, Math.min(2.5, Number(activeSegNow?.vehSize) || Number(state.trip.vehSize) || 1.2));
     const metersPerPxF = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
-    const tailOffsetKm = Math.max(0.015, ((28 * fVehSz) * metersPerPxF) / 1000);
+    const tailOffsetKm = Math.max(0.015, ((30 * fVehSz) * metersPerPxF) / 1000);
     const tailKm = Math.max(segStartKm, km - tailOffsetKm);
     const spanKm = Math.max(0, tailKm - segStartKm);
+    const flightTrail = [];
     if (spanKm > 0.005) {
-      const flightTrail = [];
-      const steps = Math.max(12, Math.min(80, Math.ceil(spanKm / 8) + 14));
+      const steps = Math.max(12, Math.min(84, Math.ceil(spanKm / 8) + 14));
       for (let fi = 0; fi <= steps; fi++) {
         const fKm = segStartKm + (spanKm * fi) / steps;
         const fp = sampleAtKm(state.routeTable, fKm);
         if (fp) flightTrail.push([fp.lng, fp.lat]);
       }
-      if (flightTrail.length >= 2) {
-        const flightNeonCol = activeSegNow?.flightColor || state.trip.flightColor || '#00f0ff';
-        drawNeonLaser(ctx, map, flightTrail, 1, flightNeonCol, w, h);
-      }
     }
+    const flightNeonCol = activeSegNow?.flightColor || state.trip.flightColor || '#00f0ff';
+    setTrackModeVisibility('flight', [], flightTrail, flightNeonCol);
   }
 
   // 0.5. BARAAT ROADSIDE COLORFUL STANDING LIGHTS (When Pattern has lights:true or Lights checkbox ON!)
@@ -2965,7 +3032,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       for (let c = 0; c < coaches; c++) {
         let cKm = c === 0 ? km : Math.max(segMinKm, prevKm - baseStepKm);
         let cp = sampleAtKm(state.routeTable, cKm);
-        let p1 = map.project([cp.lng, cp.lat]);
+        let p1 = projectToVirtual([cp.lng, cp.lat]);
         if (c > 0 && prevPt) {
           // Ensure minimum visual gap even under map pitch foreshortening or sharp turns
           for (let tries = 0; tries < 6; tries++) {
@@ -2974,11 +3041,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
             const scaleNeed = pxDist > 1 ? Math.min(2.2, targetScreenPx / pxDist) : 1.4;
             cKm = Math.max(segMinKm, cKm - baseStepKm * Math.max(0.25, scaleNeed - 0.85));
             cp = sampleAtKm(state.routeTable, cKm);
-            p1 = map.project([cp.lng, cp.lat]);
+            p1 = projectToVirtual([cp.lng, cp.lat]);
           }
         }
         const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + Math.max(0.03, baseStepKm * 0.35)));
-        const p2 = map.project([cpA.lng, cpA.lat]);
+        const p2 = projectToVirtual([cpA.lng, cpA.lat]);
         const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
           ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
           : smoothAngle;
@@ -3061,7 +3128,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         for (let ci = 0; ci < convoyCount; ci++) {
           let cKm = ci === 0 ? km : Math.max(segMinKm, prevKm - baseCarStepKm);
           let cp = sampleAtKm(state.routeTable, cKm);
-          let p1 = map.project([cp.lng, cp.lat]);
+          let p1 = projectToVirtual([cp.lng, cp.lat]);
           if (ci > 0 && prevPt) {
             for (let tries = 0; tries < 6; tries++) {
               const pxDist = Math.hypot(p1.x - prevPt.x, p1.y - prevPt.y);
@@ -3069,11 +3136,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
               const scaleNeed = pxDist > 1 ? Math.min(2.2, targetCarGapPx / pxDist) : 1.4;
               cKm = Math.max(segMinKm, cKm - baseCarStepKm * Math.max(0.25, scaleNeed - 0.85));
               cp = sampleAtKm(state.routeTable, cKm);
-              p1 = map.project([cp.lng, cp.lat]);
+              p1 = projectToVirtual([cp.lng, cp.lat]);
             }
           }
           const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + Math.max(0.025, baseCarStepKm * 0.35)));
-          const p2 = map.project([cpA.lng, cpA.lat]);
+          const p2 = projectToVirtual([cpA.lng, cpA.lat]);
           const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
             ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
             : smoothAngle;
@@ -3125,7 +3192,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     const avgKmPerSec = state.routeTable.totalKm / Math.max(0.5, state.trip.durationSec);
     state.stops.forEach((st) => {
       if (st.enabled === false) return;
-      const p = map.project([st.lng, st.lat]);
+      const p = projectToVirtual([st.lng, st.lat]);
       if (p.x < -35 || p.x > w + 35 || p.y < 12 || p.y > h + 28) return;
       const topFade = Math.min(1, Math.max(0.18, (p.y - 12) / 52));
       const passed = km >= (st.km || 0);
@@ -3145,12 +3212,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   if (!isEnd && Array.isArray(state.shops)) {
     state.shops.forEach((sh) => {
       if (sh.enabled === false) return;
-      const p = map.project([sh.lng, sh.lat]);
+      const p = projectToVirtual([sh.lng, sh.lat]);
       if (p.x < -80 || p.x > w + 80 || p.y < 10 || p.y > h + 80) return;
 
       // Auto-detect Left vs Right side of road so shop sits cleanly beside asphalt!
       const roadPose = sampleAtKm(state.routeTable, sh.km || 0);
-      const rp = map.project([roadPose.lng, roadPose.lat]);
+      const rp = projectToVirtual([roadPose.lng, roadPose.lat]);
       const dx = p.x - rp.x;
       const sideSign = Math.abs(dx) > 4 ? Math.sign(dx) : 1;
       const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
@@ -3167,7 +3234,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   // 4. START & END PINS + MEGA DESTINATION CELEBRATION BURST!
   const roadStartC = state.routeTable.coords[0];
-  const sPt3 = map.project(roadStartC || [state.start.lng, state.start.lat]);
+  const sPt3 = projectToVirtual(roadStartC || [state.start.lng, state.start.lat]);
   if (sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
     drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
   }
@@ -3176,12 +3243,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     for (let i = 0; i < state.legSegments.length - 1; i++) {
       const sg = state.legSegments[i];
       if (sg.mode === 'walk' || !sg.endPt) continue;
-      const wp = map.project([sg.endPt.lng, sg.endPt.lat]);
+      const wp = projectToVirtual([sg.endPt.lng, sg.endPt.lat]);
       drawMiniWaypointDot(ctx, wp.x, wp.y, '#facc15');
     }
   }
   const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
-  const ePt = map.project(roadEndC || [finalEnd.lng, finalEnd.lat]);
+  const ePt = projectToVirtual(roadEndC || [finalEnd.lng, finalEnd.lat]);
   if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
     drawRadarPin(ctx, ePt.x, ePt.y, 17 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
     // MEGA Finale Celebration right as car arrives (clears in 1.6s before full zoom-out settles!)
@@ -3333,8 +3400,8 @@ $('btn-exp-start')?.addEventListener('click', async () => {
   const liveH = Math.max(350, liveRect.height || logicalH || 640);
   const exportDpr = outW / liveW;
 
-  logicalW = Math.round(liveW);
-  logicalH = Math.round(liveH);
+  logicalW = VIRTUAL_W;
+  logicalH = VIRTUAL_H;
   map.setPixelRatio(exportDpr);
   map.resize();
   ovCv.width = outW;

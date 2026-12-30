@@ -2126,3 +2126,4 @@ input[type="range"] {
 .ast-switch input:checked + .ast-slider::before {
   transform: translateX(16px);
 }
+.playback-bar #btn-fullscreen { position: static; }

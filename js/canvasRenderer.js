@@ -1046,17 +1046,48 @@ export function drawLiveHud(ctx, w, h, kmDone, totalKm, timeLabel, totalCost, fr
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('✈️', 0, -2);
   } else if (routeMode === 'train') {
-    // Sleek mini white/orange side-profile train facing right
+    // Sleek side-profile Vande Bharat / Bullet Express train facing right
     ctx.fillStyle = '#f8fafc';
     ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.roundRect(-12, -6, 22, 9, 3);
-    ctx.fill(); ctx.stroke();
+    ctx.moveTo(-13, 2);
+    ctx.lineTo(-13, -5.5);
+    ctx.quadraticCurveTo(-13, -7, -11, -7);
+    ctx.lineTo(6.5, -7);
+    ctx.quadraticCurveTo(12, -6.5, 14.5, -1);
+    ctx.quadraticCurveTo(15, 1.5, 12.5, 2.5);
+    ctx.lineTo(-13, 2.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Royal blue + saffron racing stripe
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(-12, -1.2, 23, 1.7);
     ctx.fillStyle = '#f97316';
-    ctx.fillRect(-11, -1, 20, 2.2);
+    ctx.fillRect(-12, 0.5, 22, 1.1);
+
+    // Dark tinted cockpit nose glass & passenger windows
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.moveTo(6.5, -6);
+    ctx.lineTo(11.8, -2.5);
+    ctx.lineTo(6.5, -2.5);
+    ctx.closePath();
+    ctx.fill();
     ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(3, -5, 5, 3);
+    ctx.fillRect(-10, -5.4, 3.8, 2.6);
+    ctx.fillRect(-5, -5.4, 3.8, 2.6);
+    ctx.fillRect(0, -5.4, 4.2, 2.6);
+
+    // 2 crisp bogie wheel pairs
+    ctx.fillStyle = '#0f172a';
+    [[-8.5, 3.4], [-5.2, 3.4], [5.2, 3.4], [8.5, 3.4]].forEach(([wx, wy]) => {
+      ctx.beginPath();
+      ctx.arc(wx, wy, 1.55, 0, Math.PI * 2);
+      ctx.fill();
+    });
   } else {
     // Sleek white side-profile car facing right (matching screenshot!)
     ctx.fillStyle = '#ffffff';
