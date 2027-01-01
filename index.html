@@ -158,12 +158,11 @@
               <span id="stage1-acc-meta" class="acc-meta">22s</span>
             </div>
             <div id="stage1-acc-body" class="acc-body">
-              <div class="stage-tabs" data-stage-tabs="s1">
+              <div class="stage-tabs" data-stage-tabs="s1" style="grid-template-columns:repeat(4,minmax(0,1fr));">
                 <button type="button" class="stage-tab-btn active" data-stab="route">Route</button>
                 <button type="button" class="stage-tab-btn" data-stab="look">Look</button>
                 <button type="button" class="stage-tab-btn" data-stab="trip">Trip</button>
                 <button type="button" class="stage-tab-btn" data-stab="labels">Labels</button>
-                <button type="button" class="stage-tab-btn" data-stab="shot">Shot</button>
               </div>
 
               <!-- TAB 1: ROUTE -->
@@ -171,9 +170,10 @@
                 <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:6px;">Mode
                   <select id="sel-s1-mode" style="width:100%;margin-top:2px;">
                     <option value="road">🚗 Car / Road</option>
+                    <option value="bike">🏍️ Bike</option>
+                    <option value="walk">🚶 Walk</option>
                     <option value="train">🚆 Train</option>
                     <option value="flight">✈️ Flight</option>
-                    <option value="walk">🚶 Walk</option>
                   </select>
                 </label>
 
@@ -223,7 +223,7 @@
                 </div>
               </div>
 
-              <!-- TAB 2: LOOK -->
+              <!-- TAB 2: LOOK (MERGED VEHICLE + ROAD + LIGHTS + SHOT/TILT/CAMERA/SOUND) -->
               <div class="stage-tab-pane hidden" data-spane="look">
                 <div class="row" style="gap:6px;align-items:flex-end;">
                   <label style="flex:1;font-size:10px;color:#94a3b8;">3D Model
@@ -264,6 +264,33 @@
                   <span>✨ Flight Neon Color</span>
                   <input id="inp-s1-flightcol" type="color" value="#00f0ff" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
                 </label>
+
+                <!-- MERGED SHOT CONTROLS: DURATION, MAP ZOOM, MAP TILT, CAMERA, SOUND -->
+                <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1a2944;">
+                  <label class="slider-lbl">⏱️ Duration (s) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
+                  <div class="row" style="margin-top:6px;gap:8px;">
+                    <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="2.0" max="17.5" step="0.1" value="14.2" /></label>
+                    <label class="slider-lbl" style="flex:1;margin:0;">📐 Map Tilt <strong id="val-s1-tilt">48°</strong><input id="inp-s1-tilt" type="range" min="0" max="65" step="1" value="48" /></label>
+                  </div>
+                  <div class="row" style="margin-top:8px;gap:6px;">
+                    <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
+                      <select id="sel-s1-cammode" style="width:100%;margin-top:2px;">
+                        <option value="smooth_follow">Follow Drone</option>
+                        <option value="steady_north">North-Up 3D</option>
+                        <option value="orbit_360">Orbit 360°</option>
+                      </select>
+                    </label>
+                    <label style="flex:1;font-size:10px;color:#94a3b8;">🔊 Sound
+                      <select id="sel-s1-sound" style="width:100%;margin-top:2px;">
+                        <option value="auto">Auto</option>
+                        <option value="car">🚗 Car</option>
+                        <option value="train">🚆 Train</option>
+                        <option value="flight">✈️ Flight</option>
+                        <option value="mute">🔇 Mute</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
               </div>
 
               <!-- TAB 3: TRIP -->
@@ -305,30 +332,6 @@
                     </label>
                   </div>
                   <label class="slider-lbl" style="margin-top:8px;">🔤 Font Size <strong id="val-s1-labelsize">1.0x</strong><input id="inp-s1-labelsize" type="range" min="0.7" max="1.6" step="0.05" value="1.0" /></label>
-                </div>
-              </div>
-
-              <!-- TAB 5: SHOT -->
-              <div class="stage-tab-pane hidden" data-spane="shot">
-                <label class="slider-lbl">⏱️ Duration (s) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
-                <label class="slider-lbl" style="margin-top:6px;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="2.0" max="17.5" step="0.1" value="14.2" /></label>
-                <div class="row" style="margin-top:8px;gap:6px;">
-                  <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
-                    <select id="sel-s1-cammode" style="width:100%;margin-top:2px;">
-                      <option value="smooth_follow">Follow Drone</option>
-                      <option value="steady_north">North-Up 3D</option>
-                      <option value="orbit_360">Orbit 360°</option>
-                    </select>
-                  </label>
-                  <label style="flex:1;font-size:10px;color:#94a3b8;">🔊 Sound
-                    <select id="sel-s1-sound" style="width:100%;margin-top:2px;">
-                      <option value="auto">Auto</option>
-                      <option value="car">🚗 Car</option>
-                      <option value="train">🚆 Train</option>
-                      <option value="flight">✈️ Flight</option>
-                      <option value="mute">🔇 Mute</option>
-                    </select>
-                  </label>
                 </div>
               </div>
 

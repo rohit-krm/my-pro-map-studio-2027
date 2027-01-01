@@ -379,6 +379,105 @@ function createProceduralAuto() {
   return { root, wheels, rotors: [], tailRotors: [], strobes: [], lights: { headlights, taillights } };
 }
 
+function createProceduralBike() {
+  // Sleek 3D Motorcycle + Helmeted Rider (flat on y=0 ground plane, front = -Z)
+  const root = new THREE.Group();
+  const wheels = [], headlights = [], taillights = [];
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.22, metalness: 0.45 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.50, metalness: 0.55 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.20, metalness: 0.88 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.88 });
+  const jacketMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.18 });
+  const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.72, metalness: 0.10 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.18, metalness: 0.42 });
+  const visorMat = new THREE.MeshStandardMaterial({ color: 0x090f1d, roughness: 0.08, metalness: 0.90 });
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: new THREE.Color(0xfff7cc), emissiveIntensity: 0.45 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: new THREE.Color(0xff1e1e), emissiveIntensity: 0.35 });
+  headlights.push(headMat); taillights.push(tailMat);
+
+  // Front & Rear 3D Wheels
+  const tireGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.11, 18); tireGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.125, 12); rimGeo.rotateZ(Math.PI / 2);
+  [[0, 0.24, -0.58], [0, 0.24, 0.56]].forEach(([x, y, z]) => {
+    const wg = new THREE.Group(); wg.position.set(x, y, z);
+    wg.add(new THREE.Mesh(tireGeo, tireMat));
+    wg.add(new THREE.Mesh(rimGeo, chromeMat));
+    root.add(wg); wheels.push(wg);
+  });
+
+  // Lower engine block & frame
+  const engine = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.62), frameMat);
+  engine.position.set(0, 0.34, 0.0);
+  root.add(engine);
+
+  // Sculpted sporty fuel tank + rear tail fairing
+  const tank = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.52), tankMat);
+  tank.position.set(0, 0.54, -0.14);
+  tank.rotation.x = 0.12;
+  root.add(tank);
+
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.10, 0.56), frameMat);
+  seat.position.set(0, 0.52, 0.30);
+  root.add(seat);
+
+  const tailCowling = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.34), tankMat);
+  tailCowling.position.set(0, 0.54, 0.60);
+  tailCowling.rotation.x = -0.18;
+  root.add(tailCowling);
+
+  // Twin Front Forks + Handlebars + Chrome Exhaust
+  [-0.09, 0.09].forEach((fx) => {
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.52, 8), chromeMat);
+    fork.position.set(fx, 0.44, -0.48);
+    fork.rotation.x = -0.34;
+    root.add(fork);
+  });
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), chromeMat);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(0, 0.68, -0.38);
+  root.add(bar);
+
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.045, 0.56, 10), chromeMat);
+  exhaust.rotation.x = Math.PI / 2 - 0.12;
+  exhaust.position.set(0.17, 0.28, 0.38);
+  root.add(exhaust);
+
+  // Front LED Headlamp + Rear Taillamp
+  const hl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.08), headMat);
+  hl.position.set(0, 0.58, -0.58);
+  root.add(hl);
+  const tl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.05), tailMat);
+  tl.position.set(0, 0.56, 0.77);
+  root.add(tl);
+
+  // Helmeted Rider (seated upright with natural slight forward lean)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.22), jacketMat);
+  torso.position.set(0, 0.78, 0.16);
+  torso.rotation.x = 0.28;
+  root.add(torso);
+
+  [-0.17, 0.17].forEach((lx) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.28, 0.14), jeansMat);
+    leg.position.set(lx, 0.44, 0.14);
+    leg.rotation.x = -0.32;
+    root.add(leg);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.34), jacketMat);
+    arm.position.set(lx * 1.12, 0.74, -0.14);
+    arm.rotation.x = 0.16;
+    root.add(arm);
+  });
+
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 12), helmetMat);
+  helmet.position.set(0, 1.07, 0.06);
+  root.add(helmet);
+
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.08, 0.08), visorMat);
+  visor.position.set(0, 1.07, -0.06);
+  root.add(visor);
+
+  return { root, wheels, bodyMat: tankMat, rotors: [], tailRotors: [], strobes: [], lights: { headlights, taillights } };
+}
+
 function createProceduralTrain(variant = 'vande_bharat', isEngine = true) {
   const root = new THREE.Group();
   const headlights = [], taillights = [];
@@ -1157,6 +1256,19 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return Boolean(stageKey && stageGlbs.get(stageKey)?.isRemote);
   }
 
+  function positionCameraForTilt(cam, tiltDeg = 48, dist = 3.65) {
+    const clamped = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
+    if (clamped < 2) {
+      cam.up.set(0, 0, -1);
+      cam.position.set(0, dist, 0.001);
+    } else {
+      cam.up.set(0, 1, 0);
+      const tiltRad = THREE.MathUtils.degToRad(clamped);
+      cam.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
+    }
+    cam.lookAt(0, 0, 0);
+  }
+
   function renderMainSnapshot({ angRad, sec, tiltDeg, rotOffset, animOn, animSpeed, spdFactor, isStopped, isNight = false, braking = false, stageKey = null }) {
     const stEntry = stageKey ? stageGlbs.get(stageKey) : null;
     const activeRoot = stEntry ? stEntry.root : mainRoot;
@@ -1168,12 +1280,8 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     activeRoot.rotation.set(0, -angRad + rotOffset, 0);
     applyAutoLights(activeLights, Boolean(isNight), Boolean(braking));
 
-    // Exact MapLibre pitch sync (0° top-down -> 65° low oblique)
-    const clampedTilt = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(2, clampedTilt));
-    const dist = 3.7;
-    sharedCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
-    sharedCamera.lookAt(0, 0, 0);
+    // Exact MapLibre pitch sync (0° true top-down -> 65° low oblique, flat ground-plane yaw only)
+    positionCameraForTilt(sharedCamera, tiltDeg, 3.7);
 
     const prevT = stEntry ? stEntry.clockPrev : mainClockPrev;
     if (activeMixer && animOn) {
@@ -1204,11 +1312,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
       for (const w of defaultSuvObj.wheels) w.rotation.x -= spin;
     }
 
-    const clampedTilt = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(2, clampedTilt));
-    const dist = 3.65;
-    sharedCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
-    sharedCamera.lookAt(0, 0, 0);
+    positionCameraForTilt(sharedCamera, tiltDeg, 3.65);
 
     renderer.clear();
     renderer.render(defaultSuvStudio.scene, sharedCamera);
@@ -1223,6 +1327,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     let obj;
     if (k === 'sedan') obj = createProceduralSedan();
     else if (k === 'auto') obj = createProceduralAuto();
+    else if (k === 'bike') obj = createProceduralBike();
     else if (k === 'airliner') obj = createProceduralAirliner();
     else if (k === 'helicopter') obj = createProceduralHelicopter();
     else if (k.startsWith('vande_bharat')) obj = createProceduralTrain('vande_bharat', !k.endsWith('_coach'));
@@ -1246,7 +1351,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     wrapper.rotation.set(0, -angRad, 0);
     if (obj.bodyMat) {
       if (bodyTint) obj.bodyMat.color.set(bodyTint);
-      else obj.bodyMat.color.setHex(kind === 'sedan' ? 0x38bdf8 : 0xf8fafc);
+      else obj.bodyMat.color.setHex(kind === 'sedan' ? 0x38bdf8 : kind === 'bike' ? 0xe11d48 : 0xf8fafc);
     }
     applyAutoLights(obj.lights, Boolean(isNight), Boolean(braking));
 
@@ -1273,11 +1378,8 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
       if (studio.shadowMesh.material) studio.shadowMesh.material.opacity = 0.42 - af * 0.22;
     }
 
-    const clampedTilt = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
-    const tiltRad = THREE.MathUtils.degToRad(Math.max(2, clampedTilt));
     const dist = obj.isAircraft ? 3.85 : 3.65;
-    sharedCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
-    sharedCamera.lookAt(0, 0, 0);
+    positionCameraForTilt(sharedCamera, tiltDeg, dist);
 
     renderer.clear();
     renderer.render(studio.scene, sharedCamera);
@@ -1336,9 +1438,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     if (thumbCache.has(key)) return thumbCache.get(key);
 
     const drawThumbFromScene = (sceneObj, angRad = 0.72, tiltDeg = 56, dist = 3.55) => {
-      const tiltRad = THREE.MathUtils.degToRad(tiltDeg);
-      sharedCamera.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
-      sharedCamera.lookAt(0, 0, 0);
+      positionCameraForTilt(sharedCamera, tiltDeg, dist);
       renderer.clear();
       renderer.render(sceneObj, sharedCamera);
       const outCv = document.createElement('canvas');
