@@ -1253,11 +1253,11 @@ export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaT
   const showKm = summaryCfg?.showKm !== false;
   const showTime = summaryCfg?.showTime !== false;
   const showCost = summaryCfg?.showCost !== false;
-  const stats = customTxt || [
+  const stats = summaryCfg?.showSummary === false ? '' : (customTxt || [
     showKm ? `${Math.round(totalKm)} km` : '',
     showTime ? timeLabel : '',
     (showCost && totalCost > 0) ? `₹${Math.round(totalCost)}` : ''
-  ].filter(Boolean).join('  •  ');
+  ].filter(Boolean).join('  •  '));
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 15px "Noto Sans Devanagari", "Inter", sans-serif';
@@ -1266,7 +1266,7 @@ export function drawMinimalEnding(ctx, w, h, totalKm, timeLabel, totalCost, ctaT
 
   ctx.fillStyle = '#facc15';
   ctx.font = '800 13px "Noto Sans Devanagari", "Inter", sans-serif';
-  ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, stats ? (by + 53) : (by + 40), bw - 20);
+  ctx.fillText(ctaText || 'अगला रूट कौन सा? 👇 कमेंट करें', w / 2, stats ? (by + 53) : (by + bh / 2 + 4), bw - 20);
   ctx.restore();
   return { x: bx, y: by, w: bw, h: bh };
 }

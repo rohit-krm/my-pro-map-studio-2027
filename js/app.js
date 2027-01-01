@@ -155,7 +155,7 @@ const state = {
   costChip: { enabled: true, xPct: 82, yPct: 58, fontSize: 16, color: '#facc15', showBg: true },
   kmChip: { enabled: false, xPct: 18, yPct: 58, fontSize: 16, color: '#38bdf8', showBg: true },
   legs: [],
-  outro: { enabled: true, style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showKm: true, showTime: true, showCost: true, customSummary: '', yPct: 84 },
+  outro: { enabled: true, style: 'pop_zoom_neon', fx: 'confetti', showNeon: true, showSummary: true, showKm: true, showTime: true, showCost: true, customSummary: '', yPct: 84 },
   shops: [],
   keyframes: [],
   vehicle: { customType: null, customImg: null, size: 1.2, rotOffset: 0, animSpeed: 1.0 },
@@ -1677,6 +1677,32 @@ window.addEventListener('popstate', async () => {
   showHomeView();
 });
 
+function syncQuickToggles() {
+  if ($('qt-hud')) $('qt-hud').checked = state.hud.enabled !== false;
+  if ($('qt-clock')) $('qt-clock').checked = state.clock.enabled !== false;
+  if ($('qt-cost')) $('qt-cost').checked = state.costChip.enabled !== false;
+  if ($('qt-km')) $('qt-km').checked = Boolean(state.kmChip.enabled);
+  if ($('qt-hook-title')) $('qt-hook-title').checked = state.hook.titleOn !== false;
+  if ($('qt-outro-summary')) {
+    const hasSummaryItems = state.outro.showKm !== false || state.outro.showTime !== false || state.outro.showCost !== false || Boolean(state.outro.customSummary);
+    $('qt-outro-summary').checked = state.outro.showSummary !== false && hasSummaryItems;
+  }
+  if ($('qt-stops')) $('qt-stops').checked = state.stopsVisible !== false;
+
+  const qtLights = $('qt-lights');
+  const qtLightsPill = $('qt-lights-pill');
+  if (qtLights) {
+    const activeLeg = (typeof openStageIdx === 'number' && openStageIdx >= 1 && state.legs?.[openStageIdx - 1])
+      ? state.legs[openStageIdx - 1]
+      : null;
+    const activeMode = activeLeg ? (activeLeg.mode || 'road') : (state.routeMode || 'road');
+    const supportsLights = activeMode === 'road' || activeMode === 'bike';
+    qtLights.disabled = !supportsLights;
+    qtLights.checked = supportsLights && Boolean(activeLeg ? activeLeg.roadLightsOn : state.trip.roadLightsOn);
+    qtLightsPill?.classList.toggle('is-disabled', !supportsLights);
+  }
+}
+
 function syncInputs() {
   $('inp-start-search').value = state.start.name;
   $('inp-start-label').value = state.start.name;
@@ -1875,6 +1901,7 @@ function syncInputs() {
   $('inp-map-style').value = state.mapStyle;
   if ($('chk-3d-sky')) $('chk-3d-sky').checked = state.map3d?.skyOn !== false;
   if ($('chk-3d-buildings')) $('chk-3d-buildings').checked = state.map3d?.buildingsOn !== false;
+  syncQuickToggles();
 
 }
 
@@ -4553,6 +4580,194 @@ function cancelActiveExport() {
 
 $('btn-export-cancel')?.addEventListener('click', cancelActiveExport);
 
+let exportModalMode = 'full'; // 'full' | 'clip'
+let exportClipStart = 0;
+let exportClipEnd = 10;
+
+function getExportTimelineBounds() {
+  const hookDurE = getHookDur();
+  const glideDurE = state.hook.enabled ? state.trip.glideSec : 0;
+  const driveTotalE = getTotalStagesDriveSec() + getSponsorOrbitTotalSec();
+  const introEnd = hookDurE + glideDurE;
+  const coreEnd = introEnd + driveTotalE;
+  const fullTotal = Math.max(0.5, getTotalSec());
+  return { hookDurE, glideDurE, driveTotalE, introEnd, coreEnd, fullTotal };
+}
+
+function computeSelectedExportPlan() {
+  const b = getExportTimelineBounds();
+  if (exportModalMode === 'clip') {
+    const s0 = Math.max(0, Math.min(b.fullTotal - 0.5, Number(exportClipStart) || 0));
+    const s1 = Math.max(s0 + 0.5, Math.min(b.fullTotal, Number(exportClipEnd) || b.fullTotal));
+    const dur = Math.max(0.5, s1 - s0);
+    return {
+      mode: 'clip',
+      intervals: [[s0, s1]],
+      durSec: dur,
+      clipStart: s0,
+      clipEnd: s1,
+      sectionTag: `clip-${Math.round(s0)}s-${Math.round(s1)}s`,
+      summaryText: `Clip • ${s0.toFixed(1)}s – ${s1.toFixed(1)}s (${dur.toFixed(1)}s)`
+    };
+  }
+
+  const incIntro = Boolean($('exp-inc-intro')?.checked) && !$('exp-inc-intro')?.disabled;
+  const incCore = Boolean($('exp-inc-core')?.checked);
+  const incOutro = Boolean($('exp-inc-outro')?.checked) && !$('exp-inc-outro')?.disabled;
+
+  const raw = [];
+  const names = [];
+  const tags = [];
+  if (incIntro && b.introEnd > 0.05) { raw.push([0, b.introEnd]); names.push('Intro'); tags.push('intro'); }
+  if (incCore && b.coreEnd > b.introEnd + 0.05) { raw.push([b.introEnd, b.coreEnd]); names.push('Core'); tags.push('core'); }
+  if (incOutro && b.fullTotal > b.coreEnd + 0.05) { raw.push([b.coreEnd, b.fullTotal]); names.push('Outro'); tags.push('outro'); }
+
+  if (!raw.length) {
+    raw.push([0, b.fullTotal]);
+    names.push('Full');
+    tags.push('full');
+  }
+
+  // Merge adjacent intervals cleanly
+  const merged = [];
+  for (const [t0, t1] of raw) {
+    if (merged.length && Math.abs(merged[merged.length - 1][1] - t0) <= 0.02) {
+      merged[merged.length - 1][1] = t1;
+    } else {
+      merged.push([t0, t1]);
+    }
+  }
+  const durSec = merged.reduce((acc, [a, c]) => acc + Math.max(0, c - a), 0);
+  const hasIntroAvail = state.hook.enabled && b.introEnd > 0.05;
+  const hasOutroAvail = state.outro?.enabled !== false && b.fullTotal > b.coreEnd + 0.05;
+  const isAllSelected = (!hasIntroAvail || incIntro) && incCore && (!hasOutroAvail || incOutro);
+  const sectionTag = isAllSelected ? '' : tags.join('-');
+  const labelLead = isAllSelected
+    ? 'Full Video'
+    : (names.length === 1 ? `${names[0]} Only` : names.join(' + '));
+  const summaryText = isAllSelected
+    ? `Full Video • ${durSec.toFixed(1)}s (${names.join(' + ')})`
+    : `${labelLead} • ${durSec.toFixed(1)}s`;
+
+  return { mode: 'full', intervals: merged, durSec: Math.max(0.5, durSec), sectionTag, summaryText };
+}
+
+function mapExportSecToTimeline(eSec, intervals) {
+  let rem = Math.max(0, Number(eSec) || 0);
+  for (let idx = 0; idx < intervals.length; idx++) {
+    const [t0, t1] = intervals[idx];
+    const len = Math.max(0, t1 - t0);
+    if (rem <= len || idx === intervals.length - 1) {
+      return { timelineSec: Math.min(t1, t0 + Math.min(rem, len)), segIdx: idx };
+    }
+    rem -= len;
+  }
+  return { timelineSec: 0, segIdx: 0 };
+}
+
+function syncExportRangeUI() {
+  const b = getExportTimelineBounds();
+  const maxT = Math.max(0.5, Number(b.fullTotal.toFixed(1)));
+  exportClipStart = Math.max(0, Math.min(maxT - 0.5, Number(exportClipStart) || 0));
+  exportClipEnd = Math.max(exportClipStart + 0.5, Math.min(maxT, Number(exportClipEnd) || maxT));
+
+  const sEl = $('exp-clip-start');
+  const eEl = $('exp-clip-end');
+  if (sEl && eEl) {
+    sEl.max = String(maxT);
+    eEl.max = String(maxT);
+    sEl.value = String(exportClipStart.toFixed(1));
+    eEl.value = String(exportClipEnd.toFixed(1));
+    // Raise active thumb z-index when close to end so start thumb stays draggable
+    sEl.style.zIndex = exportClipStart > maxT - 1.0 ? '4' : '2';
+    eEl.style.zIndex = '3';
+  }
+  const fill = $('exp-dual-fill');
+  if (fill) {
+    const leftPct = (exportClipStart / maxT) * 100;
+    const widthPct = Math.max(0.5, ((exportClipEnd - exportClipStart) / maxT) * 100);
+    fill.style.left = `${leftPct.toFixed(2)}%`;
+    fill.style.width = `${widthPct.toFixed(2)}%`;
+  }
+  if ($('exp-val-start')) $('exp-val-start').textContent = `${exportClipStart.toFixed(1)}s`;
+  if ($('exp-val-end')) $('exp-val-end').textContent = `${exportClipEnd.toFixed(1)}s`;
+  if ($('exp-val-dur')) $('exp-val-dur').textContent = `${Math.max(0.5, exportClipEnd - exportClipStart).toFixed(1)}s`;
+
+  $('exp-tab-full')?.classList.toggle('active', exportModalMode === 'full');
+  $('exp-tab-clip')?.classList.toggle('active', exportModalMode === 'clip');
+  $('exp-panel-full')?.classList.toggle('hidden', exportModalMode !== 'full');
+  $('exp-panel-clip')?.classList.toggle('hidden', exportModalMode !== 'clip');
+
+  const plan = computeSelectedExportPlan();
+  if ($('exp-range-summary')) $('exp-range-summary').textContent = plan.summaryText;
+}
+
+$('exp-tab-full')?.addEventListener('click', () => { if (exporting) return; exportModalMode = 'full'; syncExportRangeUI(); });
+$('exp-tab-clip')?.addEventListener('click', () => { if (exporting) return; exportModalMode = 'clip'; syncExportRangeUI(); });
+
+['exp-inc-intro', 'exp-inc-core', 'exp-inc-outro'].forEach((id) => {
+  $(id)?.addEventListener('change', (e) => {
+    const anyOn = ['exp-inc-intro', 'exp-inc-core', 'exp-inc-outro'].some((cid) => {
+      const el = $(cid);
+      return el && !el.disabled && el.checked;
+    });
+    if (!anyOn) {
+      e.target.checked = true;
+      toast('Kam se kam 1 section select rakhein');
+    }
+    syncExportRangeUI();
+  });
+});
+
+$('exp-clip-start')?.addEventListener('input', (e) => {
+  if (exporting) return;
+  const maxT = Math.max(0.5, getTotalSec());
+  let v = Math.max(0, Math.min(maxT - 0.5, parseFloat(e.target.value) || 0));
+  if (v > exportClipEnd - 0.5) v = Math.max(0, exportClipEnd - 0.5);
+  exportClipStart = Number(v.toFixed(1));
+  syncExportRangeUI();
+  renderFrame(exportClipStart, true, 0.033);
+});
+$('exp-clip-end')?.addEventListener('input', (e) => {
+  if (exporting) return;
+  const maxT = Math.max(0.5, getTotalSec());
+  let v = Math.max(0.5, Math.min(maxT, parseFloat(e.target.value) || maxT));
+  if (v < exportClipStart + 0.5) v = Math.min(maxT, exportClipStart + 0.5);
+  exportClipEnd = Number(v.toFixed(1));
+  syncExportRangeUI();
+  renderFrame(exportClipEnd, true, 0.033);
+});
+$('btn-exp-here5')?.addEventListener('click', () => {
+  if (exporting) return;
+  const maxT = Math.max(0.5, getTotalSec());
+  const center = Math.max(0, Math.min(maxT, Number(curSec) || 0));
+  let s0 = Math.max(0, center - 5);
+  let s1 = Math.min(maxT, center + 5);
+  if (s1 - s0 < 0.5) { s0 = Math.max(0, maxT - 0.5); s1 = maxT; }
+  exportClipStart = Number(s0.toFixed(1));
+  exportClipEnd = Number(s1.toFixed(1));
+  syncExportRangeUI();
+  renderFrame(exportClipStart, true, 0.033);
+});
+$('btn-exp-setstart')?.addEventListener('click', () => {
+  if (exporting) return;
+  const maxT = Math.max(0.5, getTotalSec());
+  const nowS = Math.max(0, Math.min(maxT - 0.5, Number(curSec) || 0));
+  exportClipStart = Number(nowS.toFixed(1));
+  if (exportClipEnd < exportClipStart + 0.5) exportClipEnd = Number(Math.min(maxT, exportClipStart + 5).toFixed(1));
+  syncExportRangeUI();
+  renderFrame(exportClipStart, true, 0.033);
+});
+$('btn-exp-setend')?.addEventListener('click', () => {
+  if (exporting) return;
+  const maxT = Math.max(0.5, getTotalSec());
+  const nowE = Math.max(0.5, Math.min(maxT, Number(curSec) || maxT));
+  exportClipEnd = Number(nowE.toFixed(1));
+  if (exportClipStart > exportClipEnd - 0.5) exportClipStart = Number(Math.max(0, exportClipEnd - 5).toFixed(1));
+  syncExportRangeUI();
+  renderFrame(exportClipEnd, true, 0.033);
+});
+
 function openExportModal() {
   if (!hasValidEnd() || !state.routeTable) {
     toast('Pehle Destination location set karein');
@@ -4570,6 +4785,27 @@ function openExportModal() {
   if ($('exp-progress-pct')) $('exp-progress-pct').textContent = '0%';
   lastExportPct = 0;
   setExportBtnState('start');
+  const bOpen = getExportTimelineBounds();
+  const introAvail = Boolean(state.hook.enabled && bOpen.introEnd > 0.05);
+  const outroAvail = Boolean(state.outro?.enabled !== false && bOpen.fullTotal > bOpen.coreEnd + 0.05);
+  if ($('exp-inc-intro')) {
+    $('exp-inc-intro').disabled = !introAvail;
+    $('exp-inc-intro').checked = introAvail;
+    $('exp-lbl-intro')?.classList.toggle('is-disabled', !introAvail);
+  }
+  if ($('exp-inc-core')) {
+    $('exp-inc-core').disabled = false;
+    $('exp-inc-core').checked = true;
+  }
+  if ($('exp-inc-outro')) {
+    $('exp-inc-outro').disabled = !outroAvail;
+    $('exp-inc-outro').checked = outroAvail;
+    $('exp-lbl-outro')?.classList.toggle('is-disabled', !outroAvail);
+  }
+  exportModalMode = 'full';
+  exportClipStart = Number(Math.max(0, Math.min(bOpen.fullTotal - 0.5, Number(curSec) || 0)).toFixed(1));
+  exportClipEnd = Number(Math.min(bOpen.fullTotal, Math.max(exportClipStart + 0.5, exportClipStart + 10)).toFixed(1));
+  syncExportRangeUI();
   $('export-modal')?.classList.remove('hidden');
 }
 
@@ -4623,8 +4859,11 @@ $('btn-exp-start')?.addEventListener('click', async () => {
   const tileWaitMaxMs = preset.tileMaxMs;
   const resTag = preset.tag;
   const totalSec = getTotalSec();
+  const exportPlan = computeSelectedExportPlan();
+  const exportIntervals = exportPlan.intervals;
+  const exportDurSec = exportPlan.durSec;
   const bgHelper = createExportBgHelper();
-  const totalFrames = Math.ceil(totalSec * fps);
+  const totalFrames = Math.max(1, Math.ceil(exportDurSec * fps));
 
   // 1:1 WYSIWYG — NEVER mutate live #preview-frame CSS size! Scale HiDPI pixelRatio cleanly on existing 9:16 frame!
   const frameEl = $('preview-frame');
@@ -4757,6 +4996,7 @@ $('btn-exp-start')?.addEventListener('click', async () => {
     };
     document.addEventListener('visibilitychange', onExportVisibilityChange);
 
+    let prevExportSegIdx = -1;
     try {
       for (let i = 0; i <= totalFrames; i++) {
         if (cancelExportFlag) break;
@@ -4778,7 +5018,10 @@ $('btn-exp-start')?.addEventListener('click', async () => {
           map.setPixelRatio(exportDpr);
           map.resize();
         }
-        renderFrame(i / fps, i === 0, dtStep);
+        const mapped = mapExportSecToTimeline(i / fps, exportIntervals);
+        const isJump = (i === 0) || (mapped.segIdx !== prevExportSegIdx);
+        prevExportSegIdx = mapped.segIdx;
+        renderFrame(mapped.timelineSec, isJump, dtStep);
         await waitTiles(tileWaitMaxMs, bgHelper.waitWorkerTick);
         if ((exportPaused || document.hidden) && !cancelExportFlag) {
           if (document.hidden && !exportPaused) pauseActiveExport(true);
@@ -4816,15 +5059,37 @@ $('btn-exp-start')?.addEventListener('click', async () => {
       await enc.flush();
       enc.close();
       if (audioEnc && offlineAudioBuf) {
-        const ch0 = offlineAudioBuf.getChannelData(0);
-        const ch1 = offlineAudioBuf.numberOfChannels > 1 ? offlineAudioBuf.getChannelData(1) : ch0;
+        const rawCh0 = offlineAudioBuf.getChannelData(0);
+        const rawCh1 = offlineAudioBuf.numberOfChannels > 1 ? offlineAudioBuf.getChannelData(1) : rawCh0;
         const sr = offlineAudioBuf.sampleRate;
+        const fullLen = rawCh0.length;
+
+        // Sample-accurate AAC audio slice matching exact exportIntervals
+        const ranges = [];
+        let totalSlicedSamples = 0;
+        for (const [t0, t1] of exportIntervals) {
+          const s0 = Math.max(0, Math.min(fullLen, Math.floor(t0 * sr)));
+          const s1 = Math.max(s0, Math.min(fullLen, Math.floor(t1 * sr)));
+          if (s1 > s0) {
+            ranges.push([s0, s1]);
+            totalSlicedSamples += (s1 - s0);
+          }
+        }
+        const slicedCh0 = new Float32Array(totalSlicedSamples);
+        const slicedCh1 = new Float32Array(totalSlicedSamples);
+        let writeOff = 0;
+        for (const [s0, s1] of ranges) {
+          slicedCh0.set(rawCh0.subarray(s0, s1), writeOff);
+          slicedCh1.set(rawCh1.subarray(s0, s1), writeOff);
+          writeOff += (s1 - s0);
+        }
+
         const chunkFrames = 4096;
-        for (let offIdx = 0; offIdx < ch0.length; offIdx += chunkFrames) {
-          const n = Math.min(chunkFrames, ch0.length - offIdx);
+        for (let offIdx = 0; offIdx < slicedCh0.length; offIdx += chunkFrames) {
+          const n = Math.min(chunkFrames, slicedCh0.length - offIdx);
           const planar = new Float32Array(n * 2);
-          planar.set(ch0.subarray(offIdx, offIdx + n), 0);
-          planar.set(ch1.subarray(offIdx, offIdx + n), n);
+          planar.set(slicedCh0.subarray(offIdx, offIdx + n), 0);
+          planar.set(slicedCh1.subarray(offIdx, offIdx + n), n);
           const ad = new AudioData({
             format: 'f32-planar',
             sampleRate: sr,
@@ -4843,7 +5108,8 @@ $('btn-exp-start')?.addEventListener('click', async () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
       const safeName = String(state.journeyName || 'mapstudio-reel').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40) || 'mapstudio-reel';
-      a.download = `${safeName}-${resTag}-${fps}fps.mp4`;
+      const tagPart = exportPlan.sectionTag ? `-${exportPlan.sectionTag}` : '';
+      a.download = `${safeName}${tagPart}-${resTag}-${fps}fps.mp4`;
       a.click();
       toast(`✓ 1:1 WYSIWYG ${resTag} ${fps}fps MP4 Downloaded!`);
       $('export-modal')?.classList.add('hidden');
@@ -5038,6 +5304,7 @@ $('sel-s1-mode')?.addEventListener('change', (e) => {
   }
   applyStageModelSelection('s1', state.trip.variant, state.routeMode, $('s1-glb-spinner'));
   syncStage1Accordion();
+  syncQuickToggles();
   markDirty();
   rebuildRoute();
 });
@@ -5146,6 +5413,7 @@ $('chk-s1-lights')?.addEventListener('change', (e) => {
   state.trip.roadLightsOn = e.target.checked;
   $('wrap-s1-light-opts')?.classList.toggle('hidden', !state.trip.roadLightsOn);
   if (state.legSegments?.[0]) state.legSegments[0].roadLightsOn = state.trip.roadLightsOn;
+  syncQuickToggles();
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
@@ -5259,9 +5527,9 @@ function jumpToOutroPreview() {
   renderFrame(curSec, true, 0.033);
 }
 $('btn-preview-outro')?.addEventListener('click', jumpToOutroPreview);
-$('chk-outro-km')?.addEventListener('change', (e) => { state.outro.showKm = e.target.checked; markDirty(); jumpToOutroPreview(); });
-$('chk-outro-time')?.addEventListener('change', (e) => { state.outro.showTime = e.target.checked; markDirty(); jumpToOutroPreview(); });
-$('chk-outro-cost')?.addEventListener('change', (e) => { state.outro.showCost = e.target.checked; markDirty(); jumpToOutroPreview(); });
+$('chk-outro-km')?.addEventListener('change', (e) => { state.outro.showKm = e.target.checked; syncQuickToggles(); markDirty(); jumpToOutroPreview(); });
+$('chk-outro-time')?.addEventListener('change', (e) => { state.outro.showTime = e.target.checked; syncQuickToggles(); markDirty(); jumpToOutroPreview(); });
+$('chk-outro-cost')?.addEventListener('change', (e) => { state.outro.showCost = e.target.checked; syncQuickToggles(); markDirty(); jumpToOutroPreview(); });
 $('inp-outro-custom')?.addEventListener('input', (e) => { state.outro.customSummary = e.target.value; markDirty(); jumpToOutroPreview(); });
 $('inp-train-coaches')?.addEventListener('input', (e) => { state.trainCoaches = Number(e.target.value) || 5; $('val-train-coaches').textContent = String(state.trainCoaches); renderFrame(curSec, true, 0.033); });
 
@@ -5309,7 +5577,7 @@ $('inp-outro-on')?.addEventListener('change', (e) => {
   renderFrame(curSec, true, 0.033);
 });
 $('inp-hook-style').addEventListener('change', (e) => { state.hook.style = e.target.value; renderFrame(curSec, true, 0.033); });
-$('inp-hook-title-on').addEventListener('change', (e) => { state.hook.titleOn = e.target.checked; renderFrame(curSec, true, 0.033); });
+$('inp-hook-title-on').addEventListener('change', (e) => { state.hook.titleOn = e.target.checked; syncQuickToggles(); markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-hook-title').addEventListener('input', (e) => { state.hook.title = e.target.value; renderFrame(curSec, true, 0.033); });
 $('inp-hook-box-style').addEventListener('change', (e) => { state.hook.boxStyle = e.target.value; renderFrame(curSec, true, 0.033); });
 $('inp-hook-grad').addEventListener('change', (e) => { state.hook.grad = e.target.value; renderFrame(curSec, true, 0.033); });
@@ -5368,7 +5636,7 @@ $('inp-s1-vehsize')?.addEventListener('input', (e) => {
 });
 $('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.target.value) || 0; renderFrame(curSec, true, 0.033); });
 $('inp-cta')?.addEventListener('input', (e) => { state.trip.cta = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
-$('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; renderFrame(curSec, true, 0.033); });
+$('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; syncQuickToggles(); markDirty(); renderFrame(curSec, true, 0.033); });
 
 $('inp-veh-size')?.addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); if ($('val-veh-size')) $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
 $('inp-veh-anim')?.addEventListener('input', (e) => { state.vehicle.animSpeed = Number(e.target.value); if ($('val-veh-anim')) $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
@@ -5637,7 +5905,7 @@ $('sel-bgm-mode')?.addEventListener('change', (e) => {
 });
 
 
-$('chk-hud-on')?.addEventListener('change', (e) => { state.hud.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-hud-on')?.addEventListener('change', (e) => { state.hud.enabled = e.target.checked; syncQuickToggles(); markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-title')?.addEventListener('change', (e) => { state.hud.showTitle = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-hud-title')?.addEventListener('input', (e) => { hudTitleManuallyEdited = Boolean(e.target.value.trim()); state.hud.title = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-hud-title-color')?.addEventListener('input', (e) => { state.hud.titleColor = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
@@ -5650,6 +5918,75 @@ $('inp-hud-title-size')?.addEventListener('input', (e) => {
 $('chk-hud-time')?.addEventListener('change', (e) => { state.hud.showTime = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-cost')?.addEventListener('change', (e) => { state.hud.showCost = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-hud-bg')?.addEventListener('change', (e) => { state.hud.showBg = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+
+// Sprint 3: Quick Toggles Strip (100% 2-Way Synced with Studio Detail Controls)
+$('qt-hud')?.addEventListener('change', (e) => {
+  state.hud.enabled = e.target.checked;
+  if ($('chk-hud-on')) $('chk-hud-on').checked = state.hud.enabled;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-clock')?.addEventListener('change', (e) => {
+  state.clock.enabled = e.target.checked;
+  if ($('chk-clock-on')) $('chk-clock-on').checked = state.clock.enabled;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-cost')?.addEventListener('change', (e) => {
+  state.costChip.enabled = e.target.checked;
+  if ($('chk-chip-cost')) $('chk-chip-cost').checked = state.costChip.enabled;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-km')?.addEventListener('change', (e) => {
+  state.kmChip.enabled = e.target.checked;
+  if ($('chk-chip-km')) $('chk-chip-km').checked = state.kmChip.enabled;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-hook-title')?.addEventListener('change', (e) => {
+  state.hook.titleOn = e.target.checked;
+  if ($('inp-hook-title-on')) $('inp-hook-title-on').checked = state.hook.titleOn;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-outro-summary')?.addEventListener('change', (e) => {
+  state.outro.showSummary = e.target.checked;
+  if (state.outro.showSummary && state.outro.showKm === false && state.outro.showTime === false && state.outro.showCost === false && !state.outro.customSummary) {
+    state.outro.showKm = true;
+    state.outro.showTime = true;
+    state.outro.showCost = true;
+    if ($('chk-outro-km')) $('chk-outro-km').checked = true;
+    if ($('chk-outro-time')) $('chk-outro-time').checked = true;
+    if ($('chk-outro-cost')) $('chk-outro-cost').checked = true;
+  }
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-lights')?.addEventListener('change', (e) => {
+  const on = e.target.checked;
+  const activeLegIdx = (typeof openStageIdx === 'number' && openStageIdx >= 1 && state.legs?.[openStageIdx - 1]) ? (openStageIdx - 1) : -1;
+  if (activeLegIdx >= 0) {
+    const lg = state.legs[activeLegIdx];
+    lg.roadLightsOn = on;
+    if (state.legSegments?.[activeLegIdx + 1]) state.legSegments[activeLegIdx + 1].roadLightsOn = on;
+    renderLegsList();
+  } else {
+    state.trip.roadLightsOn = on;
+    if ($('chk-s1-lights')) $('chk-s1-lights').checked = on;
+    $('wrap-s1-light-opts')?.classList.toggle('hidden', !on);
+    if (state.legSegments?.[0]) state.legSegments[0].roadLightsOn = on;
+  }
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('qt-stops')?.addEventListener('change', (e) => {
+  state.stopsVisible = e.target.checked;
+  if ($('inp-stops-visible')) $('inp-stops-visible').checked = state.stopsVisible;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+
 
 
 // ==============================================================================
@@ -5762,7 +6099,7 @@ $('btn-add-leg')?.addEventListener('click', () => {
   enterPickMode('leg');
 });
 
-$('chk-clock-on')?.addEventListener('change', (e) => { state.clock.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
+$('chk-clock-on')?.addEventListener('change', (e) => { state.clock.enabled = e.target.checked; syncQuickToggles(); markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-clock-start')?.addEventListener('input', (e) => { state.clock.startTime = e.target.value || '06:30'; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-clock-size')?.addEventListener('input', (e) => {
   const sc = Math.max(0.5, Math.min(1.8, parseFloat(e.target.value) || 1.0));
@@ -5844,6 +6181,7 @@ function refreshAllStageTimeInputs() {
 
 function renderLegsList() {
   syncStage1Accordion();
+  syncQuickToggles();
   const el = $('legs-list');
   if (!el) return;
   el.innerHTML = '';
@@ -6201,6 +6539,7 @@ function renderLegsList() {
           lg.roadLightsOn = Boolean(e.target.checked);
           wrap.querySelector('[data-role="light-opts"]')?.classList.toggle('hidden', !lg.roadLightsOn);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightsOn = lg.roadLightsOn;
+          syncQuickToggles();
         } else if (k === 'roadLightStyle') {
           lg.roadLightStyle = e.target.value || 'wedding_colorful';
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightStyle = lg.roadLightStyle;
@@ -6391,11 +6730,13 @@ $('inp-neon-color')?.addEventListener('input', (e) => {
 
 $('chk-chip-cost')?.addEventListener('change', (e) => {
   state.costChip.enabled = e.target.checked;
+  syncQuickToggles();
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
 $('chk-chip-km')?.addEventListener('change', (e) => {
   state.kmChip.enabled = e.target.checked;
+  syncQuickToggles();
   markDirty();
   renderFrame(curSec, true, 0.033);
 });

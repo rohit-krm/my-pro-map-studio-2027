@@ -680,6 +680,16 @@
 
       <!-- CENTER STAGE: 9:16 PREVIEW + INTERACTIVE MAP PICKER + BOTTOM KEYFRAME TIMELINE -->
       <main class="stage-right">
+        <div id="quick-toggles-bar" class="quick-toggles-bar" aria-label="Quick Preview Toggles">
+          <label class="qt-pill"><input id="qt-hud" type="checkbox" checked /><span>Header</span></label>
+          <label class="qt-pill"><input id="qt-clock" type="checkbox" checked /><span>Clock</span></label>
+          <label class="qt-pill"><input id="qt-cost" type="checkbox" checked /><span>Cost ₹</span></label>
+          <label class="qt-pill"><input id="qt-km" type="checkbox" /><span>KM</span></label>
+          <label class="qt-pill"><input id="qt-hook-title" type="checkbox" checked /><span>Hook Title</span></label>
+          <label class="qt-pill"><input id="qt-outro-summary" type="checkbox" checked /><span>Outro Summary</span></label>
+          <label id="qt-lights-pill" class="qt-pill"><input id="qt-lights" type="checkbox" /><span>Lights</span></label>
+          <label class="qt-pill"><input id="qt-stops" type="checkbox" checked /><span>Stops</span></label>
+        </div>
         <div class="preview-viewport">
           <div id="preview-frame" class="preview-frame">
             <div id="map"></div>
@@ -866,6 +876,46 @@
             </select>
           </label>
         </div>
+
+        <!-- SPRINT 4: SMART EXPORT MODE (FULL VIDEO vs CUSTOM CLIP) -->
+        <div class="exp-mode-seg" role="tablist" aria-label="Export Mode">
+          <button id="exp-tab-full" type="button" class="exp-seg-btn active" data-expmode="full">🎬 Full Video</button>
+          <button id="exp-tab-clip" type="button" class="exp-seg-btn" data-expmode="clip">✂️ Custom Clip</button>
+        </div>
+
+        <!-- PANEL A: FULL VIDEO SECTION CHECKBOXES (Per-Export Non-Destructive Override) -->
+        <div id="exp-panel-full" class="exp-subpanel">
+          <div class="exp-sub-lbl">Include Sections</div>
+          <div class="exp-sec-pills">
+            <label id="exp-lbl-intro" class="exp-sec-pill"><input id="exp-inc-intro" type="checkbox" checked /><span>Intro / Hook</span></label>
+            <label id="exp-lbl-core" class="exp-sec-pill"><input id="exp-inc-core" type="checkbox" checked /><span>Core</span></label>
+            <label id="exp-lbl-outro" class="exp-sec-pill"><input id="exp-inc-outro" type="checkbox" checked /><span>Outro</span></label>
+          </div>
+        </div>
+
+        <!-- PANEL B: CUSTOM CLIP DUAL-HANDLE RANGE SLIDER -->
+        <div id="exp-panel-clip" class="exp-subpanel hidden">
+          <div class="exp-clip-readout">
+            <span>Start: <strong id="exp-val-start">0.0s</strong></span>
+            <span class="exp-clip-dur-pill">Clip: <strong id="exp-val-dur">10.0s</strong></span>
+            <span>End: <strong id="exp-val-end">10.0s</strong></span>
+          </div>
+          <div class="exp-dual-wrap">
+            <div class="exp-dual-track">
+              <div id="exp-dual-fill" class="exp-dual-fill" style="left:0%;width:100%;"></div>
+            </div>
+            <input id="exp-clip-start" class="exp-dual-input" type="range" min="0" max="30" step="0.1" value="0" aria-label="Clip Start Seconds" />
+            <input id="exp-clip-end" class="exp-dual-input" type="range" min="0" max="30" step="0.1" value="10" aria-label="Clip End Seconds" />
+          </div>
+          <div class="exp-clip-shortcuts">
+            <button id="btn-exp-here5" type="button" class="btn-xs">📍 ±5s Here</button>
+            <button id="btn-exp-setstart" type="button" class="btn-xs">[ Start = Now</button>
+            <button id="btn-exp-setend" type="button" class="btn-xs">End = Now ]</button>
+          </div>
+        </div>
+
+        <div id="exp-range-summary" class="exp-range-summary">Full Video • --s</div>
+
         <div id="exp-progress-wrap" class="exp-progress-wrap hidden">
           <div class="row-between" style="margin-bottom:5px;">
             <span id="exp-status-text" style="font-size:11.5px;color:#94a3b8;">Preparing frames...</span>
