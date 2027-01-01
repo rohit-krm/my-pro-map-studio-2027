@@ -1,6 +1,7 @@
 import { JAUNPUR_CONFIG, CHANNEL_PRESETS } from './config.js';
 import { INDIA_CITIES } from './indiaCities.js';
 import { initAiChat } from './aiChat.js';
+import { openPathEditor } from './pathEditor.js';
 import { vaultSet, vaultGet, vaultDel } from './vault.js';
 import { createGlbEngine } from './glbEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
@@ -129,6 +130,7 @@ const state = {
     convoyGap: 1.4,
     turnCurvePct: 25,
     roadSmoothPct: 0,
+    customCoords: null,
     showLabels: false,
     labelFilter: 'popular_cities',
     labelStyle: 'upright',
@@ -1752,6 +1754,9 @@ function syncInputs() {
   $('wrap-s1-convoy')?.classList.toggle('hidden', !s1IsRoadOrBike);
   $('wrap-s1-convoygap')?.classList.toggle('hidden', !s1IsRoadOrBike);
   $('wrap-s1-roadshape')?.classList.toggle('hidden', !s1IsRoadOrBike);
+  const s1CanConnect = hasValidEnd() && (state.routeMode === 'road' || state.routeMode === 'bike' || state.routeMode === 'walk');
+  $('wrap-s1-connect-path')?.classList.toggle('hidden', !s1CanConnect);
+  $('badge-s1-custom-path')?.classList.toggle('hidden', !(Array.isArray(state.trip.customCoords) && state.trip.customCoords.length >= 2));
   if (showPatNow && $('sel-s1-pattern')) {
     state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), state.routeMode, getDefaultRoadPatternSlug(state.routeMode));
   }
@@ -2446,7 +2451,10 @@ async function rebuildRoute() {
   let costCursor = 0;
 
   // Leg 1: Start -> End
-  const leg1Raw = await fetchRouteCoords(state.start, state.end, state.routeMode);
+  const s1HasCustom = (state.routeMode === 'road' || state.routeMode === 'bike' || state.routeMode === 'walk') && Array.isArray(state.trip.customCoords) && state.trip.customCoords.length >= 2;
+  const leg1Raw = s1HasCustom
+    ? state.trip.customCoords.map((c) => [Number(c[0]), Number(c[1])])
+    : await fetchRouteCoords(state.start, state.end, state.routeMode);
   const s1TurnCurve = Math.max(0, Math.min(100, Number.isFinite(Number(state.trip.turnCurvePct)) ? Number(state.trip.turnCurvePct) : 25));
   const s1RoadSmooth = Math.max(0, Math.min(100, Number.isFinite(Number(state.trip.roadSmoothPct)) ? Number(state.trip.roadSmoothPct) : 0));
   const leg1Coords = (state.routeMode === 'road' || state.routeMode === 'bike')
@@ -2471,7 +2479,10 @@ async function rebuildRoute() {
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lgMode = lg.mode || 'road';
-    const lcRaw = await fetchRouteCoords(prevPt, lg, lgMode);
+    const lgHasCustom = (lgMode === 'road' || lgMode === 'bike' || lgMode === 'walk') && Array.isArray(lg.customCoords) && lg.customCoords.length >= 2;
+    const lcRaw = lgHasCustom
+      ? lg.customCoords.map((c) => [Number(c[0]), Number(c[1])])
+      : await fetchRouteCoords(prevPt, lg, lgMode);
     const lgTurnCurve = Math.max(0, Math.min(100, Number.isFinite(Number(lg.turnCurvePct)) ? Number(lg.turnCurvePct) : 25));
     const lgRoadSmooth = Math.max(0, Math.min(100, Number.isFinite(Number(lg.roadSmoothPct)) ? Number(lg.roadSmoothPct) : 0));
     const lc = (lgMode === 'road' || lgMode === 'bike')
@@ -2752,16 +2763,21 @@ $('btn-pick-lock').addEventListener('click', () => {
   exitPickMode();
   if (target === 'start') {
     state.start.lat = lat; state.start.lng = lng;
+    state.trip.customCoords = null;
     syncInputs(); rebuildRoute();
     toast('✓ Start Pin Locked!');
   } else if (target === 'end') {
     state.end.lat = lat; state.end.lng = lng;
+    state.trip.customCoords = null;
+    if (state.legs[0]) state.legs[0].customCoords = null;
     syncInputs(); rebuildRoute();
     toast('✓ End Pin Locked!');
   } else if (target === 'leg') {
     if (pickLegIndex >= 0 && state.legs[pickLegIndex]) {
       state.legs[pickLegIndex].lat = lat;
       state.legs[pickLegIndex].lng = lng;
+      state.legs[pickLegIndex].customCoords = null;
+      if (state.legs[pickLegIndex + 1]) state.legs[pickLegIndex + 1].customCoords = null;
       pickLegIndex = -1;
     } else {
       state.legs.push({ id: `leg_${Date.now()}`, name: `Stage ${state.legs.length + 2} End`, lat, lng, mode: 'road', cost: 100, haltMins: 0, durSec: 12, pinSize: 1.2 });
@@ -2837,6 +2853,7 @@ function wireSmartSearches() {
     getMode: () => state.routeMode,
     onSelect: (item) => {
       state.start.name = item.name; state.start.lat = item.lat; state.start.lng = item.lng;
+      state.trip.customCoords = null;
       syncInputs(); rebuildRoute();
     }
   });
@@ -2847,6 +2864,8 @@ function wireSmartSearches() {
     getMode: () => state.routeMode,
     onSelect: (item) => {
       state.end.name = item.name; state.end.lat = item.lat; state.end.lng = item.lng;
+      state.trip.customCoords = null;
+      if (state.legs[0]) state.legs[0].customCoords = null;
       syncInputs(); rebuildRoute();
     }
   });
@@ -2872,11 +2891,11 @@ $('inp-start-label').addEventListener('input', (e) => { state.start.name = e.tar
 $('inp-end-label').addEventListener('input', (e) => { state.end.name = e.target.value; syncAutoHudTitle(); syncStage1Accordion(); renderLegsList(); renderFrame(curSec, true, 0.033); });
 $('inp-start-coords').addEventListener('change', (e) => {
   const p = parseGoogleCoords(e.target.value);
-  if (p) { state.start.lat = p.lat; state.start.lng = p.lng; rebuildRoute(); } else toast('Format: 25.74944, 82.68494');
+  if (p) { state.start.lat = p.lat; state.start.lng = p.lng; state.trip.customCoords = null; syncInputs(); rebuildRoute(); } else toast('Format: 25.74944, 82.68494');
 });
 $('inp-end-coords').addEventListener('change', (e) => {
   const p = parseGoogleCoords(e.target.value);
-  if (p) { state.end.lat = p.lat; state.end.lng = p.lng; rebuildRoute(); } else toast('Format: 25.66260, 82.19550');
+  if (p) { state.end.lat = p.lat; state.end.lng = p.lng; state.trip.customCoords = null; if (state.legs[0]) state.legs[0].customCoords = null; syncInputs(); rebuildRoute(); } else toast('Format: 25.66260, 82.19550');
 });
 $('inp-start-pin-size').addEventListener('input', (e) => { state.start.pinSize = Number(e.target.value); $('val-start-pin-size').textContent = `${state.start.pinSize.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
 $('inp-end-pin-size').addEventListener('input', (e) => { state.end.pinSize = Number(e.target.value); $('val-end-pin-size').textContent = `${state.end.pinSize.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
@@ -4801,6 +4820,8 @@ $('sel-s1-mode')?.addEventListener('change', (e) => {
   $('wrap-s1-convoy')?.classList.toggle('hidden', !isRoadOrBikeMode);
   $('wrap-s1-convoygap')?.classList.toggle('hidden', !isRoadOrBikeMode);
   $('wrap-s1-roadshape')?.classList.toggle('hidden', !isRoadOrBikeMode);
+  const canConnectMode = hasValidEnd() && (state.routeMode === 'road' || state.routeMode === 'bike' || state.routeMode === 'walk');
+  $('wrap-s1-connect-path')?.classList.toggle('hidden', !canConnectMode);
   if (showPatMode && $('sel-s1-pattern')) {
     const pMode = state.routeMode === 'bike' ? 'road' : state.routeMode;
     state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), pMode, getDefaultRoadPatternSlug(pMode));
@@ -5014,6 +5035,27 @@ $('chk-outro-cost')?.addEventListener('change', (e) => { state.outro.showCost = 
 $('inp-outro-custom')?.addEventListener('input', (e) => { state.outro.customSummary = e.target.value; markDirty(); jumpToOutroPreview(); });
 $('inp-train-coaches')?.addEventListener('input', (e) => { state.trainCoaches = Number(e.target.value) || 5; $('val-train-coaches').textContent = String(state.trainCoaches); renderFrame(curSec, true, 0.033); });
 
+$('btn-s1-connect-path')?.addEventListener('click', () => {
+  if (!hasValidEnd()) { toast('⚠️ Pehle End Location set karein'); return; }
+  const initC = (Array.isArray(state.trip.customCoords) && state.trip.customCoords.length >= 2)
+    ? state.trip.customCoords
+    : (state.legSegments?.[0]?.rawCoords || state.legSegments?.[0]?.coords || null);
+  openPathEditor({
+    start: state.start,
+    end: state.end,
+    mode: state.routeMode || 'road',
+    initialCoords: initC,
+    toast,
+    onSave: async (coords, isCustom) => {
+      state.trip.customCoords = isCustom && Array.isArray(coords) && coords.length >= 2 ? coords : null;
+      syncInputs();
+      markDirty();
+      await rebuildRoute();
+      autoSaveCurrentJourney();
+      toast(isCustom ? '✓ Stage 1 Custom Path saved!' : '✓ Stage 1 Auto Route restored!');
+    }
+  });
+});
 $('btn-pick-start').addEventListener('click', () => enterPickMode('start'));
 $('btn-pick-end').addEventListener('click', () => enterPickMode('end'));
 $('btn-add-stop').addEventListener('click', () => enterPickMode('stop'));
@@ -5626,6 +5668,7 @@ function renderLegsList() {
           <input type="text" data-act="legcoords" value="${Number(lg.lat).toFixed(5)}, ${Number(lg.lng).toFixed(5)}" placeholder="End Lat, Lng (e.g. 25.70, 82.50)" style="font-size:11px;" />
           <label class="btn-upload-inline" style="margin-top:6px;font-size:11px;">🖼️ End Pin Photo <input type="file" accept="image/*,video/*" class="hidden" data-act="legmedia" /></label>
           <label class="slider-lbl" style="margin-top:5px;">Pin Size <strong>${(lg.pinSize || 1.2).toFixed(1)}x</strong><input type="range" data-k="pinSize" min="0.6" max="2.2" step="0.1" value="${lg.pinSize || 1.2}" /></label>
+          ${((modeNow === 'road' || modeNow === 'bike' || modeNow === 'walk') && Number.isFinite(Number(lg.lat)) && Number.isFinite(Number(lg.lng))) ? `<div style="margin-top:6px;"><button type="button" class="btn-connect-path" data-act="connect-path">✏️ Connect Path ${(Array.isArray(lg.customCoords) && lg.customCoords.length >= 2) ? '<span class="custom-path-badge">Custom</span>' : ''}</button></div>` : ''}
         </div>
 
         <!-- TAB 2: LOOK (MERGED VEHICLE + ROAD + LIGHTS + SHOT/TILT/CAMERA/SOUND) -->
@@ -5804,8 +5847,34 @@ function renderLegsList() {
       const parsed = parseGoogleCoords(e.target.value);
       if (parsed) {
         lg.lat = parsed.lat; lg.lng = parsed.lng;
-        markDirty(); rebuildRoute(); toast(`✓ Stage ${stageNum} coords updated!`);
+        lg.customCoords = null;
+        if (state.legs[idx + 1]) state.legs[idx + 1].customCoords = null;
+        markDirty(); renderLegsList(); rebuildRoute(); toast(`✓ Stage ${stageNum} coords updated!`);
       }
+    });
+    wrap.querySelector('[data-act="connect-path"]')?.addEventListener('click', () => {
+      const prevStartPt = idx === 0
+        ? { name: state.end.name || 'Stage End', lat: state.end.lat, lng: state.end.lng }
+        : { name: state.legs[idx - 1]?.name || `Stage ${idx + 1}`, lat: state.legs[idx - 1]?.lat, lng: state.legs[idx - 1]?.lng };
+      const segNow = state.legSegments?.[idx + 1];
+      const initC = (Array.isArray(lg.customCoords) && lg.customCoords.length >= 2)
+        ? lg.customCoords
+        : (segNow?.rawCoords || segNow?.coords || null);
+      openPathEditor({
+        start: prevStartPt,
+        end: { name: lg.name || `Stage ${stageNum} End`, lat: lg.lat, lng: lg.lng },
+        mode: lg.mode || 'road',
+        initialCoords: initC,
+        toast,
+        onSave: async (coords, isCustom) => {
+          lg.customCoords = isCustom && Array.isArray(coords) && coords.length >= 2 ? coords : null;
+          renderLegsList();
+          markDirty();
+          await rebuildRoute();
+          autoSaveCurrentJourney();
+          toast(isCustom ? `✓ Stage ${stageNum} Custom Path saved!` : `✓ Stage ${stageNum} Auto Route restored!`);
+        }
+      });
     });
     wrap.querySelector('[data-act="del"]').addEventListener('click', () => {
       const ok = window.confirm(`Delete Stage ${stageNum} (${lg.name || 'Next Stop'})?`);
@@ -6207,13 +6276,20 @@ syncStopStageSelector = function(segs) {
 // ==============================================================================
 let autoSaveTimer = null;
 
+function roundCustomCoords(arr) {
+  if (!Array.isArray(arr) || arr.length < 2) return null;
+  return arr
+    .filter((c) => Array.isArray(c) && c.length >= 2 && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1])))
+    .map((c) => [Number(Number(c[0]).toFixed(5)), Number(Number(c[1]).toFixed(5))]);
+}
+
 function serializeJourneyPayload() {
   return {
     routeMode: state.routeMode,
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, convoyCount: l.convoyCount, convoyGap: Number(l.convoyGap) || 1.4, turnCurvePct: Number.isFinite(Number(l.turnCurvePct)) ? Number(l.turnCurvePct) : 25, roadSmoothPct: Number.isFinite(Number(l.roadSmoothPct)) ? Number(l.roadSmoothPct) : 0, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, convoyCount: l.convoyCount, convoyGap: Number(l.convoyGap) || 1.4, turnCurvePct: Number.isFinite(Number(l.turnCurvePct)) ? Number(l.turnCurvePct) : 25, roadSmoothPct: Number.isFinite(Number(l.roadSmoothPct)) ? Number(l.roadSmoothPct) : 0, customCoords: roundCustomCoords(l.customCoords), cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -6223,7 +6299,7 @@ function serializeJourneyPayload() {
     clock: state.clock,
     costChip: state.costChip,
     kmChip: state.kmChip,
-    trip: state.trip,
+    trip: { ...state.trip, customCoords: roundCustomCoords(state.trip.customCoords) },
     camera: state.camera,
     keyframes: state.keyframes || [],
     mapStyle: state.mapStyle,
@@ -6240,7 +6316,7 @@ function hydrateJourneyPayload(p, id, name) {
   if (p.trainCoaches) state.trainCoaches = p.trainCoaches;
   if (p.start) Object.assign(state.start, p.start);
   if (p.end) Object.assign(state.end, p.end);
-  state.legs = Array.isArray(p.legs) ? p.legs : [];
+  state.legs = Array.isArray(p.legs) ? p.legs.map((l) => ({ ...l, customCoords: roundCustomCoords(l.customCoords) })) : [];
   state.stops = Array.isArray(p.stops) ? p.stops : [];
   state.shops = Array.isArray(p.shops) ? p.shops : [];
   state.overlays = Array.isArray(p.overlays) ? p.overlays : [];
@@ -6250,7 +6326,10 @@ function hydrateJourneyPayload(p, id, name) {
   if (p.clock) Object.assign(state.clock, p.clock);
   if (p.costChip) Object.assign(state.costChip, p.costChip);
   if (p.kmChip) Object.assign(state.kmChip, p.kmChip);
-  if (p.trip) Object.assign(state.trip, p.trip);
+  if (p.trip) {
+    Object.assign(state.trip, p.trip);
+    state.trip.customCoords = roundCustomCoords(p.trip.customCoords);
+  }
   if (p.camera) Object.assign(state.camera, p.camera);
   if (state.outro.enabled === undefined) state.outro.enabled = true;
   state.keyframes = Array.isArray(p.keyframes) ? p.keyframes : [];
@@ -6738,6 +6817,7 @@ $('btn-new-journey')?.addEventListener('click', async () => {
   state.journeyName = title.trim();
   state.start = { ...preset.defaultStart, mediaEl: null, pinSize: 1.0, photoZoom: 1.0 };
   state.end = { name: '', lat: null, lng: null, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 };
+  state.trip.customCoords = null;
   state.brand.accent = preset.accent;
   state.hook.title = preset.defaultHook;
   state.outro.cta = preset.defaultEndingCta;
@@ -6888,6 +6968,7 @@ async function applyAiPlan(plan, operation = 'replace') {
     };
     state.trip.variant = getDefaultVariant(s0Mode);
     state.trip.modelAssetSlug = '';
+    state.trip.customCoords = null;
     state.trip.cost = Math.max(0, Number(s0.cost) || 0);
     state.trip.timeLabel = formatMinutesHuman(s0RealMins);
     state.trip.durationSec = Math.max(5, Math.min(300, Math.round(Number(s0.durSec) || 18)));
