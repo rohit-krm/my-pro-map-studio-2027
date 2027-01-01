@@ -1,5 +1,6 @@
 import { JAUNPUR_CONFIG, CHANNEL_PRESETS } from './config.js';
 import { INDIA_CITIES } from './indiaCities.js';
+import { initAiChat } from './aiChat.js';
 import { vaultSet, vaultGet, vaultDel } from './vault.js';
 import { createGlbEngine } from './glbEngine.js';
 import { attachSmartSearch } from './smartSearch.js';
@@ -110,6 +111,7 @@ const state = {
     timeLabel: '1h 15m',
     stageZoom: 14.2,
     stageTilt: 48,
+    carOffsetPct: 62,
     roadWidth: 1.0,
     soundMode: 'auto',
     vehSize: 1.2,
@@ -121,6 +123,7 @@ const state = {
     roadLightsOn: false,
     roadLightStyle: 'wedding_colorful',
     roadLightGap: 64,
+    roadLightScale: 1.15,
     convoyCount: 1,
     showLabels: false,
     labelFilter: 'popular_cities',
@@ -158,7 +161,8 @@ const state = {
     accent: '#38bdf8'
   },
   brandLogoImg: null,
-  mapStyle: 'esri_hd', // Old App's ultra-crisp Esri World Imagery!
+  mapStyle: 'clean_sat', // Google HD Satellite (lyrs=s, maxzoom 20) default!
+  map3d: { skyOn: true, buildingsOn: true },
   pickShowLabels: false,
   builtinAcEnabled: true,
   acBadgeEnabled: false,
@@ -600,6 +604,8 @@ function applyUserPermissions(user) {
   $('btn-drawer-admin-users')?.classList.toggle('hidden', !isAdmin);
   $('btn-drawer-assets')?.classList.toggle('hidden', !isAdmin);
   $('btn-objects-upload')?.classList.toggle('hidden', !isAdmin);
+  $('btn-ai-prompt-gear')?.classList.toggle('hidden', !isAdmin);
+  $('btn-drawer-ai-prompt')?.classList.toggle('hidden', !isAdmin);
 }
 
 // ==============================================================================
@@ -1699,6 +1705,11 @@ function syncInputs() {
     $('inp-s1-tilt').value = t1;
     if ($('val-s1-tilt')) $('val-s1-tilt').textContent = `${Math.round(t1)}°`;
   }
+  if ($('inp-s1-carpos')) {
+    const cp1 = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62);
+    $('inp-s1-carpos').value = cp1;
+    if ($('val-s1-carpos')) $('val-s1-carpos').textContent = `${Math.round(cp1)}%`;
+  }
   if ($('inp-s1-roadw')) {
     const rw1 = Number(state.trip.roadWidth) || 1.0;
     $('inp-s1-roadw').value = rw1;
@@ -1743,6 +1754,11 @@ function syncInputs() {
   $('wrap-s1-light-opts')?.classList.toggle('hidden', !state.trip.roadLightsOn);
   if ($('sel-s1-lightstyle')) $('sel-s1-lightstyle').value = state.trip.roadLightStyle || 'wedding_colorful';
   if ($('sel-s1-lightgap')) $('sel-s1-lightgap').value = String(state.trip.roadLightGap || 64);
+  if ($('inp-s1-lightscale')) {
+    const lsc1 = Number(state.trip.roadLightScale) || 1.15;
+    $('inp-s1-lightscale').value = lsc1;
+    if ($('val-s1-lightscale')) $('val-s1-lightscale').textContent = `${lsc1.toFixed(2).replace(/\.00$/, '.0')}x`;
+  }
   if ($('inp-s1-convoy')) {
     const cc1 = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1));
     $('inp-s1-convoy').value = cc1;
@@ -1756,17 +1772,17 @@ function syncInputs() {
   $('inp-cta').value = state.trip.cta;
   $('inp-stops-visible').checked = state.stopsVisible;
 
-  $('inp-veh-size').value = state.vehicle.size;
-  $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`;
-  $('inp-veh-anim').value = state.vehicle.animSpeed;
-  $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`;
-  $('inp-cam-mode').value = state.camera.mode;
-  $('inp-drive-zoom').value = state.camera.driveZoom;
-  $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1);
-  $('inp-drive-tilt').value = state.camera.driveTilt;
-  $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`;
-  $('inp-car-offset').value = state.camera.carOffsetPct;
-  $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`;
+  if ($('inp-veh-size')) $('inp-veh-size').value = state.vehicle.size;
+  if ($('val-veh-size')) $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`;
+  if ($('inp-veh-anim')) $('inp-veh-anim').value = state.vehicle.animSpeed;
+  if ($('val-veh-anim')) $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`;
+  if ($('inp-cam-mode')) $('inp-cam-mode').value = state.camera.mode;
+  if ($('inp-drive-zoom')) $('inp-drive-zoom').value = state.camera.driveZoom;
+  if ($('val-drive-zoom')) $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1);
+  if ($('inp-drive-tilt')) $('inp-drive-tilt').value = state.camera.driveTilt;
+  if ($('val-drive-tilt')) $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`;
+  if ($('inp-car-offset')) $('inp-car-offset').value = state.camera.carOffsetPct;
+  if ($('val-car-offset')) $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`;
   $('inp-physics-on').checked = state.camera.physicsOn;
   $('inp-dyn-zoom').checked = state.camera.dynamicZoom;
   $('inp-sound-on').checked = state.camera.soundOn;
@@ -1812,6 +1828,8 @@ function syncInputs() {
   renderOverlaysList();
 
   $('inp-map-style').value = state.mapStyle;
+  if ($('chk-3d-sky')) $('chk-3d-sky').checked = state.map3d?.skyOn !== false;
+  if ($('chk-3d-buildings')) $('chk-3d-buildings').checked = state.map3d?.buildingsOn !== false;
 
 }
 
@@ -1819,7 +1837,7 @@ function syncInputs() {
 // 3. CRISP ESRI HD / GOOGLE HYBRID MAP + FULL WEBGL ROAD & RAILWAY LAYERS
 // ==============================================================================
 function buildMapStyleSpec(styleKey) {
-  const tileUrl = MAP_TILES[styleKey] || MAP_TILES.esri_hd;
+  const tileUrl = MAP_TILES[styleKey] || MAP_TILES.clean_sat;
   return {
     version: 8,
     sources: {
@@ -2011,6 +2029,30 @@ function ensureTrackLayers() {
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
   if (!map.getSource('ms-flight-trail')) map.addSource('ms-flight-trail', { type: 'geojson', data: empty });
 
+  // KEYLESS 3D BUILDINGS (OpenFreeMap fill-extrusion, safely try/caught, inserted BELOW ms-road-casing!)
+  try {
+    if (!map.getSource('ms-osm-3d')) {
+      map.addSource('ms-osm-3d', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
+    }
+    if (!map.getLayer('ms-3d-buildings')) {
+      const beforeRoad = map.getLayer('ms-road-casing') ? 'ms-road-casing' : undefined;
+      map.addLayer({
+        id: 'ms-3d-buildings',
+        type: 'fill-extrusion',
+        source: 'ms-osm-3d',
+        'source-layer': 'building',
+        minzoom: 13.5,
+        layout: { visibility: state.map3d?.buildingsOn === false ? 'none' : 'visible' },
+        paint: {
+          'fill-extrusion-color': '#cbd5e1',
+          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': 0.62
+        }
+      }, beforeRoad);
+    }
+  } catch {}
+
   // CRISP REALISTIC BLACK-AND-WHITE HIGHWAY LAYERS
   if (!map.getLayer('ms-road-casing')) {
     map.addLayer({ id: 'ms-road-casing', type: 'line', source: 'ms-road-full', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f8fafc', 'line-width': 14, 'line-opacity': 0.95 } });
@@ -2024,43 +2066,54 @@ function ensureTrackLayers() {
   if (!map.getLayer('ms-road-done-line')) {
     map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 4.5, 'line-opacity': 0.78 } });
   }
-  // SHARP OUTSIDE-ROAD 2x HiDPI GPU LIGHT SPRITES (56x42 logical = 112x84 physical; center 24px 100% transparent!)
+  // RAZOR-SHARP CAMERA-FACING 2x HiDPI WEDDING LIGHT SPRITES (128x96 physical = 64x48 logical; center y=11..37 100% clear!)
   const makeLightSprite = (pairs) => {
     const cvS = document.createElement('canvas');
-    cvS.width = 112;
-    cvS.height = 84;
+    cvS.width = 128;
+    cvS.height = 96;
     const c = cvS.getContext('2d');
-    c.scale(2, 2); // 2x HiDPI: logical 56x42
-    c.clearRect(0, 0, 56, 42);
-    const drawPinBulb = (x, y, hex) => {
-      const g = c.createRadialGradient(x, y, 0.5, x, y, 5.5);
+    c.scale(2, 2); // 2x HiDPI: logical 64x48
+    c.clearRect(0, 0, 64, 48);
+    const drawCrispBulb = (x, y, hex) => {
+      // 1. Crisp tiny bright halo (r=5.8, alpha 0.55)
+      c.save();
+      c.globalAlpha = 0.55;
+      const g = c.createRadialGradient(x, y, 0.6, x, y, 5.8);
       g.addColorStop(0, hex);
-      g.addColorStop(0.45, hex + '88');
+      g.addColorStop(0.55, hex + '88');
       g.addColorStop(1, hex + '00');
       c.fillStyle = g;
-      c.beginPath(); c.arc(x, y, 5.5, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(x, y, 5.8, 0, Math.PI * 2); c.fill();
+      c.restore();
+
+      // 2. Subtle dark contrast rim so bulbs pop in bright daylight AND night!
+      c.fillStyle = 'rgba(2, 6, 23, 0.65)';
+      c.beginPath(); c.arc(x, y, 3.65, 0, Math.PI * 2); c.fill();
+
+      // 3. 100% saturated vivid color body (r=3.2)
       c.fillStyle = hex;
-      c.beginPath(); c.arc(x, y, 2.6, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(x, y, 3.2, 0, Math.PI * 2); c.fill();
+
+      // 4. Pure #ffffff specular hot-core (r=1.6)
       c.fillStyle = '#ffffff';
-      c.beginPath(); c.arc(x, y, 1.5, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(x, y, 1.6, 0, Math.PI * 2); c.fill();
     };
-    // 2 alternating pairs at x=14 and x=42 strictly on top edge (y=4) & bottom edge (y=38); y=9..33 stays 100% clear!
-    drawPinBulb(14, 4, pairs[0][0]);
-    drawPinBulb(14, 38, pairs[0][1]);
-    drawPinBulb(42, 4, pairs[1][0]);
-    drawPinBulb(42, 38, pairs[1][1]);
-    return c.getImageData(0, 0, 112, 84);
+    // 2 alternating pairs at x=16 & x=48 strictly on top edge (y=5.5) & bottom edge (y=42.5); center y=11..37 100% transparent!
+    drawCrispBulb(16, 5.5, pairs[0][0]);
+    drawCrispBulb(16, 42.5, pairs[0][1]);
+    drawCrispBulb(48, 5.5, pairs[1][0]);
+    drawCrispBulb(48, 42.5, pairs[1][1]);
+    return c.getImageData(0, 0, 128, 96);
   };
   const spriteDefs = {
-    'ms-light-wedding_colorful': [['#ff2e63', '#00f0ff'], ['#facc15', '#22c55e']],
-    'ms-light-golden_lamps': [['#fbbf24', '#f59e0b'], ['#fde047', '#fbbf24']],
+    'ms-light-wedding_colorful': [['#ff1e56', '#00f0ff'], ['#facc15', '#22c55e']],
+    'ms-light-golden_lamps': [['#fbbf24', '#f59e0b'], ['#fde047', '#f59e0b']],
     'ms-light-royal_festive': [['#facc15', '#ef4444'], ['#ef4444', '#facc15']]
   };
   Object.entries(spriteDefs).forEach(([imgId, pairs]) => {
     try {
-      if (!map.hasImage(imgId)) {
-        map.addImage(imgId, makeLightSprite(pairs), { pixelRatio: 2 });
-      }
+      if (map.hasImage(imgId)) map.removeImage(imgId);
+      map.addImage(imgId, makeLightSprite(pairs), { pixelRatio: 2 });
     } catch {}
   });
   if (!map.getLayer('ms-lights-symbols')) {
@@ -2073,10 +2126,10 @@ function ensureTrackLayers() {
         'symbol-spacing': 64,
         'icon-image': 'ms-light-wedding_colorful',
         'icon-rotation-alignment': 'map',
-        'icon-pitch-alignment': 'map',
+        'icon-pitch-alignment': 'viewport',
         'icon-allow-overlap': true,
         'icon-ignore-placement': true,
-        'icon-size': 1.0,
+        'icon-size': 1.15,
         visibility: 'none'
       }
     });
@@ -2087,7 +2140,16 @@ function ensureTrackLayers() {
       type: 'line',
       source: 'ms-road-full',
       layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#facc15', 'line-width': 2.2, 'line-offset': -9.5, 'line-blur': 1.2, 'line-opacity': 0.92 }
+      paint: { 'line-color': '#facc15', 'line-width': 3.2, 'line-offset': -9.5, 'line-blur': 1.0, 'line-opacity': 0.95 }
+    });
+  }
+  if (!map.getLayer('ms-lights-rail-l-core')) {
+    map.addLayer({
+      id: 'ms-lights-rail-l-core',
+      type: 'line',
+      source: 'ms-road-full',
+      layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-width': 1.1, 'line-offset': -9.5, 'line-opacity': 0.96 }
     });
   }
   if (!map.getLayer('ms-lights-rail-r')) {
@@ -2096,7 +2158,16 @@ function ensureTrackLayers() {
       type: 'line',
       source: 'ms-road-full',
       layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#00f0ff', 'line-width': 2.2, 'line-offset': 9.5, 'line-blur': 1.2, 'line-opacity': 0.92 }
+      paint: { 'line-color': '#00f0ff', 'line-width': 3.2, 'line-offset': 9.5, 'line-blur': 1.0, 'line-opacity': 0.95 }
+    });
+  }
+  if (!map.getLayer('ms-lights-rail-r-core')) {
+    map.addLayer({
+      id: 'ms-lights-rail-r-core',
+      type: 'line',
+      source: 'ms-road-full',
+      layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-width': 1.1, 'line-offset': 9.5, 'line-opacity': 0.96 }
     });
   }
 
@@ -2176,29 +2247,31 @@ function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], 
   const lStyle = lightsCfg?.style || 'wedding_colorful';
   const lGap = Math.max(32, Math.min(120, Number(lightsCfg?.gap) || 64));
   const lRw = Math.max(0.6, Math.min(1.8, Number(lightsCfg?.roadWidth) || 1.0));
+  const lScale = Math.max(0.7, Math.min(1.6, Number(lightsCfg?.scale) || 1.15));
   const isNeonRails = lightsOn && lStyle === 'neon_rails';
   const isSpriteLights = lightsOn && !isNeonRails;
 
   if (map.getLayer('ms-lights-symbols')) {
     map.setLayoutProperty('ms-lights-symbols', 'visibility', isSpriteLights ? 'visible' : 'none');
   }
-  if (map.getLayer('ms-lights-rail-l')) {
-    map.setLayoutProperty('ms-lights-rail-l', 'visibility', isNeonRails ? 'visible' : 'none');
-  }
-  if (map.getLayer('ms-lights-rail-r')) {
-    map.setLayoutProperty('ms-lights-rail-r', 'visibility', isNeonRails ? 'visible' : 'none');
-  }
+  ['ms-lights-rail-l', 'ms-lights-rail-l-core', 'ms-lights-rail-r', 'ms-lights-rail-r-core'].forEach((rid) => {
+    if (map.getLayer(rid)) map.setLayoutProperty(rid, 'visibility', isNeonRails ? 'visible' : 'none');
+  });
   if (lightsOn) {
-    const sig = `${lStyle}|${lGap}|${lRw.toFixed(2)}`;
+    const sig = `${lStyle}|${lGap}|${lRw.toFixed(2)}|${lScale.toFixed(2)}`;
     if (lastLightsCfgSig !== sig) {
       lastLightsCfgSig = sig;
       if (isNeonRails) {
         const off = 9.5 * lRw;
-        try { map.setPaintProperty('ms-lights-rail-l', 'line-offset', -off); } catch {}
-        try { map.setPaintProperty('ms-lights-rail-r', 'line-offset', off); } catch {}
+        const outerW = Number((2.8 * lScale).toFixed(2));
+        const innerW = Number((1.0 * lScale).toFixed(2));
+        try { map.setPaintProperty('ms-lights-rail-l', 'line-offset', -off); map.setPaintProperty('ms-lights-rail-l', 'line-width', outerW); } catch {}
+        try { map.setPaintProperty('ms-lights-rail-l-core', 'line-offset', -off); map.setPaintProperty('ms-lights-rail-l-core', 'line-width', innerW); } catch {}
+        try { map.setPaintProperty('ms-lights-rail-r', 'line-offset', off); map.setPaintProperty('ms-lights-rail-r', 'line-width', outerW); } catch {}
+        try { map.setPaintProperty('ms-lights-rail-r-core', 'line-offset', off); map.setPaintProperty('ms-lights-rail-r-core', 'line-width', innerW); } catch {}
       } else {
         const imgKey = ['wedding_colorful', 'golden_lamps', 'royal_festive'].includes(lStyle) ? `ms-light-${lStyle}` : 'ms-light-wedding_colorful';
-        const iconSz = Math.max(0.7, Math.min(1.45, 0.88 + (lRw - 1) * 0.45));
+        const iconSz = Math.max(0.65, Math.min(1.85, (0.88 + (lRw - 1) * 0.42) * lScale));
         try { map.setLayoutProperty('ms-lights-symbols', 'icon-image', imgKey); } catch {}
         try { map.setLayoutProperty('ms-lights-symbols', 'symbol-spacing', lGap); } catch {}
         try { map.setLayoutProperty('ms-lights-symbols', 'icon-size', iconSz); } catch {}
@@ -2229,6 +2302,70 @@ function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], 
       try { map.setPaintProperty('ms-flight-mid', 'line-color', flightColor); } catch {}
     }
   }
+}
+
+let lastEnvSig = '';
+function apply3DEnvironment(hour24 = 10) {
+  if (!map) return;
+  const skyOn = state.map3d?.skyOn !== false;
+  const bldgOn = state.map3d?.buildingsOn !== false;
+  const h = ((Number(hour24) || 10) % 24 + 24) % 24;
+  const mood = (h >= 19.2 || h < 5.3) ? 'night' : ((h >= 17.2 || h < 6.8) ? 'dusk' : 'day');
+  const sig = `${skyOn ? 1 : 0}|${bldgOn ? 1 : 0}|${mood}`;
+  if (lastEnvSig === sig) return;
+  lastEnvSig = sig;
+
+  if (map.getLayer('ms-3d-buildings')) {
+    try {
+      map.setLayoutProperty('ms-3d-buildings', 'visibility', bldgOn ? 'visible' : 'none');
+      if (bldgOn) {
+        const bCol = mood === 'night' ? '#1e293b' : (mood === 'dusk' ? '#94a3b8' : '#cbd5e1');
+        map.setPaintProperty('ms-3d-buildings', 'fill-extrusion-color', bCol);
+      }
+    } catch {}
+  }
+
+  try {
+    if (typeof map.setSky === 'function') {
+      if (skyOn) {
+        const skyPalette = mood === 'night'
+          ? { sky: '#04091a', horizon: '#172554', fog: '#0b1530' }
+          : mood === 'dusk'
+            ? { sky: '#1e3a5f', horizon: '#f59e0b', fog: '#7c2d12' }
+            : { sky: '#38bdf8', horizon: '#dbeafe', fog: '#e0f2fe' };
+        map.setSky({
+          'sky-color': skyPalette.sky,
+          'horizon-color': skyPalette.horizon,
+          'fog-color': skyPalette.fog,
+          'sky-horizon-blend': 0.5
+        });
+      } else {
+        map.setSky(undefined);
+      }
+    }
+  } catch {}
+}
+
+function drawHorizonAtmosphereMist(ctx, w, h, tiltDeg = 0, hour24 = 10) {
+  if (state.map3d?.skyOn === false) return;
+  const t = Number(tiltDeg) || 0;
+  if (t < 38) return;
+  const strength = Math.min(1, (t - 38) / 28);
+  const hr = ((Number(hour24) || 10) % 24 + 24) % 24;
+  const isNightH = hr >= 19.2 || hr < 5.3;
+  const isDuskH = !isNightH && (hr >= 17.2 || hr < 6.8);
+  const topCol = isNightH ? 'rgba(6, 13, 36, 0.56)' : isDuskH ? 'rgba(245, 158, 11, 0.34)' : 'rgba(186, 230, 253, 0.38)';
+  const midCol = isNightH ? 'rgba(15, 23, 52, 0.20)' : isDuskH ? 'rgba(251, 146, 60, 0.14)' : 'rgba(224, 242, 254, 0.14)';
+  const bandH = Math.round(h * (0.12 + strength * 0.06));
+  ctx.save();
+  ctx.globalAlpha = 0.55 + strength * 0.45;
+  const g = ctx.createLinearGradient(0, 0, 0, bandH);
+  g.addColorStop(0, topCol);
+  g.addColorStop(0.55, midCol);
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, bandH);
+  ctx.restore();
 }
 
 function setRouteReadyUI(ready) {
@@ -2280,7 +2417,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].roadLightStyle = state.trip.roadLightStyle || 'wedding_colorful'; segs[0].roadLightGap = Number(state.trip.roadLightGap) || 64; segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].carOffsetPct = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62); segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].roadLightStyle = state.trip.roadLightStyle || 'wedding_colorful'; segs[0].roadLightGap = Number(state.trip.roadLightGap) || 64; segs[0].roadLightScale = Number(state.trip.roadLightScale) || 1.15; segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -2306,6 +2443,7 @@ async function rebuildRoute() {
       durSec: Math.max(3, Number(lg.durSec) || 12),
       stageZoom: Number(lg.stageZoom) || 14.2,
       stageTilt: Number.isFinite(Number(lg.stageTilt)) ? Number(lg.stageTilt) : 48,
+      carOffsetPct: Number.isFinite(Number(lg.carOffsetPct)) ? Number(lg.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62),
       roadWidth: Number(lg.roadWidth) || 1.0,
       stageKey: lg.id,
       soundMode: lg.soundMode || 'auto',
@@ -2318,6 +2456,7 @@ async function rebuildRoute() {
       roadLightsOn: Boolean(lg.roadLightsOn),
       roadLightStyle: lg.roadLightStyle || 'wedding_colorful',
       roadLightGap: Number(lg.roadLightGap) || 64,
+      roadLightScale: Number(lg.roadLightScale) || 1.15,
       convoyCount: Math.max(1, Math.min(7, Number(lg.convoyCount) || 1)),
       showLabels: Boolean(lg.showLabels),
       labelFilter: lg.labelFilter || 'popular_cities',
@@ -3159,7 +3298,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   // PHASE 2: SMOOTH 0.9s GLIDE INTO 62% FORWARD-VIEW DRIVING CAMERA
   const startPose = sampleAtKm(state.routeTable, 0);
   const startBear = state.camera.mode === 'steady_north' ? 0 : getLookAheadBearing(state.routeTable, 0);
-  const shiftDownPx = Math.round(h * ((state.camera.carOffsetPct - 50) / 100));
+  const s1CarOffset = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62);
+  let shiftDownPx = Math.round(h * ((s1CarOffset - 50) / 100));
 
   if (s < hookDur + glideDur) {
     const g = easeInOutCubic((s - hookDur) / Math.max(0.1, glideDur));
@@ -3198,6 +3338,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     : resolveDriveWithSponsorOrbits(rawDriveSec);
 
   const stagePos = mapStageDriveTimeToKmAndSpeed(driveT);
+  const activeCarOffsetPct = Number.isFinite(Number(stagePos.activeSeg?.carOffsetPct))
+    ? Number(stagePos.activeSeg.carOffsetPct)
+    : s1CarOffset;
+  shiftDownPx = Math.round(h * ((activeCarOffsetPct - 50) / 100));
   const km = stagePos.km;
   const distFrac = stagePos.distFrac;
   const speedFactor = stagePos.speedFactor;
@@ -3341,7 +3485,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     const stageTiltVal = Number.isFinite(Number(activeSegCam?.stageTilt))
       ? Number(activeSegCam.stageTilt)
       : (Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : (Number(state.camera.driveTilt) || 48));
-    const desiredTilt = Math.max(0, Math.min(65, isOrbit360 ? Math.max(stageTiltVal, 52) : stageTiltVal));
+    const desiredTilt = Math.max(0, Math.min(75, isOrbit360 ? Math.max(stageTiltVal, 52) : stageTiltVal));
     smoothZoom = instant ? targetZ : smoothZoom + (targetZ - smoothZoom) * kZoom;
     smoothTilt = instant ? desiredTilt : smoothTilt + (desiredTilt - smoothTilt) * kZoom;
     const targetBearing = isOrbit360
@@ -3447,6 +3591,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     ? drawDirectionalSunlight(ctx, w, h, currentClockMins / 60, activeBearing, headlightCfg)
     : { isNight: false };
   const isNight = Boolean(solar.isNight);
+  apply3DEnvironment(currentClockMins / 60);
+  if (!isEnd) drawHorizonAtmosphereMist(ctx, w, h, smoothTilt, currentClockMins / 60);
 
   // Route Track / Outro Glowing Neon Overview (curMode declared FIRST — zero TDZ!)
   const activeSegNow = stagePos.activeSeg || getActiveStageSegment(km);
@@ -3482,7 +3628,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   } else if (curMode === 'road' || curMode === 'bike') {
     const lStyleNow = activeSegNow?.roadLightStyle || state.trip.roadLightStyle || 'wedding_colorful';
     const lGapNow = Number(activeSegNow?.roadLightGap) || Number(state.trip.roadLightGap) || 64;
-    setTrackModeVisibility('road', doneCoords, [], '#00f0ff', { active: baraatLightsActive, style: lStyleNow, gap: lGapNow, roadWidth: activeRoadW });
+    const lScaleNow = Number(activeSegNow?.roadLightScale) || Number(state.trip.roadLightScale) || 1.15;
+    setTrackModeVisibility('road', doneCoords, [], '#00f0ff', { active: baraatLightsActive, style: lStyleNow, gap: lGapNow, scale: lScaleNow, roadWidth: activeRoadW });
   } else if (curMode === 'train') {
     setTrackModeVisibility('train', doneCoords);
   } else if (curMode === 'walk') {
@@ -4470,13 +4617,39 @@ $('sel-s1-cammode')?.addEventListener('change', (e) => {
   renderFrame(curSec, true, 0.033);
 });
 $('inp-s1-tilt')?.addEventListener('input', (e) => {
-  const tVal = Math.max(0, Math.min(65, Math.round(parseFloat(e.target.value) || 0)));
+  const tVal = Math.max(0, Math.min(75, Math.round(parseFloat(e.target.value) || 0)));
   state.trip.stageTilt = tVal;
   if ($('val-s1-tilt')) $('val-s1-tilt').textContent = `${tVal}°`;
   if (state.legSegments?.[0]) state.legSegments[0].stageTilt = tVal;
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
+$('inp-s1-carpos')?.addEventListener('input', (e) => {
+  const cpVal = Math.max(40, Math.min(75, Math.round(parseFloat(e.target.value) || 62)));
+  state.trip.carOffsetPct = cpVal;
+  if ($('val-s1-carpos')) $('val-s1-carpos').textContent = `${cpVal}%`;
+  if (state.legSegments?.[0]) state.legSegments[0].carOffsetPct = cpVal;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+const handleStage1StartTimeChange = (e) => {
+  const val = e.target.value || '06:30';
+  state.clock.startTime = val;
+  if (Array.isArray(state.legSegments) && state.legSegments.length) {
+    const sched = computeStageClockSchedule();
+    state.legSegments.forEach((sg, idx) => {
+      if (sched[idx]) {
+        sg.clockStartMins = sched[idx].startMins;
+        sg.clockEndMins = sched[idx].endMins;
+      }
+    });
+  }
+  if (typeof refreshAllStageTimeInputs === 'function') refreshAllStageTimeInputs();
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+};
+$('inp-start-time')?.addEventListener('input', handleStage1StartTimeChange);
+$('inp-start-time')?.addEventListener('change', handleStage1StartTimeChange);
 $('chk-s1-labels')?.addEventListener('change', (e) => {
   state.trip.showLabels = e.target.checked;
   $('wrap-s1-label-opts')?.classList.toggle('hidden', !state.trip.showLabels);
@@ -4541,6 +4714,26 @@ $('sel-s1-lightstyle')?.addEventListener('change', (e) => {
 $('sel-s1-lightgap')?.addEventListener('change', (e) => {
   state.trip.roadLightGap = Number(e.target.value) || 64;
   if (state.legSegments?.[0]) state.legSegments[0].roadLightGap = state.trip.roadLightGap;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-s1-lightscale')?.addEventListener('input', (e) => {
+  const ls = Math.max(0.7, Math.min(1.6, parseFloat(e.target.value) || 1.15));
+  state.trip.roadLightScale = ls;
+  if ($('val-s1-lightscale')) $('val-s1-lightscale').textContent = `${ls.toFixed(2).replace(/\.00$/, '.0')}x`;
+  if (state.legSegments?.[0]) state.legSegments[0].roadLightScale = ls;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-3d-sky')?.addEventListener('change', (e) => {
+  state.map3d.skyOn = e.target.checked;
+  lastEnvSig = '';
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-3d-buildings')?.addEventListener('change', (e) => {
+  state.map3d.buildingsOn = e.target.checked;
+  lastEnvSig = '';
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
@@ -4680,18 +4873,19 @@ $('inp-cost').addEventListener('input', (e) => { state.trip.cost = Number(e.targ
 $('inp-cta')?.addEventListener('input', (e) => { state.trip.cta = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-stops-visible').addEventListener('change', (e) => { state.stopsVisible = e.target.checked; renderFrame(curSec, true, 0.033); });
 
-$('inp-veh-size').addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
-$('inp-veh-anim').addEventListener('input', (e) => { state.vehicle.animSpeed = Number(e.target.value); $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
-$('inp-cam-mode').addEventListener('change', (e) => { state.camera.mode = e.target.value; if (state.camera.mode === 'steady_north') smoothBearing = 0; markDirty(); renderFrame(curSec, true, 0.033); });
-$('inp-drive-zoom').addEventListener('input', (e) => { state.camera.driveZoom = Number(e.target.value); $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1); renderFrame(curSec, true, 0.033); });
-$('inp-drive-tilt').addEventListener('input', (e) => { state.camera.driveTilt = Number(e.target.value); $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`; renderFrame(curSec, true, 0.033); });
-$('inp-car-offset').addEventListener('input', (e) => { state.camera.carOffsetPct = Number(e.target.value); $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`; renderFrame(curSec, true, 0.033); });
-$('inp-physics-on').addEventListener('change', (e) => { state.camera.physicsOn = e.target.checked; refreshSpeedProfile(); });
-$('inp-dyn-zoom').addEventListener('change', (e) => { state.camera.dynamicZoom = e.target.checked; });
-$('inp-sound-on').addEventListener('change', (e) => { state.camera.soundOn = e.target.checked; });
+$('inp-veh-size')?.addEventListener('input', (e) => { state.vehicle.size = Number(e.target.value); if ($('val-veh-size')) $('val-veh-size').textContent = `${state.vehicle.size.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
+$('inp-veh-anim')?.addEventListener('input', (e) => { state.vehicle.animSpeed = Number(e.target.value); if ($('val-veh-anim')) $('val-veh-anim').textContent = `${state.vehicle.animSpeed.toFixed(1)}x`; renderFrame(curSec, true, 0.033); });
+$('inp-cam-mode')?.addEventListener('change', (e) => { state.camera.mode = e.target.value; if (state.camera.mode === 'steady_north') smoothBearing = 0; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-drive-zoom')?.addEventListener('input', (e) => { state.camera.driveZoom = Number(e.target.value); if ($('val-drive-zoom')) $('val-drive-zoom').textContent = state.camera.driveZoom.toFixed(1); renderFrame(curSec, true, 0.033); });
+$('inp-drive-tilt')?.addEventListener('input', (e) => { state.camera.driveTilt = Number(e.target.value); if ($('val-drive-tilt')) $('val-drive-tilt').textContent = `${state.camera.driveTilt}°`; renderFrame(curSec, true, 0.033); });
+$('inp-car-offset')?.addEventListener('input', (e) => { state.camera.carOffsetPct = Number(e.target.value); if ($('val-car-offset')) $('val-car-offset').textContent = `${state.camera.carOffsetPct}%`; renderFrame(curSec, true, 0.033); });
+$('inp-physics-on')?.addEventListener('change', (e) => { state.camera.physicsOn = e.target.checked; refreshSpeedProfile(); });
+$('inp-dyn-zoom')?.addEventListener('change', (e) => { state.camera.dynamicZoom = e.target.checked; });
+$('inp-sound-on')?.addEventListener('change', (e) => { state.camera.soundOn = e.target.checked; if (typeof syncSoundToggleUI === 'function') syncSoundToggleUI(); try { soundEngine.setEnabled(state.camera.soundOn); if (!state.camera.soundOn) soundEngine.stopEngine(); } catch {} });
 
 $('inp-map-style').addEventListener('change', (e) => {
   state.mapStyle = e.target.value;
+  lastEnvSig = '';
   if (map) map.setStyle(buildMapStyleSpec(state.mapStyle));
 });
 
@@ -5227,8 +5421,9 @@ function renderLegsList() {
             <label class="slider-lbl">⏱️ Duration (s) <strong>${Math.round(lg.durSec || 12)}s</strong><input type="range" data-k="durSec" min="3" max="120" step="1" value="${Math.round(lg.durSec || 12)}" /></label>
             <div class="row" style="margin-top:6px;gap:8px;">
               <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong>${(Number(lg.stageZoom) || (modeNow === 'flight' ? 6.0 : 14.2)).toFixed(1)}</strong><input type="range" data-k="stageZoom" min="2.0" max="17.5" step="0.1" value="${Number(lg.stageZoom) || (modeNow === 'flight' ? 6.0 : 14.2)}" /></label>
-              <label class="slider-lbl" style="flex:1;margin:0;">📐 Map Tilt <strong>${Math.round(Number.isFinite(Number(lg.stageTilt)) ? Number(lg.stageTilt) : 48)}°</strong><input type="range" data-k="stageTilt" min="0" max="65" step="1" value="${Math.round(Number.isFinite(Number(lg.stageTilt)) ? Number(lg.stageTilt) : 48)}" /></label>
+              <label class="slider-lbl" style="flex:1;margin:0;">📐 Map Tilt <strong>${Math.round(Number.isFinite(Number(lg.stageTilt)) ? Number(lg.stageTilt) : 48)}°</strong><input type="range" data-k="stageTilt" min="0" max="75" step="1" value="${Math.round(Number.isFinite(Number(lg.stageTilt)) ? Number(lg.stageTilt) : 48)}" /></label>
             </div>
+            <label class="slider-lbl" style="margin-top:6px;">📍 Car Screen Position <strong>${Math.round(Number.isFinite(Number(lg.carOffsetPct)) ? Number(lg.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62))}%</strong><input type="range" data-k="carOffsetPct" min="40" max="75" step="1" value="${Math.round(Number.isFinite(Number(lg.carOffsetPct)) ? Number(lg.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62))}" /></label>
             <div class="row" style="margin-top:8px;gap:6px;">
               <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
                 <select data-k="cameraMode" style="width:100%;margin-top:2px;">
@@ -5281,6 +5476,7 @@ function renderLegsList() {
                   <option value="92" ${Number(lg.roadLightGap) === 92 ? 'selected' : ''}>Wide (92px)</option>
                 </select>
               </label>
+              <label class="slider-lbl" style="margin-top:8px;">✨ Light Size <strong>${(Number(lg.roadLightScale) || 1.15).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadLightScale" min="0.7" max="1.6" step="0.05" value="${Number(lg.roadLightScale) || 1.15}" /></label>
             </div>
           </div>` : ''}
         </div>
@@ -5451,6 +5647,11 @@ function renderLegsList() {
         } else if (k === 'roadLightGap') {
           lg.roadLightGap = Number(e.target.value) || 64;
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightGap = lg.roadLightGap;
+        } else if (k === 'roadLightScale') {
+          lg.roadLightScale = Math.max(0.7, Math.min(1.6, parseFloat(e.target.value) || 1.15));
+          const stLbl = inp.parentElement.querySelector('strong');
+          if (stLbl) stLbl.textContent = `${lg.roadLightScale.toFixed(2).replace(/\.00$/, '.0')}x`;
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightScale = lg.roadLightScale;
         } else if (k === 'convoyCount') {
           lg.convoyCount = Math.max(1, Math.min(7, parseInt(e.target.value, 10) || 1));
           const stLbl = inp.parentElement.querySelector('strong');
@@ -5461,7 +5662,7 @@ function renderLegsList() {
           const stLbl = inp.parentElement.querySelector('strong');
           if (stLbl) stLbl.textContent = String(lg.trainCoaches);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].trainCoaches = lg.trainCoaches;
-        } else if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'stageTilt' || k === 'roadWidth' || k === 'vehSize' || k === 'labelSize') {
+        } else if (k === 'cost' || k === 'haltMins' || k === 'durSec' || k === 'pinSize' || k === 'stageZoom' || k === 'stageTilt' || k === 'carOffsetPct' || k === 'roadWidth' || k === 'vehSize' || k === 'labelSize') {
           lg[k] = Math.max(0, parseFloat(e.target.value) || 0);
           if (k === 'durSec') lg[k] = Math.round(lg[k]);
           if (inp.type === 'range') {
@@ -5470,6 +5671,7 @@ function renderLegsList() {
               if (k === 'pinSize') stLbl.textContent = `${lg[k].toFixed(1)}x`;
               else if (k === 'stageZoom') stLbl.textContent = lg[k].toFixed(1);
               else if (k === 'stageTilt') stLbl.textContent = `${Math.round(lg[k])}°`;
+              else if (k === 'carOffsetPct') stLbl.textContent = `${Math.round(lg[k])}%`;
               else if (k === 'roadWidth' || k === 'vehSize' || k === 'labelSize') stLbl.textContent = `${lg[k].toFixed(2).replace(/\.00$/, '.0')}x`;
               else stLbl.textContent = `${Math.round(lg[k])}s`;
             }
@@ -5478,6 +5680,7 @@ function renderLegsList() {
           if (state.legSegments?.[idx + 1]) {
             if (k === 'stageZoom') state.legSegments[idx + 1].stageZoom = lg.stageZoom;
             if (k === 'stageTilt') state.legSegments[idx + 1].stageTilt = lg.stageTilt;
+            if (k === 'carOffsetPct') state.legSegments[idx + 1].carOffsetPct = lg.carOffsetPct;
             if (k === 'roadWidth') state.legSegments[idx + 1].roadWidth = lg.roadWidth;
             if (k === 'vehSize') state.legSegments[idx + 1].vehSize = lg.vehSize;
             if (k === 'labelSize') state.legSegments[idx + 1].labelSize = lg.labelSize;
@@ -5745,7 +5948,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -5758,7 +5961,8 @@ function serializeJourneyPayload() {
     trip: state.trip,
     camera: state.camera,
     keyframes: state.keyframes || [],
-    mapStyle: state.mapStyle
+    mapStyle: state.mapStyle,
+    map3d: state.map3d
   };
 }
 
@@ -5786,6 +5990,7 @@ function hydrateJourneyPayload(p, id, name) {
   if (state.outro.enabled === undefined) state.outro.enabled = true;
   state.keyframes = Array.isArray(p.keyframes) ? p.keyframes : [];
   if (p.mapStyle) state.mapStyle = p.mapStyle;
+  if (p.map3d) Object.assign(state.map3d, p.map3d);
   if (typeof syncHookOutroToggleUI === 'function') syncHookOutroToggleUI();
   if (typeof autoHydrateStageDbGlbs === 'function') autoHydrateStageDbGlbs();
 }
@@ -6297,67 +6502,105 @@ $('inp-journey-title')?.addEventListener('input', (e) => {
   markDirty();
 });
 
-// ✨ AI MAGIC TRIP BUILDER + 🎤 HINDI VOICE MIC
-$('btn-ai-mic')?.addEventListener('click', () => {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { toast('Chrome browser me Voice Mic supported hai.'); return; }
-  const rec = new SR();
-  rec.lang = 'hi-IN';
-  rec.interimResults = false;
-  const btn = $('btn-ai-mic');
-  btn.textContent = '🔴 Listening...';
-  rec.onresult = (ev) => {
-    const txt = ev.results?.[0]?.[0]?.transcript || '';
-    if (txt && $('inp-ai-trip')) {
-      $('inp-ai-trip').value = ($('inp-ai-trip').value ? $('inp-ai-trip').value + ' ' : '') + txt;
-    }
+// ✨ SPRINT 3: INTERACTIVE AI TRIP BUILDER CHATBOX HOOK (js/aiChat.js)
+function getCurrentJourneySummary() {
+  return {
+    journeyName: state.journeyName || '',
+    startTime: state.clock?.startTime || '06:30',
+    stages: [
+      {
+        stage: 1,
+        startName: state.start?.name || '',
+        startLat: Number((state.start?.lat || 0).toFixed(5)),
+        startLng: Number((state.start?.lng || 0).toFixed(5)),
+        endName: state.end?.name || '',
+        endLat: Number((state.end?.lat || 0).toFixed(5)),
+        endLng: Number((state.end?.lng || 0).toFixed(5)),
+        mode: state.routeMode || 'road',
+        cost: Number(state.trip?.cost) || 0,
+        durSec: Number(state.trip?.durationSec) || 22,
+        roadLightsOn: Boolean(state.trip?.roadLightsOn),
+        roadLightStyle: state.trip?.roadLightStyle || 'wedding_colorful',
+        convoyCount: Number(state.trip?.convoyCount) || 1
+      },
+      ...(state.legs || []).map((l, idx) => ({
+        stage: idx + 2,
+        endName: l.name || '',
+        endLat: Number((l.lat || 0).toFixed(5)),
+        endLng: Number((l.lng || 0).toFixed(5)),
+        mode: l.mode || 'road',
+        cost: Number(l.cost) || 0,
+        durSec: Number(l.durSec) || 12,
+        roadLightsOn: Boolean(l.roadLightsOn),
+        convoyCount: Number(l.convoyCount) || 1
+      }))
+    ]
   };
-  rec.onend = () => { btn.textContent = '🎤 Mic'; };
-  rec.onerror = () => { btn.textContent = '🎤 Mic'; toast('Mic permission allow karein.'); };
-  rec.start();
-});
+}
 
-$('btn-ai-trip-go')?.addEventListener('click', async () => {
-  const prompt = ($('inp-ai-trip')?.value || '').trim();
-  if (!prompt) { toast('Pehle trip likhein ya 🎤 Mic se bolein!'); return; }
-  const btn = $('btn-ai-trip-go');
-  const prevBtnText = btn.textContent || '✨ Auto-Build Full Journey';
-  btn.disabled = true;
-  btn.textContent = '⏳ AI Planning Route & Stops...';
-  try {
-    const r = await fetch('/api/ai-trip', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-      body: JSON.stringify({ prompt })
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.ok || !d.plan || !Array.isArray(d.plan.stages) || !d.plan.stages.length) {
-      const errMsg = d?.error || `HTTP ${r.status} — AI Trip build failed`;
-      toast(`AI Error: ${errMsg}`, 5000);
-      return;
-    }
-
-    const plan = d.plan;
-    const pickSmartZoom = (mode, zVal) => {
-      const n = Number(zVal);
-      if (Number.isFinite(n) && n >= 2 && n <= 17.5) return Number(Math.max(2.0, Math.min(17.5, n)).toFixed(1));
-      if (mode === 'walk') return 16.0;
-      if (mode === 'train') return 12.0;
-      if (mode === 'flight') return 6.0;
-      return 14.2;
+async function applyAiPlan(plan, operation = 'replace') {
+  if (!plan || !Array.isArray(plan.stages) || !plan.stages.length) {
+    throw new Error('AI plan has no valid stages');
+  }
+  const validModes = ['road', 'bike', 'walk', 'train', 'flight'];
+  const validLights = ['wedding_colorful', 'golden_lamps', 'royal_festive', 'neon_rails'];
+  const validCams = ['smooth_follow', 'steady_north', 'orbit_360'];
+  const pickSmartZoom = (mode, zVal) => {
+    const n = Number(zVal);
+    if (Number.isFinite(n) && n >= 2 && n <= 17.5) return Number(Math.max(2.0, Math.min(17.5, n)).toFixed(1));
+    if (mode === 'walk') return 16.0;
+    if (mode === 'train') return 12.0;
+    if (mode === 'flight') return 6.0;
+    return 14.2;
+  };
+  const mapStageToLeg = (st, idx) => {
+    const m = validModes.includes(st.mode) ? st.mode : 'road';
+    const rMins = Math.max(1, Math.round(Number(st.realMins) || toSafeMins(st.realTime, 30)));
+    return {
+      id: `leg_ai_${Date.now()}_${idx}`,
+      name: st.endName || `Stage ${idx + 2}`,
+      lat: Number.isFinite(Number(st.endLat)) ? Number(st.endLat) : state.end.lat,
+      lng: Number.isFinite(Number(st.endLng)) ? Number(st.endLng) : state.end.lng,
+      mode: m,
+      variant: getDefaultVariant(m),
+      cost: Math.max(0, Number(st.cost) || 0),
+      haltMins: Math.max(0, Math.round(Number(st.haltMins) || 0)),
+      realTime: `${rMins}m`,
+      haltEffect: ['clock_spin', 'zoom_swap', 'title_cut'].includes(st.haltEffect) ? st.haltEffect : 'clock_spin',
+      durSec: Math.max(4, Math.min(120, Math.round(Number(st.durSec) || 14))),
+      stageZoom: pickSmartZoom(m, st.mapZoom),
+      stageTilt: Number.isFinite(Number(st.stageTilt)) ? Math.max(0, Math.min(75, Math.round(Number(st.stageTilt)))) : 48,
+      carOffsetPct: Number.isFinite(Number(st.carOffsetPct)) ? Math.max(40, Math.min(75, Math.round(Number(st.carOffsetPct)))) : 62,
+      cameraMode: validCams.includes(st.cameraMode) ? st.cameraMode : 'smooth_follow',
+      roadPatternSlug: st.roadPatternSlug || getDefaultRoadPatternSlug(m === 'bike' ? 'road' : m),
+      roadLightsOn: Boolean(st.roadLightsOn),
+      roadLightStyle: validLights.includes(st.roadLightStyle) ? st.roadLightStyle : 'wedding_colorful',
+      roadLightGap: [42, 64, 92].includes(Number(st.roadLightGap)) ? Number(st.roadLightGap) : 64,
+      roadLightScale: 1.15,
+      convoyCount: Math.max(1, Math.min(7, parseInt(st.convoyCount, 10) || 1)),
+      roadWidth: 1.0,
+      vehSize: 1.2,
+      soundMode: 'auto',
+      pinSize: 1.2
     };
+  };
 
-    if (plan.journeyName) {
-      state.journeyName = String(plan.journeyName).trim();
-      if ($('inp-journey-title')) $('inp-journey-title').value = state.journeyName;
-    }
-    if (plan.hookTitle) state.hook.title = String(plan.hookTitle);
-    if (plan.endingCta) state.trip.cta = String(plan.endingCta);
-    if (plan.startTime && /^\d{1,2}:\d{2}$/.test(String(plan.startTime).trim())) {
-      state.clock.startTime = String(plan.startTime).trim().padStart(5, '0');
-    }
+  if (plan.journeyName) {
+    state.journeyName = String(plan.journeyName).trim();
+    if ($('inp-journey-title')) $('inp-journey-title').value = state.journeyName;
+  }
+  if (plan.hookTitle) state.hook.title = String(plan.hookTitle);
+  if (plan.endingCta) state.trip.cta = String(plan.endingCta);
+  if (plan.startTime && /^\d{1,2}:\d{2}$/.test(String(plan.startTime).trim())) {
+    state.clock.startTime = String(plan.startTime).trim().padStart(5, '0');
+  }
 
+  if (operation === 'append_stages') {
+    const appended = plan.stages.map((st, idx) => mapStageToLeg(st, (state.legs?.length || 0) + idx));
+    state.legs = [...(state.legs || []), ...appended];
+  } else {
     const s0 = plan.stages[0];
-    const s0Mode = ['road', 'walk', 'train', 'flight'].includes(s0.mode) ? s0.mode : 'road';
+    const s0Mode = validModes.includes(s0.mode) ? s0.mode : 'road';
     const s0RealMins = Math.max(1, Math.round(Number(s0.realMins) || toSafeMins(s0.realTime, 45)));
     const s0Zoom = pickSmartZoom(s0Mode, s0.mapZoom);
 
@@ -6374,81 +6617,67 @@ $('btn-ai-trip-go')?.addEventListener('click', async () => {
       lat: Number.isFinite(Number(s0.endLat)) ? Number(s0.endLat) : state.end.lat,
       lng: Number.isFinite(Number(s0.endLng)) ? Number(s0.endLng) : state.end.lng
     };
+    state.trip.variant = getDefaultVariant(s0Mode);
+    state.trip.modelAssetSlug = '';
     state.trip.cost = Math.max(0, Number(s0.cost) || 0);
     state.trip.timeLabel = formatMinutesHuman(s0RealMins);
-    state.trip.durationSec = Math.max(5, Math.min(300, Math.round(Number(s0.durSec) || 16)));
+    state.trip.durationSec = Math.max(5, Math.min(300, Math.round(Number(s0.durSec) || 18)));
     state.trip.stageZoom = s0Zoom;
     state.camera.driveZoom = s0Zoom;
+    if (Number.isFinite(Number(s0.stageTilt))) state.trip.stageTilt = Math.max(0, Math.min(75, Math.round(Number(s0.stageTilt))));
+    if (Number.isFinite(Number(s0.carOffsetPct))) state.trip.carOffsetPct = Math.max(40, Math.min(75, Math.round(Number(s0.carOffsetPct))));
+    if (validCams.includes(s0.cameraMode)) state.trip.cameraMode = s0.cameraMode;
+    if (s0.roadPatternSlug) state.trip.roadPatternSlug = s0.roadPatternSlug;
+    state.trip.roadLightsOn = Boolean(s0.roadLightsOn);
+    if (validLights.includes(s0.roadLightStyle)) state.trip.roadLightStyle = s0.roadLightStyle;
+    if ([42, 64, 92].includes(Number(s0.roadLightGap))) state.trip.roadLightGap = Number(s0.roadLightGap);
+    state.trip.convoyCount = Math.max(1, Math.min(7, parseInt(s0.convoyCount, 10) || 1));
 
-    state.legs = plan.stages.slice(1).map((st, idx) => {
-      const m = ['road', 'walk', 'train', 'flight'].includes(st.mode) ? st.mode : 'road';
-      const rMins = Math.max(1, Math.round(Number(st.realMins) || toSafeMins(st.realTime, 30)));
-      return {
-        id: `leg_ai_${Date.now()}_${idx}`,
-        name: st.endName || `Stage ${idx + 2}`,
-        lat: Number.isFinite(Number(st.endLat)) ? Number(st.endLat) : state.end.lat,
-        lng: Number.isFinite(Number(st.endLng)) ? Number(st.endLng) : state.end.lng,
-        mode: m,
-        cost: Math.max(0, Number(st.cost) || 0),
-        haltMins: Math.max(0, Math.round(Number(st.haltMins) || 0)),
-        realTime: rMins,
-        haltEffect: ['clock_spin', 'zoom_swap', 'title_cut'].includes(st.haltEffect) ? st.haltEffect : 'clock_spin',
-        durSec: Math.max(4, Math.min(120, Math.round(Number(st.durSec) || 14))),
-        stageZoom: pickSmartZoom(m, st.mapZoom),
-        roadWidth: 1.0,
-        vehSize: 1.2,
-        soundMode: 'auto',
-        pinSize: 1.2
-      };
-    });
+    state.legs = plan.stages.slice(1).map((st, idx) => mapStageToLeg(st, idx));
+  }
 
-    hudTitleManuallyEdited = false;
-    syncAutoHudTitle();
-    await rebuildRoute();
+  hudTitleManuallyEdited = false;
+  syncAutoHudTitle();
+  await rebuildRoute();
 
-    // Collect stage-wise stops[] + any legacy top-level stops[] and compute exact km on route
-    const rawStops = [];
-    const seenStopNames = new Set();
-    plan.stages.forEach((st) => {
-      if (Array.isArray(st?.stops)) {
-        st.stops.forEach((sp) => {
-          const key = String(sp?.name || '').trim().toLowerCase();
-          if (key && !seenStopNames.has(key)) {
-            seenStopNames.add(key);
-            rawStops.push(sp);
-          }
-        });
-      }
-    });
-    if (Array.isArray(plan.stops)) {
-      plan.stops.forEach((sp) => {
+  // Merge stops & shops cleanly
+  const rawStops = [];
+  const seenStopNames = new Set();
+  plan.stages.forEach((st) => {
+    if (Array.isArray(st?.stops)) {
+      st.stops.forEach((sp) => {
         const key = String(sp?.name || '').trim().toLowerCase();
-        if (key && !seenStopNames.has(key)) {
-          seenStopNames.add(key);
-          rawStops.push(sp);
-        }
+        if (key && !seenStopNames.has(key)) { seenStopNames.add(key); rawStops.push(sp); }
       });
     }
+  });
+  if (Array.isArray(plan.stops)) {
+    plan.stops.forEach((sp) => {
+      const key = String(sp?.name || '').trim().toLowerCase();
+      if (key && !seenStopNames.has(key)) { seenStopNames.add(key); rawStops.push(sp); }
+    });
+  }
+  const builtStops = rawStops
+    .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
+    .map((s, i) => {
+      const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0;
+      const snapped = state.routeTable ? sampleAtKm(state.routeTable, km) : null;
+      return {
+        id: `st_ai_${Date.now()}_${i}`,
+        name: s.name || `Stop ${i + 1}`,
+        lat: snapped ? snapped.lat : Number(s.lat),
+        lng: snapped ? snapped.lng : Number(s.lng),
+        km,
+        enabled: true,
+        color: i % 2 === 0 ? 'green' : 'yellow',
+        fx: ['confetti', 'balloons', 'sparkles', 'none'].includes(s.fx) ? s.fx : 'confetti',
+        fxIntensity: 'med'
+      };
+    });
+  state.stops = operation === 'append_stages' ? [...(state.stops || []), ...builtStops] : builtStops;
 
-    state.stops = rawStops
-      .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
-      .map((s, i) => {
-        const km = state.routeTable ? findNearestKmOnRoute(state.routeTable, Number(s.lat), Number(s.lng)) : 0;
-        const snapped = state.routeTable ? sampleAtKm(state.routeTable, km) : null;
-        return {
-          id: `st_ai_${Date.now()}_${i}`,
-          name: s.name || `Stop ${i + 1}`,
-          lat: snapped ? snapped.lat : Number(s.lat),
-          lng: snapped ? snapped.lng : Number(s.lng),
-          km,
-          enabled: true,
-          color: i % 2 === 0 ? 'green' : 'yellow',
-          fx: ['confetti', 'balloons', 'sparkles', 'none'].includes(s.fx) ? s.fx : 'confetti',
-          fxIntensity: 'med'
-        };
-      });
-
-    state.shops = (plan.shops || [])
+  if (Array.isArray(plan.shops) && plan.shops.length) {
+    const builtShops = plan.shops
       .filter((s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
       .map((s, i) => ({
         id: `sh_ai_${Date.now()}_${i}`,
@@ -6465,23 +6694,29 @@ $('btn-ai-trip-go')?.addEventListener('click', async () => {
         hideHud: true,
         enabled: true
       }));
-
-    curSec = 0;
-    syncInputs();
-    renderLegsList();
-    renderStopsList();
-    renderShopsList();
-    renderMultiTrackTimeline();
-    renderFrame(0, true, 0.033);
-    markDirty();
-    await autoSaveCurrentJourney();
-    toast(`✨ AI Built ${plan.stages.length} Stage(s) + ${state.stops.length} Stops!`);
-  } catch (err) {
-    toast(`AI Error: ${err?.message || 'Network or AI response error'}`, 5000);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = prevBtnText;
+    state.shops = operation === 'append_stages' ? [...(state.shops || []), ...builtShops] : builtShops;
+  } else if (operation !== 'append_stages') {
+    state.shops = [];
   }
+
+  curSec = 0;
+  syncInputsFromState();
+  renderLegsList();
+  renderStopsList();
+  renderShopsList();
+  renderMultiTrackTimeline();
+  renderFrame(0, true, 0.033);
+  markDirty();
+  await autoSaveCurrentJourney();
+  toast(`✨ Applied ${plan.stages.length} Stage(s) to Studio!`);
+}
+
+initAiChat({
+  getCurrentJourneySummary,
+  applyAiPlan,
+  toast,
+  isAdminFn: () => state.currentUser?.role === 'admin',
+  closeNavDrawer
 });
 
 // 3-TRACK VISUAL MULTI-TRACK TIMELINE RENDERER

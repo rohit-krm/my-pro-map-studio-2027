@@ -1,71 +1,251 @@
 import { verifySession } from './_authUtil.js';
 
+const PROMPT_SLUG = 'sys-ai-trip-prompt';
+
+export const DEFAULT_AI_TRIP_PROMPT = `You are a smart, friendly travel-reel route planner for MapStudio Pro (specializing in India, Uttar Pradesh — especially Jaunpur, Lucknow, Varanasi, Ayodhya, Prayagraj, Delhi, and Indian highways/railways).
+
+YOUR JOB:
+Understand the user's Hindi, Hinglish, or English chat message — including plain text, raw coordinates, or ANY Google Maps URL (/dir/..., @lat,lng, place links, or expanded Maps URLs) — and either:
+1) Ask 1–2 short, polite Hindi/Hinglish follow-up questions if essential info (such as Start or End location) is missing or ambiguous ("ready": false).
+2) Build or update a complete multi-stage 9:16 animated route plan ("ready": true) as soon as Start & End are clear (or when the user says "build kar do" / "apply kar do").
+
+GOOGLE MAPS URL & GPS ACCURACY RULES:
+- Read Google Maps URLs directly: extract exact coordinates from /dir/.../@lat,lng, !3dLAT!4dLNG, or place segments, AND respect any custom Start/End display names the user asks for (e.g. "Start naam Lucknow rakho, end Dr MK Maurya").
+- Every "lat" and "lng" MUST be an exact, verified real-world GPS coordinate in India up to 5 decimal places. Never guess generic city centers when a specific hospital, station, market, or landmark is named.
+- Use "currentJourney" context when the user asks to modify or add to an existing trip:
+  - Set "operation": "append_stages" ONLY when the user explicitly asks to add/append a new stage after the existing trip.
+  - Otherwise set "operation": "replace" and return the complete updated journey plan.
+
+RETURN ONLY VALID JSON matching this EXACT schema (no markdown fences, no extra prose):
+{
+  "ready": true,
+  "reply": "Short friendly Hindi/Hinglish reply or 1-2 follow-up questions",
+  "operation": "replace",
+  "plan": {
+    "journeyName": "Short Journey Title",
+    "hookTitle": "Catchy 2-line Hindi hook with \\n line break",
+    "endingCta": "अगला रूट कौन सा? 👇 कमेंट करें",
+    "startTime": "06:30",
+    "stages": [
+      {
+        "startName": "Start place name",
+        "startLat": 26.84670,
+        "startLng": 80.94620,
+        "endName": "End place name",
+        "endLat": 25.74944,
+        "endLng": 82.68494,
+        "mode": "road",
+        "cost": 180,
+        "realMins": 45,
+        "haltMins": 0,
+        "haltEffect": "clock_spin",
+        "durSec": 18,
+        "mapZoom": 14.2,
+        "stageTilt": 52,
+        "carOffsetPct": 62,
+        "cameraMode": "smooth_follow",
+        "roadPatternSlug": "road-highway-dark",
+        "roadLightsOn": false,
+        "roadLightStyle": "wedding_colorful",
+        "roadLightGap": 64,
+        "convoyCount": 1,
+        "stops": [
+          { "name": "Waypoint Name", "lat": 26.26480, "lng": 82.07270, "fx": "confetti" }
+        ]
+      }
+    ],
+    "shops": []
+  }
+}
+
+STRICT FIELD RULES:
+- When "ready": false, set "plan": null and put 1–2 concise Hindi/Hinglish questions in "reply".
+- "mode" MUST be one of: "road", "bike", "walk", "train", "flight".
+- "startTime" MUST be 24-hour "HH:MM" (e.g. "06:30" morning, "19:30" for 7:30 PM night, "21:00" for 9 PM).
+- "roadLightsOn": boolean (true if wedding/baraat/night lights requested).
+- "roadLightStyle": one of "wedding_colorful", "golden_lamps", "royal_festive", "neon_rails".
+- "roadLightGap": one of 42, 64, 92.
+- "convoyCount": integer 1 to 7 (e.g. 4 for baraat / 4 cars).
+- "stageTilt": integer 0 to 75 (default 48–56).
+- "carOffsetPct": integer 40 to 75 (default 62).
+- "cameraMode": one of "smooth_follow", "steady_north", "orbit_360".
+- "realMins": positive integer minutes. "haltMins": non-negative integer. "durSec": integer 4 to 60.
+- For stage 2+, "startName/startLat/startLng" MUST match the previous stage's "endName/endLat/endLng".`;
+
+function supaConfig() {
+  const url = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+function supaHeaders(key, extra = {}) {
+  return {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation',
+    ...extra
+  };
+}
+
+async function fetchStoredSystemPrompt() {
+  const cfg = supaConfig();
+  if (!cfg) return null;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/studio_assets?slug=eq.${encodeURIComponent(PROMPT_SLUG)}&select=id,config&limit=1`,
+      { headers: supaHeaders(cfg.key) }
+    );
+    if (!r.ok) return null;
+    const rows = await r.json();
+    const saved = rows?.[0]?.config?.systemPrompt;
+    return (typeof saved === 'string' && saved.trim()) ? saved.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveStoredSystemPrompt(promptText) {
+  const cfg = supaConfig();
+  if (!cfg) throw new Error('Supabase ENV missing');
+  const trimmed = String(promptText || '').trim();
+  if (!trimmed) {
+    await fetch(
+      `${cfg.url}/rest/v1/studio_assets?slug=eq.${encodeURIComponent(PROMPT_SLUG)}`,
+      { method: 'DELETE', headers: supaHeaders(cfg.key) }
+    );
+    return { isCustom: false, prompt: DEFAULT_AI_TRIP_PROMPT };
+  }
+
+  const checkRes = await fetch(
+    `${cfg.url}/rest/v1/studio_assets?slug=eq.${encodeURIComponent(PROMPT_SLUG)}&select=id&limit=1`,
+    { headers: supaHeaders(cfg.key) }
+  );
+  const existing = checkRes.ok ? await checkRes.json() : [];
+  if (existing?.[0]?.id) {
+    const up = await fetch(
+      `${cfg.url}/rest/v1/studio_assets?id=eq.${encodeURIComponent(existing[0].id)}`,
+      {
+        method: 'PATCH',
+        headers: supaHeaders(cfg.key),
+        body: JSON.stringify({ config: { systemPrompt: trimmed }, is_active: false })
+      }
+    );
+    if (!up.ok) throw new Error(`Supabase update failed (${up.status})`);
+  } else {
+    const ins = await fetch(
+      `${cfg.url}/rest/v1/studio_assets`,
+      {
+        method: 'POST',
+        headers: supaHeaders(cfg.key),
+        body: JSON.stringify({
+          slug: PROMPT_SLUG,
+          name: 'System AI Trip Prompt',
+          placement: 'overlay',
+          mode: 'general',
+          asset_type: 'pattern_json',
+          coach_count: null,
+          file_url: null,
+          icon_value: null,
+          config: { systemPrompt: trimmed },
+          sort_order: 9999,
+          is_active: false
+        })
+      }
+    );
+    if (!ins.ok) throw new Error(`Supabase insert failed (${ins.status})`);
+  }
+  return { isCustom: true, prompt: trimmed };
+}
+
+async function expandShortMapsLinks(text) {
+  const shortRe = /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[^\s"'<>]+/gi;
+  const matches = String(text || '').match(shortRe);
+  if (!matches || !matches.length) return text;
+  let enriched = String(text);
+  for (const rawUrl of matches.slice(0, 3)) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const r = await fetch(rawUrl, { method: 'GET', redirect: 'follow', signal: ctrl.signal });
+      clearTimeout(timer);
+      if (r?.url && r.url !== rawUrl) {
+        enriched += `\n[Expanded Maps URL for ${rawUrl}: ${r.url}]`;
+      }
+    } catch {}
+  }
+  return enriched;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const session = verifySession(req);
   if (!session.ok) return res.status(401).json({ error: 'Unauthorized' });
+  const isAdmin = session.payload?.role === 'admin';
+
+  // Admin-only GET /api/ai-trip?prompt=1
+  if (req.method === 'GET') {
+    if (!isAdmin) return res.status(403).json({ error: 'Admin access required' });
+    const stored = await fetchStoredSystemPrompt();
+    return res.status(200).json({
+      ok: true,
+      prompt: stored || DEFAULT_AI_TRIP_PROMPT,
+      defaultPrompt: DEFAULT_AI_TRIP_PROMPT,
+      isCustom: Boolean(stored)
+    });
+  }
+
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+  let body = req.body;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { body = {}; }
+  }
+  body = body || {};
+
+  // Admin-only prompt save/reset actions
+  if (body.action === 'save_prompt' || body.action === 'reset_prompt') {
+    if (!isAdmin) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const nextPrompt = body.action === 'reset_prompt' ? '' : String(body.prompt || '');
+      const saved = await saveStoredSystemPrompt(nextPrompt);
+      return res.status(200).json({ ok: true, ...saved, defaultPrompt: DEFAULT_AI_TRIP_PROMPT });
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Could not save system prompt' });
+    }
+  }
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.status(503).json({ error: 'Vercel ENV me GEMINI_API_KEY set nahi hai.' });
   }
 
-  let body = req.body;
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch { body = {}; }
+  // Normalize multi-turn messages (and support legacy single { prompt } payload too)
+  let messages = Array.isArray(body.messages) ? body.messages.filter((m) => m && String(m.text || '').trim()) : [];
+  if (!messages.length && body.prompt && String(body.prompt).trim()) {
+    messages = [{ role: 'user', text: String(body.prompt).trim() }];
   }
-  const userPrompt = String(body?.prompt || '').trim();
-  if (!userPrompt) return res.status(400).json({ error: 'Prompt required' });
+  if (!messages.length) return res.status(400).json({ error: 'Message required' });
 
-  const sysPrompt = `You are a precision travel-reel route planner specializing in India, Uttar Pradesh (especially Lucknow, Jaunpur, Varanasi, Ayodhya, Prayagraj, and Indian highways/railways).
-Convert the user's Hindi/Hinglish/English trip description into a strict JSON object for a multi-stage animated 9:16 map reel.
+  // Expand ONLY short maps.app.goo.gl / goo.gl/maps links in the latest user message
+  const lastIdx = messages.length - 1;
+  if (messages[lastIdx].role === 'user') {
+    messages[lastIdx] = {
+      ...messages[lastIdx],
+      text: await expandShortMapsLinks(messages[lastIdx].text)
+    };
+  }
 
-CRITICAL GPS ACCURACY RULE:
-- Every single "lat" and "lng" MUST be an exact, verified real-world GPS coordinate in India up to 5 decimal places (e.g., Lucknow Charbagh = 26.83180, 80.91910; Hazratganj = 26.84670, 80.94620; Gomti Nagar = 26.85000, 80.99600; Jaunpur Shahi Pul = 25.74944, 82.68494; Ayodhya Dham Jn = 26.79960, 82.19980).
-- NEVER guess generic city centers when a specific railway station, landmark, market, or locality is named.
+  const activeSysPrompt = (await fetchStoredSystemPrompt()) || DEFAULT_AI_TRIP_PROMPT;
+  const currentJourneyCtx = body.currentJourney
+    ? `\n\nCURRENT STUDIO JOURNEY CONTEXT (JSON):\n${JSON.stringify(body.currentJourney)}`
+    : '';
 
-Return ONLY valid JSON matching this EXACT schema (no markdown fences, no commentary):
-{
-  "journeyName": "Short Journey Title in Hindi or English",
-  "hookTitle": "Catchy 2-line Hindi hook with \\n line break",
-  "endingCta": "अगला रूट कौन सा? 👇 कमेंट करें",
-  "startTime": "06:30",
-  "stages": [
-    {
-      "startName": "Start place name",
-      "startLat": 26.83180,
-      "startLng": 80.91910,
-      "endName": "End place name",
-      "endLat": 26.85000,
-      "endLng": 80.99600,
-      "mode": "road",
-      "cost": 120,
-      "realMins": 35,
-      "haltMins": 0,
-      "haltEffect": "clock_spin",
-      "durSec": 14,
-      "mapZoom": 14.5,
-      "stops": [
-        { "name": "Hazratganj", "lat": 26.84670, "lng": 80.94620, "fx": "confetti" }
-      ]
-    }
-  ],
-  "shops": [
-    { "name": "Sponsor Shop Name if mentioned", "offer": "Offer text", "lat": 26.84670, "lng": 80.94620 }
-  ]
-}
-
-STRICT FIELD RULES:
-- "mode" MUST be one of: "road", "walk", "train", "flight".
-- "realMins" MUST be a pure positive integer (minutes, e.g. 45, 95 — NEVER a string like "45m").
-- "haltMins" MUST be a non-negative integer (waiting minutes before this stage starts; 0 for stage 1).
-- "haltEffect" MUST be one of: "clock_spin", "zoom_swap", "title_cut".
-- "durSec" MUST be a whole integer between 4 and 45 seconds (Walk: 5-8, City Car: 10-16, Highway/Train: 14-24).
-- "mapZoom" MUST be auto-selected smartly by mode/distance: Walk = 16.0, City Car = 14.5, Highway Car = 13.0, Train = 12.0, Flight = 7.5.
-- For stage 2+, "startName/startLat/startLng" MUST match the previous stage's "endName/endLat/endLng".
-- Place intermediate stops mentioned for a stage inside that stage's "stops[]" array (each with exact 5-decimal lat/lng and fx: "confetti"|"sparkles"|"balloons"|"none"). If none, use [].
-- If no sponsor shop is mentioned, return "shops": [].`;
+  const convoTranscript = messages
+    .slice(-12)
+    .map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'USER'}: ${String(m.text || '').trim()}`)
+    .join('\n\n');
 
   try {
     const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -74,8 +254,12 @@ STRICT FIELD RULES:
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: `${sysPrompt}\n\nUser Trip Request:\n${userPrompt}` }] }],
-        generationConfig: { temperature: 0.15, responseMimeType: 'application/json' }
+        contents: [{
+          parts: [{
+            text: `${activeSysPrompt}${currentJourneyCtx}\n\nCONVERSATION:\n${convoTranscript}\n\nRespond ONLY with valid JSON matching the schema.`
+          }]
+        }],
+        generationConfig: { temperature: 0.18, responseMimeType: 'application/json' }
       })
     });
     const d = await r.json();
@@ -85,12 +269,32 @@ STRICT FIELD RULES:
     }
     const rawText = d?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const cleaned = rawText.replace(/```json|```/g, '').trim();
-    const plan = JSON.parse(cleaned);
-    if (!plan || !Array.isArray(plan.stages) || !plan.stages.length) {
-      return res.status(422).json({ error: 'AI valid stages nahi bana paaya — thoda aur clear likhein.' });
+    const parsed = JSON.parse(cleaned);
+
+    // Handle both new { ready, reply, operation, plan } and legacy flat { stages: [...] } responses
+    let ready = Boolean(parsed.ready);
+    let reply = String(parsed.reply || '').trim();
+    let operation = parsed.operation === 'append_stages' ? 'append_stages' : 'replace';
+    let plan = parsed.plan || null;
+
+    if (!plan && Array.isArray(parsed.stages) && parsed.stages.length) {
+      plan = parsed;
+      ready = true;
+      if (!reply) reply = 'Trip plan ready hai! Neeche Apply to Studio dabaiye.';
     }
-    return res.status(200).json({ ok: true, plan });
+    if (ready && (!plan || !Array.isArray(plan.stages) || !plan.stages.length)) {
+      ready = false;
+      plan = null;
+      if (!reply) reply = 'Start aur End location thoda aur clear bataiye, main turant route bana dunga.';
+    }
+    if (!reply) {
+      reply = ready
+        ? 'Trip ready hai! Apply to Studio click karke map par load karein.'
+        : 'Kahan se kahan tak ka video banana hai? Start aur End location bataiye.';
+    }
+
+    return res.status(200).json({ ok: true, ready, reply, operation, plan });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'AI Trip generation failed' });
+    return res.status(500).json({ error: err.message || 'AI Trip chat failed' });
   }
 }

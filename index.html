@@ -129,7 +129,7 @@
       <span class="wiz-arrow">›</span>
       <button type="button" class="wiz-pill" data-wiz="3"><span class="wiz-chk">✓</span><span class="ms-ico">auto_awesome</span> 4. Hook &amp; Outro</button>
       <span class="wiz-arrow">›</span>
-      <button type="button" class="wiz-pill" data-wiz="4"><span class="wiz-chk">✓</span><span class="ms-ico">videocam</span> 5. 3D &amp; Clock</button>
+      <button type="button" class="wiz-pill" data-wiz="4"><span class="wiz-chk">✓</span><span class="ms-ico">tune</span> 5. HUD &amp; Global</button>
     </nav>
     <div class="studio-body-2col">
       <!-- LEFT SIDEBAR: DEDICATED ROUTE TAB + DEDICATED STOPS TAB -->
@@ -138,13 +138,20 @@
         <div class="sidebar-scroll">
           <!-- LEFT TAB 1: STAGE-BASED ACCORDION ROUTE BUILDER -->
           <div id="lp-route" class="ltab-pane">
-            <div class="card card-gold" style="margin-bottom:8px;">
-              <div class="row-between" style="margin-bottom:4px;">
-                <label class="lbl">✨ AI Magic Trip Builder</label>
-                <button id="btn-ai-mic" type="button" class="btn-xs btn-accent-mini" title="Speak in Hindi / Hinglish"><span class="ms-ico">mic</span> Mic</button>
+            <div class="card card-gold ai-chat-card">
+              <div class="ai-chat-head">
+                <label class="lbl" style="margin:0;">✨ AI Trip Builder</label>
+                <div class="row" style="gap:4px;">
+                  <button id="btn-ai-reset" type="button" class="btn-xs" title="Clear Chat">Reset</button>
+                  <button id="btn-ai-prompt-gear" type="button" class="btn-xs hidden" title="Edit AI System Prompt (Admin)"><span class="ms-ico" style="font-size:14px;">tune</span></button>
+                </div>
               </div>
-              <textarea id="inp-ai-trip" rows="2" placeholder="e.g. Subah 6:30 Shahi Pul se Station car ₹50, walk, 20m wait, train Lucknow ₹250..." style="resize:none;font-size:11px;width:100%;font-family:inherit;"></textarea>
-              <button id="btn-ai-trip-go" type="button" class="btn-primary" style="margin-top:5px;padding:6px 10px;font-size:12px;">✨ Auto-Build Full Journey</button>
+              <div id="ai-chat-log" class="ai-chat-log"></div>
+              <div class="ai-input-row">
+                <textarea id="ai-chat-input" class="ai-chat-input" rows="1" placeholder="Paste Maps link, coords, or describe trip..."></textarea>
+                <button id="btn-ai-mic" type="button" class="ai-icon-btn" title="Speak in Hindi / Hinglish"><span class="ms-ico" style="font-size:16px;">mic</span></button>
+                <button id="btn-ai-send" type="button" class="ai-icon-btn ai-send-btn" title="Send"><span class="ms-ico" style="font-size:16px;">send</span></button>
+              </div>
             </div>
             <!-- UNIFIED JOURNEY STAGES BOX (Stage 1 + Stage 2+) -->
             <div class="card">
@@ -256,8 +263,9 @@
                   <label class="slider-lbl">⏱️ Duration (s) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
                   <div class="row" style="margin-top:6px;gap:8px;">
                     <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="2.0" max="17.5" step="0.1" value="14.2" /></label>
-                    <label class="slider-lbl" style="flex:1;margin:0;">📐 Map Tilt <strong id="val-s1-tilt">48°</strong><input id="inp-s1-tilt" type="range" min="0" max="65" step="1" value="48" /></label>
+                    <label class="slider-lbl" style="flex:1;margin:0;">📐 Map Tilt <strong id="val-s1-tilt">48°</strong><input id="inp-s1-tilt" type="range" min="0" max="75" step="1" value="48" /></label>
                   </div>
+                  <label class="slider-lbl" style="margin-top:6px;">📍 Car Screen Position <strong id="val-s1-carpos">62%</strong><input id="inp-s1-carpos" type="range" min="40" max="75" step="1" value="62" /></label>
                   <div class="row" style="margin-top:8px;gap:6px;">
                     <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
                       <select id="sel-s1-cammode" style="width:100%;margin-top:2px;">
@@ -310,6 +318,7 @@
                         <option value="92">Wide (92px)</option>
                       </select>
                     </label>
+                    <label class="slider-lbl" style="margin-top:8px;">✨ Light Size <strong id="val-s1-lightscale">1.15x</strong><input id="inp-s1-lightscale" type="range" min="0.7" max="1.6" step="0.05" value="1.15" /></label>
                   </div>
                 </div>
               </div>
@@ -428,8 +437,8 @@
           </div>
           <!-- STEP 5 SUB-TABS (3D/Cam | Clock & Chips) -->
           <div id="subnav-step5" class="subnav-bar hidden">
-            <button type="button" class="subnav-btn active" data-sub5="rp-vehicle"><span class="ms-ico">directions_car</span> 3D &amp; Cam</button>
-            <button type="button" class="subnav-btn" data-sub5="rp-clock"><span class="ms-ico">schedule</span> Clock &amp; Chips</button>
+            <button type="button" class="subnav-btn active" data-sub5="rp-vehicle"><span class="ms-ico">tune</span> Map &amp; Motion</button>
+            <button type="button" class="subnav-btn" data-sub5="rp-clock"><span class="ms-ico">schedule</span> Clock &amp; HUD</button>
           </div>
           <div id="rp-hook" class="rtab-pane">
             <label class="toggle-master-card">
@@ -490,32 +499,25 @@
             </div>
           </div>
 
-          <!-- RIGHT TAB 2: 3D .GLB + ZERO-JITTER CAMERA -->
+          <!-- STEP 5 SUB-TAB 1: GLOBAL MAP & MOTION (Single-Source Controls!) -->
           <div id="rp-vehicle" class="rtab-pane hidden">
             <div class="card">
-              <label class="lbl">🧊 3D Moving Object (.GLB / .PNG)</label>
-              <label class="btn-upload-inline">📂 Upload Custom 3D .GLB / .PNG <input id="inp-veh-glb" type="file" accept=".glb,.gltf,image/*" class="hidden" /></label>
-              <div id="lbl-veh-status" class="hint">Built-in Vehicle active (.glb auto-saves)</div>
-              <div class="row">
-                <button id="btn-glb-rot" type="button" class="btn-mini" style="flex:1;">↻ Rotate 90°</button>
-                <button id="btn-glb-clear" type="button" class="btn-mini btn-del">Reset</button>
-              </div>
-              <label class="slider-lbl">Object Size <strong id="val-veh-size">1.2x</strong><input id="inp-veh-size" type="range" min="0.6" max="2.6" step="0.1" value="1.2" /></label>
-              <label class="slider-lbl">3D Anim Speed <strong id="val-veh-anim">1.0x</strong><input id="inp-veh-anim" type="range" min="0.2" max="2.5" step="0.1" value="1.0" /></label>
+              <label class="lbl">🛰️ Base Map &amp; 3D Environment</label>
+              <select id="inp-map-style">
+                <option value="clean_sat" selected>🌍 Google HD Satellite (Default)</option>
+                <option value="esri_hd">🛰️ Esri Ultra-HD</option>
+                <option value="hybrid_sat">🏷️ Google Hybrid (Place Names)</option>
+              </select>
+              <label class="row-between" style="margin-top:8px"><span class="hint">🌅 3D Sky Horizon</span><input id="chk-3d-sky" type="checkbox" checked /></label>
+              <label class="row-between" style="margin-top:4px"><span class="hint">🏙️ 3D Buildings (Zoom 14+)</span><input id="chk-3d-buildings" type="checkbox" checked /></label>
             </div>
 
             <div class="card">
-              <label class="lbl">🎥 Smooth Driving Camera</label>
-              <select id="inp-cam-mode">
-                <option value="smooth_follow">🎥 Follow (Gimbal)</option>
-                <option value="steady_north">🧭 North-Up 3D (Cinema)</option>
-              </select>
-              <label class="slider-lbl">Drive Zoom <strong id="val-drive-zoom">13.8</strong><input id="inp-drive-zoom" type="range" min="1.0" max="18.0" step="0.1" value="13.8" /></label>
-              <label class="slider-lbl">3D Road Tilt <strong id="val-drive-tilt">50°</strong><input id="inp-drive-tilt" type="range" min="0" max="65" step="1" value="50" /></label>
-              <label class="slider-lbl">Car Screen Position <strong id="val-car-offset">62%</strong><input id="inp-car-offset" type="range" min="50" max="72" step="2" value="62" /></label>
-              <label class="row-between"><span class="hint">🐢 Slow Pickup + Turn Brake</span><input id="inp-physics-on" type="checkbox" checked /></label>
+              <label class="lbl">🎬 Global Motion &amp; Audio</label>
+              <label class="slider-lbl">3D Anim Speed <strong id="val-veh-anim">1.0x</strong><input id="inp-veh-anim" type="range" min="0.2" max="2.5" step="0.1" value="1.0" /></label>
+              <label class="row-between" style="margin-top:4px"><span class="hint">🐢 Slow Pickup + Turn Brake</span><input id="inp-physics-on" type="checkbox" checked /></label>
               <label class="row-between"><span class="hint">🔍 Dynamic Turn Zoom</span><input id="inp-dyn-zoom" type="checkbox" checked /></label>
-              <label class="row-between"><span class="hint">🔊 Vehicle / Train BGM Sound</span><input id="inp-sound-on" type="checkbox" checked /></label>
+              <label class="row-between"><span class="hint">🔊 Master Audio</span><input id="inp-sound-on" type="checkbox" checked /></label>
               <select id="sel-bgm-mode" style="margin-top:6px">
                 <option value="auto">Auto BGM (Vehicle)</option>
                 <option value="train">🚆 Train Track Rhythm + Horn</option>
@@ -523,6 +525,16 @@
                 <option value="flight">✈️ Airplane Jet Ambience</option>
                 <option value="off">🔇 Mute Audio</option>
               </select>
+            </div>
+
+            <div class="card">
+              <label class="lbl">🧊 Global Fallback .GLB / .PNG (Optional)</label>
+              <label class="btn-upload-inline">📂 Upload Fallback 3D .GLB / .PNG <input id="inp-veh-glb" type="file" accept=".glb,.gltf,image/*" class="hidden" /></label>
+              <div id="lbl-veh-status" class="hint">Built-in Vehicle active (.glb auto-saves)</div>
+              <div class="row">
+                <button id="btn-glb-rot" type="button" class="btn-mini" style="flex:1;">↻ Rotate 90°</button>
+                <button id="btn-glb-clear" type="button" class="btn-mini btn-del">Reset</button>
+              </div>
             </div>
           </div>
 
@@ -580,10 +592,7 @@
                 <label class="lbl">🕰️ Clock &amp; Sun</label>
                 <input id="chk-clock-on" type="checkbox" checked />
               </div>
-              <div class="row-between" style="margin:6px 0">
-                <span class="hint">Start Time</span>
-                <input id="inp-clock-start" type="time" value="06:30" style="width:120px;" />
-              </div>
+              <div class="hint" style="margin:4px 0 6px;font-size:10.5px;color:#94a3b8;">🕐 Start Time is set in <strong>Stage 1 → Trip</strong></div>
               <select id="sel-clock-style">
                 <option value="both" selected>🕰️ Analog + hh:mm AM/PM</option>
                 <option value="analog">🕰️ Analog Clock Only</option>
@@ -633,14 +642,7 @@
               </div>
             </div>
 
-            <div class="card">
-              <label class="lbl">🛰️ Base Map</label>
-              <select id="inp-map-style">
-                <option value="esri_hd" selected>🛰️ Esri Ultra-HD (Sharpest)</option>
-                <option value="clean_sat">🌍 Google Satellite Clean</option>
-                <option value="hybrid_sat">🏷️ Google Hybrid (Place Names)</option>
-              </select>
-            </div>
+
 
             <div class="card">
               <label class="lbl">☁️ Cloud Save</label>
@@ -763,6 +765,7 @@
           <button id="btn-drawer-admin-users" type="button" class="drawer-item hidden"><span class="ms-ico">manage_accounts</span> User Approvals (Admin)</button>
           <button id="btn-drawer-objects" type="button" class="drawer-item"><span class="ms-ico">view_in_ar</span> Objects</button>
           <button id="btn-drawer-assets" type="button" class="drawer-item hidden"><span class="ms-ico">category</span> Assets</button>
+          <button id="btn-drawer-ai-prompt" type="button" class="drawer-item hidden"><span class="ms-ico">tune</span> AI Prompt</button>
         </div>
       </div>
       <div class="drawer-foot">
@@ -969,6 +972,24 @@
         <button type="button" class="obj-fpill" data-of="custom">Custom</button>
       </div>
       <div id="objects-grid" class="obj-grid"></div>
+    </div>
+  </div>
+
+  <!-- ADMIN AI SYSTEM PROMPT MODAL -->
+  <div id="ai-prompt-modal" class="modal-backdrop hidden">
+    <div class="ai-prompt-modal-card">
+      <div class="obj-modal-head">
+        <h3><span class="ms-ico" style="color:#38bdf8;">tune</span> AI System Prompt (Admin)</h3>
+        <button id="btn-ai-prompt-close" type="button" class="btn-xs">✕</button>
+      </div>
+      <div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
+        <div id="lbl-ai-prompt-status" class="hint" style="font-size:11.5px;color:#94a3b8;">Loading prompt...</div>
+        <textarea id="inp-ai-sys-prompt" class="ai-prompt-textarea" spellcheck="false" placeholder="System prompt for Gemini AI Trip Builder..."></textarea>
+        <div class="row" style="gap:8px;justify-content:flex-end;">
+          <button id="btn-ai-prompt-reset" type="button" class="btn-secondary" style="width:auto;padding:8px 14px;font-size:12px;">↺ Reset Default</button>
+          <button id="btn-ai-prompt-save" type="button" class="btn-primary" style="width:auto;padding:8px 16px;font-size:12px;">💾 Save Prompt</button>
+        </div>
+      </div>
     </div>
   </div>
 
