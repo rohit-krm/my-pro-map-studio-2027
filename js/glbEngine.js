@@ -1319,10 +1319,119 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return renderer.domElement;
   }
 
-  const procCache = new Map();
-  function getProceduralEntry(kind = 'suv') {
+  function addWeddingCarDecor(root, kind, bodyMat) {
     const k = String(kind || 'suv').toLowerCase();
-    if (procCache.has(k)) return procCache.get(k);
+    if (bodyMat) {
+      bodyMat.color.set('#fffdf7');
+      bodyMat.roughness = 0.18;
+      bodyMat.metalness = 0.32;
+    }
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.25, metalness: 0.72 });
+    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.42, metalness: 0.06, emissive: new THREE.Color(0x9a3412), emissiveIntensity: 0.16 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.38, metalness: 0.08, emissive: new THREE.Color(0x854d0e), emissiveIntensity: 0.16 });
+    const roseMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.36, metalness: 0.08, emissive: new THREE.Color(0x881337), emissiveIntensity: 0.20 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.48, metalness: 0.05 });
+    const ribbonRedMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.32, metalness: 0.18 });
+    const flowerMats = [orangeMat, yellowMat, roseMat];
+    const bloomGeo = new THREE.SphereGeometry(0.052, 8, 8);
+    const leafGeo = new THREE.SphereGeometry(0.036, 6, 6);
+
+    const cfg = k === 'sedan'
+      ? { sideX: 0.508, sideY: 0.35, sideLen: 1.98, hoodY: 0.50, hoodZ0: -1.04, hoodZ1: -0.50, frontY: 0.39, frontZ: -1.11, roofY: 0.77, roofZ: 0.05, rearY: 0.50, rearZ: 1.10, halfW: 0.42 }
+      : k === 'auto'
+        ? { sideX: 0.475, sideY: 0.56, sideLen: 1.48, hoodY: 0.61, hoodZ0: -0.96, hoodZ1: -0.68, frontY: 0.43, frontZ: -1.01, roofY: 1.15, roofZ: 0.02, rearY: 0.62, rearZ: 0.85, halfW: 0.36 }
+        : { sideX: 0.526, sideY: 0.45, sideLen: 1.90, hoodY: 0.68, hoodZ0: -0.96, hoodZ1: -0.46, frontY: 0.51, frontZ: -1.04, roofY: 0.97, roofZ: 0.12, rearY: 0.63, rearZ: 1.03, halfW: 0.43 };
+
+    const placeBloom = (x, y, z, idx, sc = 1.0) => {
+      const m = new THREE.Mesh(bloomGeo, flowerMats[idx % flowerMats.length]);
+      m.position.set(x, y, z);
+      m.scale.setScalar(sc);
+      root.add(m);
+      if (idx % 2 === 0) {
+        const lf = new THREE.Mesh(leafGeo, leafMat);
+        lf.position.set(x + (x >= 0 ? 0.032 : -0.032), y - 0.012, z + 0.018);
+        lf.scale.set(1.2, 0.55, 0.9);
+        root.add(lf);
+      }
+    };
+
+    // 1. Subtle champagne-gold side trim strips
+    [-cfg.sideX, cfg.sideX].forEach((sx) => {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.036, cfg.sideLen), goldMat);
+      trim.position.set(sx, cfg.sideY, 0);
+      root.add(trim);
+    });
+
+    // 2. Symmetrical Hood V-Garland (front center -> left & right mirror corners)
+    placeBloom(0, cfg.hoodY + 0.01, cfg.hoodZ0 + 0.03, 2, 1.25);
+    const vSteps = 5;
+    for (let i = 1; i <= vSteps; i++) {
+      const t = i / vSteps;
+      const vx = cfg.halfW * t;
+      const vz = cfg.hoodZ0 + (cfg.hoodZ1 - cfg.hoodZ0) * t;
+      const vy = cfg.hoodY + 0.015 * t;
+      placeBloom(-vx, vy, vz, i, 1.0);
+      placeBloom(vx, vy, vz, i + 1, 1.0);
+    }
+
+    // 3. Festive Side Ribbons (crimson-red & gold along front bonnet edges toward side mirrors)
+    const ribLen = Math.hypot(cfg.halfW, cfg.hoodZ1 - cfg.hoodZ0);
+    const ribAng = Math.atan2(cfg.halfW, cfg.hoodZ1 - cfg.hoodZ0);
+    [-1, 1].forEach((sgn) => {
+      const rRed = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.012, ribLen), ribbonRedMat);
+      rRed.position.set(sgn * cfg.halfW * 0.5, cfg.hoodY + 0.008, (cfg.hoodZ0 + cfg.hoodZ1) * 0.5);
+      rRed.rotation.y = sgn * ribAng;
+      root.add(rRed);
+      const rGold = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, ribLen * 0.96), goldMat);
+      rGold.position.set(sgn * cfg.halfW * 0.52, cfg.hoodY + 0.011, (cfg.hoodZ0 + cfg.hoodZ1) * 0.5);
+      rGold.rotation.y = sgn * ribAng;
+      root.add(rGold);
+    });
+
+    // 4. Front Bumper / Grille Garland
+    const fCount = 8;
+    for (let i = 0; i <= fCount; i++) {
+      const u = i / fCount;
+      const fx = -cfg.halfW + 2 * cfg.halfW * u;
+      const dip = Math.sin(u * Math.PI) * 0.045;
+      placeBloom(fx, cfg.frontY - dip, cfg.frontZ, i, 0.92);
+    }
+
+    // 5. Sculpted Rooftop Floral Bouquet (marigold + crimson roses + green leaves)
+    const bPts = [
+      [0, 0.045, 0, 2, 1.35],
+      [-0.08, 0.02, -0.05, 0, 1.1], [0.08, 0.02, -0.05, 1, 1.1],
+      [-0.08, 0.02, 0.06, 1, 1.1], [0.08, 0.02, 0.06, 0, 1.1],
+      [0, 0.02, -0.10, 0, 1.0], [0, 0.02, 0.10, 2, 1.0],
+      [-0.14, 0.0, 0.0, 2, 0.95], [0.14, 0.0, 0.0, 2, 0.95]
+    ];
+    bPts.forEach(([bx, by, bz, cIdx, sc]) => {
+      placeBloom(bx, cfg.roofY + by, cfg.roofZ + bz, cIdx, sc);
+    });
+    for (let li = 0; li < 6; li++) {
+      const ang = (li / 6) * Math.PI * 2;
+      const lf = new THREE.Mesh(leafGeo, leafMat);
+      lf.position.set(Math.cos(ang) * 0.16, cfg.roofY - 0.005, cfg.roofZ + Math.sin(ang) * 0.14);
+      lf.scale.set(1.3, 0.5, 1.1);
+      root.add(lf);
+    }
+
+    // 6. Festive Rear Trunk Garland
+    const rCount = 8;
+    for (let i = 0; i <= rCount; i++) {
+      const u = i / rCount;
+      const rx = -cfg.halfW + 2 * cfg.halfW * u;
+      const dip = Math.sin(u * Math.PI) * 0.035;
+      placeBloom(rx, cfg.rearY - dip, cfg.rearZ, i + 1, 0.9);
+    }
+  }
+
+  const procCache = new Map();
+  function getProceduralEntry(kind = 'suv', isDecorated = false) {
+    const k = String(kind || 'suv').toLowerCase();
+    const decoEligible = Boolean(isDecorated) && (k === 'suv' || k === 'sedan' || k === 'auto');
+    const cacheKey = decoEligible ? `${k}__wedding` : k;
+    if (procCache.has(cacheKey)) return procCache.get(cacheKey);
     const studio = createStudioScene(true);
     let obj;
     if (k === 'sedan') obj = createProceduralSedan();
@@ -1337,20 +1446,24 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
       const suv = createDefault3DSUV();
       obj = { ...suv, rotors: [], tailRotors: [], strobes: [] };
     }
+    if (decoEligible) {
+      addWeddingCarDecor(obj.root, k, obj.bodyMat);
+    }
     const targetSpan = obj.isTrain ? 2.42 : (obj.isAircraft ? 2.25 : 2.08);
     const wrapper = normalizeModelIntoWrapper(obj.root, targetSpan, studio.shadowMesh);
     studio.scene.add(wrapper);
-    const entry = { studio, obj, wrapper, prevSec: 0 };
-    procCache.set(k, entry);
+    const entry = { studio, obj, wrapper, prevSec: 0, isDecorated: decoEligible };
+    procCache.set(cacheKey, entry);
     return entry;
   }
 
-  function renderProceduralVehicleSnapshot({ kind = 'suv', angRad = 0, sec = 0, tiltDeg = 50, spdFactor = 1, isStopped = false, isNight = false, braking = false, altFrac = 0.5, bodyTint = null }) {
-    const entry = getProceduralEntry(kind);
+  function renderProceduralVehicleSnapshot({ kind = 'suv', angRad = 0, sec = 0, tiltDeg = 50, spdFactor = 1, isStopped = false, isNight = false, braking = false, altFrac = 0.5, bodyTint = null, isDecorated = false }) {
+    const entry = getProceduralEntry(kind, isDecorated);
     const { studio, obj, wrapper } = entry;
     wrapper.rotation.set(0, -angRad, 0);
     if (obj.bodyMat) {
-      if (bodyTint) obj.bodyMat.color.set(bodyTint);
+      if (entry.isDecorated) obj.bodyMat.color.set('#fffdf7');
+      else if (bodyTint) obj.bodyMat.color.set(bodyTint);
       else obj.bodyMat.color.setHex(kind === 'sedan' ? 0x38bdf8 : kind === 'bike' ? 0xe11d48 : 0xf8fafc);
     }
     applyAutoLights(obj.lights, Boolean(isNight), Boolean(braking));

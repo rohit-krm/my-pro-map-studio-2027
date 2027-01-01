@@ -254,6 +254,10 @@
                 <label class="slider-lbl" style="margin-top:8px;">🚗 Object Size <strong id="val-s1-vehsize">1.2x</strong><input id="inp-s1-vehsize" type="range" min="0.4" max="2.5" step="0.05" value="1.2" /></label>
                 <label id="wrap-s1-convoy" class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong id="val-s1-convoy">1</strong><input id="inp-s1-convoy" type="range" min="1" max="7" step="1" value="1" /></label>
                 <label id="wrap-s1-convoygap" class="slider-lbl" style="margin-top:4px;">↔️ Car Gap <strong id="val-s1-convoygap">1.4x</strong><input id="inp-s1-convoygap" type="range" min="0.8" max="2.5" step="0.1" value="1.4" /></label>
+                <label id="wrap-s1-leaddecor" class="row-between" style="margin-top:6px;padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
+                  <span>💐 Decorate Lead Car (Baraat VIP)</span>
+                  <input id="chk-s1-leaddecor" type="checkbox" />
+                </label>
                 <label id="train-coaches-wrap" class="slider-lbl hidden" style="margin-top:6px;">
                   🚆 Coaches <strong id="val-train-coaches">5</strong>
                   <input id="inp-train-coaches" type="range" min="2" max="12" step="1" value="5" />
@@ -306,6 +310,13 @@
                   <label class="slider-lbl" style="margin-top:4px;">〰️ Road Smooth <strong id="val-s1-roadsmooth">0%</strong><input id="inp-s1-roadsmooth" type="range" min="0" max="100" step="5" value="0" /></label>
                 </div>
                 <div id="wrap-s1-lights" style="margin-top:8px;">
+                  <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:8px;">🔦 Vehicle Headlights
+                    <select id="sel-s1-headlights" style="width:100%;margin-top:2px;">
+                      <option value="auto" selected>Auto (Night Only)</option>
+                      <option value="on">Always ON</option>
+                      <option value="off">Always OFF</option>
+                    </select>
+                  </label>
                   <label class="row-between" style="padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
                     <span>💡 Roadside Lights</span>
                     <input id="chk-s1-lights" type="checkbox" />

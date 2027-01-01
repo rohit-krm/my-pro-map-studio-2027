@@ -296,22 +296,25 @@ export function drawNightAtmosphere(ctx, w, h, enabled = false) {
   ctx.restore();
 }
 
-export function drawVehicleHeadlights(ctx, x, y, angRad, scale = 1, isTrain = false) {
+export function drawVehicleHeadlights(ctx, x, y, angRad, scale = 1, isTrain = false, intensity = 1.0) {
+  const k = Math.max(0.2, Math.min(1.0, Number(intensity) || 1.0));
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angRad);
   ctx.globalCompositeOperation = 'screen';
 
-  const beamLen = (isTrain ? 190 : 155) * scale;
-  const spread = (isTrain ? 64 : 52) * scale;
+  const lenScale = 0.58 + 0.42 * k;
+  const spreadScale = 0.68 + 0.32 * k;
+  const beamLen = (isTrain ? 190 : 155) * scale * lenScale;
+  const spread = (isTrain ? 64 : 52) * scale * spreadScale;
   const frontY = (isTrain ? -26 : -22) * scale;
 
   // Dual overlapping xenon headlight cones illuminating the road ahead
   [-6 * scale, 6 * scale].forEach((ox) => {
     const grad = ctx.createLinearGradient(ox, frontY, ox, frontY - beamLen);
-    grad.addColorStop(0, 'rgba(255, 250, 220, 0.88)');
-    grad.addColorStop(0.28, 'rgba(224, 242, 254, 0.46)');
-    grad.addColorStop(0.7, 'rgba(186, 230, 253, 0.16)');
+    grad.addColorStop(0, `rgba(255, 250, 220, ${(0.88 * k).toFixed(3)})`);
+    grad.addColorStop(0.28, `rgba(224, 242, 254, ${(0.46 * k).toFixed(3)})`);
+    grad.addColorStop(0.7, `rgba(186, 230, 253, ${(0.16 * k).toFixed(3)})`);
     grad.addColorStop(1, 'rgba(186, 230, 253, 0)');
 
     ctx.fillStyle = grad;
@@ -325,22 +328,22 @@ export function drawVehicleHeadlights(ctx, x, y, angRad, scale = 1, isTrain = fa
   });
 
   // Grounded warm asphalt contact wash right ahead of bumper
-  const roadWash = ctx.createRadialGradient(0, frontY - 26 * scale, 4 * scale, 0, frontY - 34 * scale, 42 * scale);
-  roadWash.addColorStop(0, 'rgba(254, 249, 195, 0.34)');
-  roadWash.addColorStop(0.55, 'rgba(224, 242, 254, 0.14)');
+  const roadWash = ctx.createRadialGradient(0, frontY - 26 * scale * lenScale, 4 * scale, 0, frontY - 34 * scale * lenScale, 42 * scale * spreadScale);
+  roadWash.addColorStop(0, `rgba(254, 249, 195, ${(0.34 * k).toFixed(3)})`);
+  roadWash.addColorStop(0.55, `rgba(224, 242, 254, ${(0.14 * k).toFixed(3)})`);
   roadWash.addColorStop(1, 'rgba(224, 242, 254, 0)');
   ctx.fillStyle = roadWash;
   ctx.beginPath();
-  ctx.ellipse(0, frontY - 32 * scale, 26 * scale, 38 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, frontY - 32 * scale * lenScale, 26 * scale * spreadScale, 38 * scale * lenScale, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Bright headlight lens flares
-  ctx.fillStyle = 'rgba(255,255,235,0.95)';
+  ctx.fillStyle = `rgba(255,255,235,${(0.95 * (0.45 + 0.55 * k)).toFixed(3)})`;
   ctx.shadowColor = '#fef08a';
-  ctx.shadowBlur = 12;
+  ctx.shadowBlur = Math.round(12 * k);
   ctx.beginPath();
-  ctx.arc(-6.5 * scale, frontY, 3.0 * scale, 0, Math.PI * 2);
-  ctx.arc(6.5 * scale, frontY, 3.0 * scale, 0, Math.PI * 2);
+  ctx.arc(-6.5 * scale, frontY, 3.0 * scale * (0.75 + 0.25 * k), 0, Math.PI * 2);
+  ctx.arc(6.5 * scale, frontY, 3.0 * scale * (0.75 + 0.25 * k), 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
