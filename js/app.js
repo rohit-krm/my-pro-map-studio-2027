@@ -119,6 +119,8 @@ const state = {
     flightColor: '#00f0ff',
     roadPatternSlug: 'road-highway-dark',
     roadLightsOn: false,
+    roadLightStyle: 'wedding_colorful',
+    roadLightGap: 64,
     convoyCount: 1,
     showLabels: false,
     labelFilter: 'popular_cities',
@@ -1738,6 +1740,9 @@ function syncInputs() {
     state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), state.routeMode, state.trip.roadPatternSlug);
   }
   if ($('chk-s1-lights')) $('chk-s1-lights').checked = Boolean(state.trip.roadLightsOn);
+  $('wrap-s1-light-opts')?.classList.toggle('hidden', !state.trip.roadLightsOn);
+  if ($('sel-s1-lightstyle')) $('sel-s1-lightstyle').value = state.trip.roadLightStyle || 'wedding_colorful';
+  if ($('sel-s1-lightgap')) $('sel-s1-lightgap').value = String(state.trip.roadLightGap || 64);
   if ($('inp-s1-convoy')) {
     const cc1 = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1));
     $('inp-s1-convoy').value = cc1;
@@ -1765,6 +1770,7 @@ function syncInputs() {
   $('inp-physics-on').checked = state.camera.physicsOn;
   $('inp-dyn-zoom').checked = state.camera.dynamicZoom;
   $('inp-sound-on').checked = state.camera.soundOn;
+  if (typeof syncSoundToggleUI === 'function') syncSoundToggleUI();
   if ($('sel-bgm-mode')) $('sel-bgm-mode').value = state.camera.bgmMode || 'auto';
   if ($('inp-start-pzoom')) { $('inp-start-pzoom').value = state.start.photoZoom || 1.0; $('val-start-pzoom').textContent = `${(state.start.photoZoom || 1.0).toFixed(1)}x`; }
   if ($('inp-end-pzoom')) { $('inp-end-pzoom').value = state.end.photoZoom || 1.0; $('val-end-pzoom').textContent = `${(state.end.photoZoom || 1.0).toFixed(1)}x`; }
@@ -2003,7 +2009,6 @@ function ensureTrackLayers() {
   if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-rail-full')) map.addSource('ms-rail-full', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
-  if (!map.getSource('ms-lights-src')) map.addSource('ms-lights-src', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-flight-trail')) map.addSource('ms-flight-trail', { type: 'geojson', data: empty });
 
   // CRISP REALISTIC BLACK-AND-WHITE HIGHWAY LAYERS
@@ -2019,48 +2024,79 @@ function ensureTrackLayers() {
   if (!map.getLayer('ms-road-done-line')) {
     map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 4.5, 'line-opacity': 0.78 } });
   }
-  // ZERO-LAG NATIVE WEBGL GPU WEDDING LIGHTS (Full route + zoom-adaptive spacing!)
-  if (!map.getLayer('ms-lights-glow')) {
+  // SHARP OUTSIDE-ROAD 2x HiDPI GPU LIGHT SPRITES (56x42 logical = 112x84 physical; center 24px 100% transparent!)
+  const makeLightSprite = (pairs) => {
+    const cvS = document.createElement('canvas');
+    cvS.width = 112;
+    cvS.height = 84;
+    const c = cvS.getContext('2d');
+    c.scale(2, 2); // 2x HiDPI: logical 56x42
+    c.clearRect(0, 0, 56, 42);
+    const drawPinBulb = (x, y, hex) => {
+      const g = c.createRadialGradient(x, y, 0.5, x, y, 5.5);
+      g.addColorStop(0, hex);
+      g.addColorStop(0.45, hex + '88');
+      g.addColorStop(1, hex + '00');
+      c.fillStyle = g;
+      c.beginPath(); c.arc(x, y, 5.5, 0, Math.PI * 2); c.fill();
+      c.fillStyle = hex;
+      c.beginPath(); c.arc(x, y, 2.6, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#ffffff';
+      c.beginPath(); c.arc(x, y, 1.5, 0, Math.PI * 2); c.fill();
+    };
+    // 2 alternating pairs at x=14 and x=42 strictly on top edge (y=4) & bottom edge (y=38); y=9..33 stays 100% clear!
+    drawPinBulb(14, 4, pairs[0][0]);
+    drawPinBulb(14, 38, pairs[0][1]);
+    drawPinBulb(42, 4, pairs[1][0]);
+    drawPinBulb(42, 38, pairs[1][1]);
+    return c.getImageData(0, 0, 112, 84);
+  };
+  const spriteDefs = {
+    'ms-light-wedding_colorful': [['#ff2e63', '#00f0ff'], ['#facc15', '#22c55e']],
+    'ms-light-golden_lamps': [['#fbbf24', '#f59e0b'], ['#fde047', '#fbbf24']],
+    'ms-light-royal_festive': [['#facc15', '#ef4444'], ['#ef4444', '#facc15']]
+  };
+  Object.entries(spriteDefs).forEach(([imgId, pairs]) => {
+    try {
+      if (!map.hasImage(imgId)) {
+        map.addImage(imgId, makeLightSprite(pairs), { pixelRatio: 2 });
+      }
+    } catch {}
+  });
+  if (!map.getLayer('ms-lights-symbols')) {
     map.addLayer({
-      id: 'ms-lights-glow',
-      type: 'circle',
-      source: 'ms-lights-src',
-      filter: ['<=', ['get', 'minZoom'], ['zoom']],
-      layout: { visibility: 'none' },
-      paint: {
-        'circle-color': ['get', 'color'],
-        'circle-blur': 0.85,
-        'circle-opacity': 0.72,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 7, 13, 9.5, 16, 12]
+      id: 'ms-lights-symbols',
+      type: 'symbol',
+      source: 'ms-road-full',
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 64,
+        'icon-image': 'ms-light-wedding_colorful',
+        'icon-rotation-alignment': 'map',
+        'icon-pitch-alignment': 'map',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'icon-size': 1.0,
+        visibility: 'none'
       }
     });
   }
-  if (!map.getLayer('ms-lights-bulb')) {
+  if (!map.getLayer('ms-lights-rail-l')) {
     map.addLayer({
-      id: 'ms-lights-bulb',
-      type: 'circle',
-      source: 'ms-lights-src',
-      filter: ['<=', ['get', 'minZoom'], ['zoom']],
-      layout: { visibility: 'none' },
-      paint: {
-        'circle-color': ['get', 'color'],
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2.6, 13, 3.6, 16, 4.5],
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 0.7
-      }
+      id: 'ms-lights-rail-l',
+      type: 'line',
+      source: 'ms-road-full',
+      layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#facc15', 'line-width': 2.2, 'line-offset': -9.5, 'line-blur': 1.2, 'line-opacity': 0.92 }
     });
   }
-  if (!map.getLayer('ms-lights-core')) {
+  if (!map.getLayer('ms-lights-rail-r')) {
     map.addLayer({
-      id: 'ms-lights-core',
-      type: 'circle',
-      source: 'ms-lights-src',
-      filter: ['<=', ['get', 'minZoom'], ['zoom']],
-      layout: { visibility: 'none' },
-      paint: {
-        'circle-color': '#ffffff',
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 1.0, 13, 1.4, 16, 1.8]
-      }
+      id: 'ms-lights-rail-r',
+      type: 'line',
+      source: 'ms-road-full',
+      layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#00f0ff', 'line-width': 2.2, 'line-offset': 9.5, 'line-blur': 1.2, 'line-opacity': 0.92 }
     });
   }
 
@@ -2108,68 +2144,22 @@ function syncStageGeoJsonSources() {
   const segs = state.legSegments || [];
   const roadFeatures = [];
   const railFeatures = [];
-  const lightFeatures = [];
-  const lightPalette = ['#ff2e63', '#facc15', '#00f0ff', '#22c55e', '#a855f7', '#fb923c'];
-  const baseStepKm = 0.032; // 32m base spacing along entire road/bike route
-  const offsetM = 13;
-
   segs.forEach((sg) => {
     if (!Array.isArray(sg.coords) || sg.coords.length < 2) return;
     const feat = { type: 'Feature', geometry: { type: 'LineString', coordinates: sg.coords } };
-    if (sg.mode === 'road' || sg.mode === 'bike') {
-      roadFeatures.push(feat);
-      // Precompute GPU wedding lights along BOTH shoulders across the entire stage ONCE
-      const segTbl = buildRouteTable(sg.coords);
-      const totalSegKm = segTbl.totalKm || 0;
-      const count = Math.min(3600, Math.floor(totalSegKm / baseStepKm));
-      for (let i = 0; i <= count; i++) {
-        const pKm = i * baseStepKm;
-        const p0 = sampleAtKm(segTbl, pKm);
-        const p1 = sampleAtKm(segTbl, Math.min(totalSegKm, pKm + 0.02));
-        if (!p0 || !p1) continue;
-        const cosLat = Math.max(0.2, Math.cos((p0.lat * Math.PI) / 180));
-        const dxM = (p1.lng - p0.lng) * 111320 * cosLat;
-        const dyM = (p1.lat - p0.lat) * 111320;
-        const lenM = Math.hypot(dxM, dyM) || 1;
-        // Perpendicular unit vector in meters
-        const nxM = -dyM / lenM;
-        const nyM = dxM / lenM;
-        const dLng = (nxM * offsetM) / (111320 * cosLat);
-        const dLat = (nyM * offsetM) / 111320;
-
-        const minZoom = (i % 16 === 0) ? 9.0
-          : (i % 8 === 0) ? 10.8
-          : (i % 4 === 0) ? 12.2
-          : (i % 2 === 0) ? 13.6
-          : 15.0;
-
-        lightFeatures.push(
-          {
-            type: 'Feature',
-            properties: { color: lightPalette[i % lightPalette.length], minZoom },
-            geometry: { type: 'Point', coordinates: [p0.lng + dLng, p0.lat + dLat] }
-          },
-          {
-            type: 'Feature',
-            properties: { color: lightPalette[(i + 3) % lightPalette.length], minZoom },
-            geometry: { type: 'Point', coordinates: [p0.lng - dLng, p0.lat - dLat] }
-          }
-        );
-      }
-    } else if (sg.mode === 'train') {
-      railFeatures.push(feat);
-    }
+    if (sg.mode === 'road' || sg.mode === 'bike') roadFeatures.push(feat);
+    else if (sg.mode === 'train') railFeatures.push(feat);
   });
   map.getSource('ms-road-full')?.setData({ type: 'FeatureCollection', features: roadFeatures });
   map.getSource('ms-rail-full')?.setData({ type: 'FeatureCollection', features: railFeatures });
-  map.getSource('ms-lights-src')?.setData({ type: 'FeatureCollection', features: lightFeatures });
   stageSourcesSynced = true;
 }
 
 let lastFlightColApplied = '';
-function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], flightColor = '#00f0ff', showLights = false) {
+let lastLightsCfgSig = '';
+function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], flightColor = '#00f0ff', lightsCfg = null) {
   if (!map) return;
-  if (!map.getSource('ms-road-full') || !map.getLayer('ms-rail-ballast') || !map.getLayer('ms-flight-core') || !map.getLayer('ms-lights-glow')) {
+  if (!map.getSource('ms-road-full') || !map.getLayer('ms-rail-ballast') || !map.getLayer('ms-flight-core') || !map.getLayer('ms-lights-symbols')) {
     try { ensureTrackLayers(); } catch { return; }
   }
   if (!stageSourcesSynced) syncStageGeoJsonSources();
@@ -2177,13 +2167,44 @@ function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], 
   const roadIds = ['ms-road-casing', 'ms-road-asphalt', 'ms-road-dash', 'ms-road-done-line'];
   const railIds = ['ms-rail-ballast', 'ms-rail-ties', 'ms-rail-steel-outer', 'ms-rail-steel-inner', 'ms-rail-done-glow'];
   const flightIds = ['ms-flight-glow', 'ms-flight-mid', 'ms-flight-core'];
-  const lightIds = ['ms-lights-glow', 'ms-lights-bulb', 'ms-lights-core'];
 
   roadIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isRoadLike ? 'visible' : 'none'); });
   railIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'train' ? 'visible' : 'none'); });
   flightIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'flight' ? 'visible' : 'none'); });
-  const lightsVis = (isRoadLike && showLights) ? 'visible' : 'none';
-  lightIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', lightsVis); });
+
+  const lightsOn = Boolean(isRoadLike && lightsCfg && lightsCfg.active);
+  const lStyle = lightsCfg?.style || 'wedding_colorful';
+  const lGap = Math.max(32, Math.min(120, Number(lightsCfg?.gap) || 64));
+  const lRw = Math.max(0.6, Math.min(1.8, Number(lightsCfg?.roadWidth) || 1.0));
+  const isNeonRails = lightsOn && lStyle === 'neon_rails';
+  const isSpriteLights = lightsOn && !isNeonRails;
+
+  if (map.getLayer('ms-lights-symbols')) {
+    map.setLayoutProperty('ms-lights-symbols', 'visibility', isSpriteLights ? 'visible' : 'none');
+  }
+  if (map.getLayer('ms-lights-rail-l')) {
+    map.setLayoutProperty('ms-lights-rail-l', 'visibility', isNeonRails ? 'visible' : 'none');
+  }
+  if (map.getLayer('ms-lights-rail-r')) {
+    map.setLayoutProperty('ms-lights-rail-r', 'visibility', isNeonRails ? 'visible' : 'none');
+  }
+  if (lightsOn) {
+    const sig = `${lStyle}|${lGap}|${lRw.toFixed(2)}`;
+    if (lastLightsCfgSig !== sig) {
+      lastLightsCfgSig = sig;
+      if (isNeonRails) {
+        const off = 9.5 * lRw;
+        try { map.setPaintProperty('ms-lights-rail-l', 'line-offset', -off); } catch {}
+        try { map.setPaintProperty('ms-lights-rail-r', 'line-offset', off); } catch {}
+      } else {
+        const imgKey = ['wedding_colorful', 'golden_lamps', 'royal_festive'].includes(lStyle) ? `ms-light-${lStyle}` : 'ms-light-wedding_colorful';
+        const iconSz = Math.max(0.7, Math.min(1.45, 0.88 + (lRw - 1) * 0.45));
+        try { map.setLayoutProperty('ms-lights-symbols', 'icon-image', imgKey); } catch {}
+        try { map.setLayoutProperty('ms-lights-symbols', 'symbol-spacing', lGap); } catch {}
+        try { map.setLayoutProperty('ms-lights-symbols', 'icon-size', iconSz); } catch {}
+      }
+    }
+  }
 
   if (!pickTarget) {
     if (map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'none');
@@ -2259,7 +2280,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].roadLightStyle = state.trip.roadLightStyle || 'wedding_colorful'; segs[0].roadLightGap = Number(state.trip.roadLightGap) || 64; segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
@@ -2295,6 +2316,8 @@ async function rebuildRoute() {
       flightColor: lg.flightColor || '#00f0ff',
       roadPatternSlug: lg.roadPatternSlug || getDefaultRoadPatternSlug(lg.mode || 'road'),
       roadLightsOn: Boolean(lg.roadLightsOn),
+      roadLightStyle: lg.roadLightStyle || 'wedding_colorful',
+      roadLightGap: Number(lg.roadLightGap) || 64,
       convoyCount: Math.max(1, Math.min(7, Number(lg.convoyCount) || 1)),
       showLabels: Boolean(lg.showLabels),
       labelFilter: lg.labelFilter || 'popular_cities',
@@ -2721,6 +2744,7 @@ $('btn-glb-clear').addEventListener('click', async () => { state.vehicle.customT
 
 const previewFrame = $('preview-frame');
 previewFrame.addEventListener('pointerdown', (e) => {
+  if (e.target && typeof e.target.closest === 'function' && e.target.closest('button, input, select, .fs-exit-btn, .fs-playback-bar, .fs-topbar, .fs-controls')) return;
   if (pickTarget) return;
   const r = previewFrame.getBoundingClientRect();
   const mx = ((e.clientX - r.left) / r.width) * logicalW;
@@ -3456,7 +3480,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       }
     }
   } else if (curMode === 'road' || curMode === 'bike') {
-    setTrackModeVisibility('road', doneCoords, [], '#00f0ff', baraatLightsActive);
+    const lStyleNow = activeSegNow?.roadLightStyle || state.trip.roadLightStyle || 'wedding_colorful';
+    const lGapNow = Number(activeSegNow?.roadLightGap) || Number(state.trip.roadLightGap) || 64;
+    setTrackModeVisibility('road', doneCoords, [], '#00f0ff', { active: baraatLightsActive, style: lStyleNow, gap: lGapNow, roadWidth: activeRoadW });
   } else if (curMode === 'train') {
     setTrackModeVisibility('train', doneCoords);
   } else if (curMode === 'walk') {
@@ -3833,24 +3859,100 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 // ==============================================================================
 // 8. PLAYBACK + EXACT OLD-APP TRUE 2x HIDPI 30/60FPS MP4 EXPORT (WAIT TILES!)
 // ==============================================================================
+let lastAudioPhase = null;
+function syncSoundToggleUI() {
+  const on = Boolean(state.camera.soundOn);
+  const icoName = on ? 'volume_up' : 'volume_off';
+  ['btn-sound-toggle', 'btn-fs-sound'].forEach((id) => {
+    const ico = $(id)?.querySelector('.ms-ico');
+    if (ico) ico.textContent = icoName;
+  });
+  if ($('inp-sound-on')) $('inp-sound-on').checked = on;
+}
+function syncLivePhaseSfx(secNow) {
+  if (!playing || !state.camera.soundOn || exporting) return;
+  const hookDur = getHookDur();
+  const glideDur = state.hook.enabled ? state.trip.glideSec : 0;
+  const driveTotal = getTotalStagesDriveSec() + getSponsorOrbitTotalSec();
+  let phase = 'drive';
+  if (secNow < hookDur) phase = 'hook';
+  else if (secNow < hookDur + glideDur) phase = 'glide';
+  else if (secNow >= hookDur + glideDur + driveTotal) phase = 'outro';
+
+  if (phase !== lastAudioPhase) {
+    const prev = lastAudioPhase;
+    lastAudioPhase = phase;
+    if (phase === 'hook') {
+      try { soundEngine.stopEngine(); soundEngine.playHookRiser(Math.min(2.2, Math.max(1.1, hookDur - 0.15))); } catch {}
+    } else if ((phase === 'glide' || phase === 'drive') && prev === 'hook') {
+      try { soundEngine.playWhoosh(); } catch {}
+    } else if (phase === 'outro') {
+      try {
+        soundEngine.stopEngine();
+        if (state.outro?.enabled !== false) {
+          soundEngine.playWhoosh();
+          setTimeout(() => { try { soundEngine.playPop(); } catch {} }, 80);
+        }
+      } catch {}
+    }
+  }
+}
 function loop(ts) {
   if (!playing) return;
   const dt = Math.min(0.05, Math.max(0.004, (ts - lastFrameTs) / 1000));
   curSec += dt;
   lastFrameTs = ts;
+  syncLivePhaseSfx(curSec);
   if (curSec >= getTotalSec()) { curSec = getTotalSec(); renderFrame(curSec, false, dt); stopPlayback(); return; }
   renderFrame(curSec, false, dt);
   rafId = requestAnimationFrame(loop);
 }
-function stopPlayback() { playing = false; cancelAnimationFrame(rafId); soundEngine.stopEngine(); $('btn-play').textContent = '▶ Play'; if ($('btn-fs-play')) $('btn-fs-play').textContent = '▶ Play'; }
+function stopPlayback() {
+  playing = false;
+  lastAudioPhase = null;
+  cancelAnimationFrame(rafId);
+  try { soundEngine.stopEngine(); } catch {}
+  $('btn-play').textContent = '▶ Play';
+  if ($('btn-fs-play')) $('btn-fs-play').textContent = '▶ Play';
+}
 $('btn-play').addEventListener('click', () => {
   if (playing) { stopPlayback(); return; }
+  // Synchronously unlock Web Audio inside user gesture!
+  try {
+    soundEngine.setEnabled(state.camera.soundOn);
+    if (state.camera.soundOn) soundEngine.unlock();
+  } catch {}
   if (curSec >= getTotalSec() - 0.1) curSec = 0;
-  playing = true; lastFrameTs = performance.now(); $('btn-play').textContent = '❚❚ Pause'; if ($('btn-fs-play')) $('btn-fs-play').textContent = '❚❚ Pause';
-  try { soundEngine.setEnabled(state.camera.soundOn); } catch {}
+  lastAudioPhase = null;
+  playing = true;
+  lastFrameTs = performance.now();
+  $('btn-play').textContent = '❚❚ Pause';
+  if ($('btn-fs-play')) $('btn-fs-play').textContent = '❚❚ Pause';
+  syncLivePhaseSfx(curSec);
   rafId = requestAnimationFrame(loop);
 });
-$('btn-replay').addEventListener('click', () => { curSec = 0; stopPlayback(); $('btn-play').click(); });
+$('btn-replay').addEventListener('click', () => {
+  try {
+    soundEngine.setEnabled(state.camera.soundOn);
+    if (state.camera.soundOn) soundEngine.unlock();
+  } catch {}
+  curSec = 0;
+  stopPlayback();
+  $('btn-play').click();
+});
+const toggleLiveSound = () => {
+  state.camera.soundOn = !state.camera.soundOn;
+  syncSoundToggleUI();
+  try {
+    soundEngine.setEnabled(state.camera.soundOn);
+    if (state.camera.soundOn) soundEngine.unlock();
+    else soundEngine.stopEngine();
+  } catch {}
+  markDirty();
+  toast(state.camera.soundOn ? '🔊 Live Audio ON' : '🔇 Live Audio Muted');
+};
+$('btn-sound-toggle')?.addEventListener('click', toggleLiveSound);
+$('btn-fs-sound')?.addEventListener('click', toggleLiveSound);
 $('scrubber').addEventListener('input', (e) => { stopPlayback(); curSec = (Number(e.target.value) / 1000) * getTotalSec(); renderFrame(curSec, true, 0.033); });
 
 function createExportBgHelper() {
@@ -4425,7 +4527,20 @@ $('sel-s1-pattern')?.addEventListener('change', (e) => {
 });
 $('chk-s1-lights')?.addEventListener('change', (e) => {
   state.trip.roadLightsOn = e.target.checked;
+  $('wrap-s1-light-opts')?.classList.toggle('hidden', !state.trip.roadLightsOn);
   if (state.legSegments?.[0]) state.legSegments[0].roadLightsOn = state.trip.roadLightsOn;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('sel-s1-lightstyle')?.addEventListener('change', (e) => {
+  state.trip.roadLightStyle = e.target.value || 'wedding_colorful';
+  if (state.legSegments?.[0]) state.legSegments[0].roadLightStyle = state.trip.roadLightStyle;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('sel-s1-lightgap')?.addEventListener('change', (e) => {
+  state.trip.roadLightGap = Number(e.target.value) || 64;
+  if (state.legSegments?.[0]) state.legSegments[0].roadLightGap = state.trip.roadLightGap;
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
@@ -5049,9 +5164,10 @@ function renderLegsList() {
         <span class="acc-meta">${(() => { const rg = getStageVideoTimeRanges()[idx + 1]; return rg ? `${fmtMinSec(rg.startSec)}–${fmtMinSec(rg.endSec)} • ${rg.durSec}s` : `${Math.round(lg.durSec || 12)}s`; })()}</span>
       </div>
       <div class="stop-card acc-body ${isOpen ? '' : 'collapsed'}">
-        <div class="stage-tabs" data-stage-tabs="${lg.id}" style="grid-template-columns:repeat(4,minmax(0,1fr));">
+        <div class="stage-tabs" data-stage-tabs="${lg.id}" style="grid-template-columns:repeat(5,minmax(0,1fr));">
           <button type="button" class="stage-tab-btn ${activeTab === 'route' ? 'active' : ''}" data-stab="route">Route</button>
           <button type="button" class="stage-tab-btn ${(activeTab === 'look' || activeTab === 'shot') ? 'active' : ''}" data-stab="look">Look</button>
+          <button type="button" class="stage-tab-btn ${activeTab === 'road' ? 'active' : ''}" data-stab="road">Road</button>
           <button type="button" class="stage-tab-btn ${activeTab === 'trip' ? 'active' : ''}" data-stab="trip">Trip</button>
           <button type="button" class="stage-tab-btn ${activeTab === 'labels' ? 'active' : ''}" data-stab="labels">Labels</button>
         </div>
@@ -5097,20 +5213,7 @@ function renderLegsList() {
             <button type="button" class="btn-xs btn-danger ${glbEngine.hasStageGlb(lg.id) ? '' : 'hidden'}" data-act="leg-glb-clear" title="Remove Stage .GLB">✕</button>
           </div>
           <label class="slider-lbl" style="margin-top:8px;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
-          ${(modeNow === 'road' || modeNow === 'bike' || modeNow === 'train') ? `
-          <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
-            <label style="flex:1;font-size:10px;color:#94a3b8;">Road Pattern
-              <select data-k="roadPatternSlug" style="width:100%;margin-top:2px;">
-                ${getRoadPatternOptionsForMode(modeNow === 'bike' ? 'road' : modeNow).map((p) => `<option value="${p.slug}" ${(lg.roadPatternSlug || getDefaultRoadPatternSlug(modeNow === 'bike' ? 'road' : modeNow)) === p.slug ? 'selected' : ''}>${p.name}</option>`).join('')}
-              </select>
-            </label>
-            ${(modeNow === 'road' || modeNow === 'bike') ? `
-            <label class="row-between" style="width:94px;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-              <span>💡 Lights</span>
-              <input type="checkbox" data-k="roadLightsOn" ${lg.roadLightsOn ? 'checked' : ''} />
-            </label>` : ''}
-          </div>
-          <label class="slider-lbl" style="margin-top:6px;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>` : ''}
+
           ${(modeNow === 'road' || modeNow === 'bike') ? `
           <label class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong>${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}</strong><input type="range" data-k="convoyCount" min="1" max="7" step="1" value="${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}" /></label>` : ''}
           ${modeNow === 'train' ? `
@@ -5147,7 +5250,42 @@ function renderLegsList() {
           </div>
         </div>
 
-        <!-- TAB 3: TRIP -->
+        <!-- TAB 3: ROAD (DEDICATED ROAD DECORATION & OUTSIDE-ROAD GPU LIGHTS) -->
+        <div class="stage-tab-pane ${activeTab === 'road' ? '' : 'hidden'}" data-spane="road">
+          ${(modeNow === 'road' || modeNow === 'bike' || modeNow === 'train') ? `
+          <label style="display:block;font-size:10px;color:#94a3b8;">Road Type / Pattern
+            <select data-k="roadPatternSlug" style="width:100%;margin-top:2px;">
+              ${getRoadPatternOptionsForMode(modeNow === 'bike' ? 'road' : modeNow).map((p) => `<option value="${p.slug}" ${(lg.roadPatternSlug || getDefaultRoadPatternSlug(modeNow === 'bike' ? 'road' : modeNow)) === p.slug ? 'selected' : ''}>${p.name}</option>`).join('')}
+            </select>
+          </label>
+          <label class="slider-lbl" style="margin-top:8px;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>` : '<div class="hint" style="padding:6px 0;">Road decoration applies to Car, Bike, and Train stages.</div>'}
+          ${(modeNow === 'road' || modeNow === 'bike') ? `
+          <div style="margin-top:8px;">
+            <label class="row-between" style="padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
+              <span>💡 Roadside Lights</span>
+              <input type="checkbox" data-k="roadLightsOn" ${lg.roadLightsOn ? 'checked' : ''} />
+            </label>
+            <div class="${lg.roadLightsOn ? '' : 'hidden'}" data-role="light-opts" style="margin-top:8px;">
+              <label style="display:block;font-size:10px;color:#94a3b8;">Light Style
+                <select data-k="roadLightStyle" style="width:100%;margin-top:2px;">
+                  <option value="wedding_colorful" ${(!lg.roadLightStyle || lg.roadLightStyle === 'wedding_colorful') ? 'selected' : ''}>🎉 Wedding Colorful</option>
+                  <option value="golden_lamps" ${lg.roadLightStyle === 'golden_lamps' ? 'selected' : ''}>🏮 Golden Street Lamps</option>
+                  <option value="royal_festive" ${lg.roadLightStyle === 'royal_festive' ? 'selected' : ''}>👑 Royal Festive</option>
+                  <option value="neon_rails" ${lg.roadLightStyle === 'neon_rails' ? 'selected' : ''}>⚡ Neon Edge Rails</option>
+                </select>
+              </label>
+              <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">Light Gap
+                <select data-k="roadLightGap" style="width:100%;margin-top:2px;">
+                  <option value="42" ${Number(lg.roadLightGap) === 42 ? 'selected' : ''}>Tight (42px)</option>
+                  <option value="64" ${(!lg.roadLightGap || Number(lg.roadLightGap) === 64) ? 'selected' : ''}>Balanced (64px)</option>
+                  <option value="92" ${Number(lg.roadLightGap) === 92 ? 'selected' : ''}>Wide (92px)</option>
+                </select>
+              </label>
+            </div>
+          </div>` : ''}
+        </div>
+
+        <!-- TAB 4: TRIP -->
         <div class="stage-tab-pane ${activeTab === 'trip' ? '' : 'hidden'}" data-spane="trip">
           <div class="row" style="gap:6px;">
             <label style="flex:1;font-size:10px;color:#94a3b8;">🕐 Start Time
@@ -5305,7 +5443,14 @@ function renderLegsList() {
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1][k] = lg[k];
         } else if (k === 'roadLightsOn') {
           lg.roadLightsOn = Boolean(e.target.checked);
+          wrap.querySelector('[data-role="light-opts"]')?.classList.toggle('hidden', !lg.roadLightsOn);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightsOn = lg.roadLightsOn;
+        } else if (k === 'roadLightStyle') {
+          lg.roadLightStyle = e.target.value || 'wedding_colorful';
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightStyle = lg.roadLightStyle;
+        } else if (k === 'roadLightGap') {
+          lg.roadLightGap = Number(e.target.value) || 64;
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].roadLightGap = lg.roadLightGap;
         } else if (k === 'convoyCount') {
           lg.convoyCount = Math.max(1, Math.min(7, parseInt(e.target.value, 10) || 1));
           const stLbl = inp.parentElement.querySelector('strong');
@@ -5600,7 +5745,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -6606,17 +6751,35 @@ document.querySelectorAll('[data-sub5]').forEach((btn) => {
   });
 });
 
-// ⛶ Fullscreen Preview Toggle + Top Exit + Floating Playback Bar (Zero Pin Shift!)
+// ⛶ Fullscreen Preview Toggle + Dedicated exitFullscreenPreview() (Zero Swallow / Zero Pin Shift!)
+function exitFullscreenPreview() {
+  const pf = $('preview-frame');
+  if (pf) pf.classList.remove('is-fullscreen');
+  if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+    document.exitFullscreen().catch(() => {});
+  }
+  const ico = $('btn-fullscreen')?.querySelector('.ms-ico');
+  if (ico) ico.textContent = 'fullscreen';
+  $('btn-fs-exit')?.classList.add('hidden');
+  $('fs-playback-bar')?.classList.add('hidden');
+  const syncSize = () => {
+    try { map?.resize(); } catch {}
+    resizeCanvas();
+    renderFrame(curSec, true, 0.033);
+  };
+  syncSize();
+  setTimeout(syncSize, 80);
+}
 function setPreviewFullscreen(enable) {
   const pf = $('preview-frame');
   if (!pf) return;
-  const isFs = typeof enable === 'boolean'
-    ? (pf.classList.toggle('is-fullscreen', enable), enable)
-    : pf.classList.toggle('is-fullscreen');
+  const wantFs = typeof enable === 'boolean' ? enable : !pf.classList.contains('is-fullscreen');
+  if (!wantFs) { exitFullscreenPreview(); return; }
+  pf.classList.add('is-fullscreen');
   const ico = $('btn-fullscreen')?.querySelector('.ms-ico');
-  if (ico) ico.textContent = isFs ? 'fullscreen_exit' : 'fullscreen';
-  $('btn-fs-exit')?.classList.toggle('hidden', !isFs);
-  $('fs-playback-bar')?.classList.toggle('hidden', !isFs);
+  if (ico) ico.textContent = 'fullscreen_exit';
+  $('btn-fs-exit')?.classList.remove('hidden');
+  $('fs-playback-bar')?.classList.remove('hidden');
   const syncFsSize = () => {
     try { map?.resize(); } catch {}
     resizeCanvas();
@@ -6626,17 +6789,17 @@ function setPreviewFullscreen(enable) {
   setTimeout(syncFsSize, 80);
 }
 $('btn-fullscreen')?.addEventListener('click', () => setPreviewFullscreen());
-$('btn-fs-exit')?.addEventListener('click', () => setPreviewFullscreen(false));
-$('btn-fs-play')?.addEventListener('click', () => $('btn-play')?.click());
-$('btn-fs-replay')?.addEventListener('click', () => $('btn-replay')?.click());
+$('btn-fs-exit')?.addEventListener('click', (e) => { e.stopPropagation(); exitFullscreenPreview(); });
+$('btn-fs-play')?.addEventListener('click', (e) => { e.stopPropagation(); $('btn-play')?.click(); });
+$('btn-fs-replay')?.addEventListener('click', (e) => { e.stopPropagation(); $('btn-replay')?.click(); });
 $('fs-scrubber')?.addEventListener('input', (e) => {
   stopPlayback();
   curSec = (Number(e.target.value) / 1000) * getTotalSec();
   renderFrame(curSec, true, 0.033);
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('preview-frame')?.classList.contains('is-fullscreen')) {
-    setPreviewFullscreen(false);
+  if (e.key === 'Escape' && ($('preview-frame')?.classList.contains('is-fullscreen') || document.fullscreenElement)) {
+    exitFullscreenPreview();
   }
 });
 

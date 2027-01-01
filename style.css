@@ -432,8 +432,9 @@ html, body {
 .fs-exit-btn {
   position: fixed;
   top: 14px;
-  right: 16px;
-  z-index: 9600;
+  right: 14px;
+  z-index: 10050;
+  pointer-events: auto;
   border: 1px solid rgba(148, 163, 184, 0.35);
   background: rgba(9, 15, 30, 0.86);
   backdrop-filter: blur(10px);
@@ -454,7 +455,8 @@ html, body {
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
-  z-index: 9600;
+  z-index: 10050;
+  pointer-events: auto;
   width: min(520px, 94vw);
   display: flex;
   align-items: center;

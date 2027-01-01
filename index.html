@@ -158,9 +158,10 @@
               <span id="stage1-acc-meta" class="acc-meta">22s</span>
             </div>
             <div id="stage1-acc-body" class="acc-body">
-              <div class="stage-tabs" data-stage-tabs="s1" style="grid-template-columns:repeat(4,minmax(0,1fr));">
+              <div class="stage-tabs" data-stage-tabs="s1" style="grid-template-columns:repeat(5,minmax(0,1fr));">
                 <button type="button" class="stage-tab-btn active" data-stab="route">Route</button>
                 <button type="button" class="stage-tab-btn" data-stab="look">Look</button>
+                <button type="button" class="stage-tab-btn" data-stab="road">Road</button>
                 <button type="button" class="stage-tab-btn" data-stab="trip">Trip</button>
                 <button type="button" class="stage-tab-btn" data-stab="labels">Labels</button>
               </div>
@@ -223,7 +224,7 @@
                 </div>
               </div>
 
-              <!-- TAB 2: LOOK (MERGED VEHICLE + ROAD + LIGHTS + SHOT/TILT/CAMERA/SOUND) -->
+              <!-- TAB 2: LOOK (VEHICLE + CONVOY + DURATION + ZOOM/TILT + CAMERA + SOUND) -->
               <div class="stage-tab-pane hidden" data-spane="look">
                 <div class="row" style="gap:6px;align-items:flex-end;">
                   <label style="flex:1;font-size:10px;color:#94a3b8;">3D Model
@@ -241,20 +242,6 @@
                   <button id="btn-s1-glb-clear" type="button" class="btn-xs btn-danger hidden" title="Remove Stage 1 .GLB">✕</button>
                 </div>
                 <label class="slider-lbl" style="margin-top:8px;">🚗 Object Size <strong id="val-s1-vehsize">1.2x</strong><input id="inp-s1-vehsize" type="range" min="0.4" max="2.5" step="0.05" value="1.2" /></label>
-                <div id="wrap-s1-pattern" style="margin-top:6px;">
-                  <div class="row" style="gap:6px;align-items:flex-end;">
-                    <label style="flex:1;font-size:10px;color:#94a3b8;">Road Pattern
-                      <select id="sel-s1-pattern" style="width:100%;margin-top:2px;">
-                        <option value="road-highway-dark">Dark Highway</option>
-                      </select>
-                    </label>
-                    <label id="wrap-s1-lights" class="row-between" style="width:94px;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-                      <span>💡 Lights</span>
-                      <input id="chk-s1-lights" type="checkbox" />
-                    </label>
-                  </div>
-                  <label class="slider-lbl" style="margin-top:6px;">🛣️ Road Width <strong id="val-s1-roadw">1.0x</strong><input id="inp-s1-roadw" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /></label>
-                </div>
                 <label id="wrap-s1-convoy" class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong id="val-s1-convoy">1</strong><input id="inp-s1-convoy" type="range" min="1" max="7" step="1" value="1" /></label>
                 <label id="train-coaches-wrap" class="slider-lbl hidden" style="margin-top:6px;">
                   🚆 Coaches <strong id="val-train-coaches">5</strong>
@@ -265,7 +252,6 @@
                   <input id="inp-s1-flightcol" type="color" value="#00f0ff" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
                 </label>
 
-                <!-- MERGED SHOT CONTROLS: DURATION, MAP ZOOM, MAP TILT, CAMERA, SOUND -->
                 <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1a2944;">
                   <label class="slider-lbl">⏱️ Duration (s) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
                   <div class="row" style="margin-top:6px;gap:8px;">
@@ -293,7 +279,42 @@
                 </div>
               </div>
 
-              <!-- TAB 3: TRIP -->
+              <!-- TAB 3: ROAD (DEDICATED ROAD DECORATION & OUTSIDE-ROAD GPU LIGHTS) -->
+              <div class="stage-tab-pane hidden" data-spane="road">
+                <div id="wrap-s1-pattern">
+                  <label style="display:block;font-size:10px;color:#94a3b8;">Road Type / Pattern
+                    <select id="sel-s1-pattern" style="width:100%;margin-top:2px;">
+                      <option value="road-highway-dark">Dark Highway</option>
+                    </select>
+                  </label>
+                  <label class="slider-lbl" style="margin-top:8px;">🛣️ Road Width <strong id="val-s1-roadw">1.0x</strong><input id="inp-s1-roadw" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /></label>
+                </div>
+                <div id="wrap-s1-lights" style="margin-top:8px;">
+                  <label class="row-between" style="padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
+                    <span>💡 Roadside Lights</span>
+                    <input id="chk-s1-lights" type="checkbox" />
+                  </label>
+                  <div id="wrap-s1-light-opts" class="hidden" style="margin-top:8px;">
+                    <label style="display:block;font-size:10px;color:#94a3b8;">Light Style
+                      <select id="sel-s1-lightstyle" style="width:100%;margin-top:2px;">
+                        <option value="wedding_colorful">🎉 Wedding Colorful</option>
+                        <option value="golden_lamps">🏮 Golden Street Lamps</option>
+                        <option value="royal_festive">👑 Royal Festive</option>
+                        <option value="neon_rails">⚡ Neon Edge Rails</option>
+                      </select>
+                    </label>
+                    <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">Light Gap
+                      <select id="sel-s1-lightgap" style="width:100%;margin-top:2px;">
+                        <option value="42">Tight (42px)</option>
+                        <option value="64" selected>Balanced (64px)</option>
+                        <option value="92">Wide (92px)</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- TAB 4: TRIP -->
               <div class="stage-tab-pane hidden" data-spane="trip">
                 <div class="row-between" style="padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;">
                   <span class="hint">🕐 Start Time</span>
@@ -309,7 +330,7 @@
                 </div>
               </div>
 
-              <!-- TAB 4: LABELS -->
+              <!-- TAB 5: LABELS -->
               <div class="stage-tab-pane hidden" data-spane="labels">
                 <label class="row-between" style="padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
                   <span>🏷️ Show Labels</span>
@@ -641,6 +662,7 @@
             <div id="fs-playback-bar" class="fs-playback-bar hidden">
               <button id="btn-fs-play" type="button" class="btn-primary btn-play-compact"><span class="ms-ico">play_arrow</span> Play</button>
               <button id="btn-fs-replay" type="button" class="btn-icon-sq" title="Replay"><span class="ms-ico">replay</span></button>
+              <button id="btn-fs-sound" type="button" class="btn-icon-sq" title="Toggle Live Audio"><span class="ms-ico">volume_up</span></button>
               <input id="fs-scrubber" type="range" min="0" max="1000" value="0" class="scrubber-inline" />
               <span id="fs-timecode" class="tc-badge">0.0s / 28.0s</span>
             </div>
@@ -675,6 +697,7 @@
         <div class="playback-bar">
           <button id="btn-play" type="button" class="btn-primary btn-play-compact"><span class="ms-ico">play_arrow</span> Play</button>
           <button id="btn-replay" type="button" class="btn-icon-sq" title="Replay"><span class="ms-ico">replay</span></button>
+          <button id="btn-sound-toggle" type="button" class="btn-icon-sq" title="Toggle Live Audio"><span class="ms-ico">volume_up</span></button>
           <button id="btn-fullscreen" type="button" class="btn-icon-sq" title="Fullscreen Preview"><span class="ms-ico">fullscreen</span></button>
           <input id="scrubber" type="range" min="0" max="1000" value="0" class="scrubber-inline" />
           <span id="timecode-badge" class="tc-badge">0.0s / 28.0s</span>

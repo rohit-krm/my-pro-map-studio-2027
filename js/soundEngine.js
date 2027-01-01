@@ -508,11 +508,36 @@ export function createSoundEngine() {
     o.start(); o.stop(ac.currentTime + 0.04);
   }
 
+  function unlock() {
+    const ac = ensureLiveCtx();
+    if (!ac) return;
+    try {
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+      const buf = ac.createBuffer(1, 1, ac.sampleRate);
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.connect(ac.destination);
+      src.start(0);
+    } catch {}
+  }
+
+  function playHookRiser(dur = 2.0) {
+    if (!enabled) return;
+    const ac = ensureLiveCtx();
+    if (!ac || !noiseBuf) return;
+    try {
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+      triggerHookRiserAt(ac, masterGain, noiseBuf, ac.currentTime, Math.max(0.8, Math.min(3.5, Number(dur) || 2.0)));
+    } catch {}
+  }
+
   return {
+    unlock,
     updateLive,
     stopEngine,
     playClockTick,
     playSponsorChime,
+    playHookRiser,
     playWhoosh,
     playPop,
     playTurbo,
