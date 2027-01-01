@@ -89,13 +89,18 @@ function normalizeModelIntoWrapper(model, targetMaxDim, shadowMesh = null) {
   const normScale = targetMaxDim / maxDim;
 
   model.scale.setScalar(normScale);
-  model.position.sub(center.multiplyScalar(normScale));
+  // Lock vehicle wheels flat onto ground plane y = 0 (zero nose-dive or floating)
+  model.position.set(
+    -center.x * normScale,
+    -box.min.y * normScale,
+    -center.z * normScale
+  );
   wrapper.add(model);
+  wrapper.userData.visualCenterY = Math.max(0.18, (size.y * normScale) * 0.42);
 
   if (shadowMesh) {
-    const halfH = (size.y * normScale) * 0.5;
-    shadowMesh.position.y = -halfH - 0.03;
-    const footprint = Math.max(0.75, Math.min(1.35, Math.max(size.x, size.z) * normScale * 0.62));
+    shadowMesh.position.y = 0.005;
+    const footprint = Math.max(0.78, Math.min(1.42, Math.max(size.x, size.z) * normScale * 0.64));
     shadowMesh.scale.set(footprint, footprint, 1);
   }
   return wrapper;
@@ -1256,20 +1261,28 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return Boolean(stageKey && stageGlbs.get(stageKey)?.isRemote);
   }
 
-  function positionCameraForTilt(cam, tiltDeg = 48, dist = 3.65) {
-    const clamped = Math.max(0, Math.min(65, Number(tiltDeg) || 0));
-    if (clamped < 2) {
+  function positionCameraForTilt(cam, tiltDeg = 48, dist = 3.65, mapFovDeg = 36.87, carOffsetPct = 50, targetY = 0.28) {
+    const fovDeg = Math.max(20, Math.min(60, Number(mapFovDeg) || 36.87));
+    if (Math.abs(cam.fov - fovDeg) > 0.05) {
+      cam.fov = fovDeg;
+      cam.updateProjectionMatrix();
+    }
+    const carOff = Number.isFinite(Number(carOffsetPct)) ? Number(carOffsetPct) : 50;
+    const offsetPitchAdjust = ((carOff - 50) / 50) * (fovDeg * 0.42);
+    const effTilt = Math.max(0, Math.min(72, (Number(tiltDeg) || 0) - offsetPitchAdjust));
+    const ty = Number.isFinite(Number(targetY)) ? Number(targetY) : 0.28;
+    if (effTilt < 2) {
       cam.up.set(0, 0, -1);
-      cam.position.set(0, dist, 0.001);
+      cam.position.set(0, ty + dist, 0.001);
     } else {
       cam.up.set(0, 1, 0);
-      const tiltRad = THREE.MathUtils.degToRad(clamped);
-      cam.position.set(0, Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
+      const tiltRad = THREE.MathUtils.degToRad(effTilt);
+      cam.position.set(0, ty + Math.cos(tiltRad) * dist, Math.sin(tiltRad) * dist);
     }
-    cam.lookAt(0, 0, 0);
+    cam.lookAt(0, ty, 0);
   }
 
-  function renderMainSnapshot({ angRad, sec, tiltDeg, rotOffset, animOn, animSpeed, spdFactor, isStopped, isNight = false, braking = false, stageKey = null }) {
+  function renderMainSnapshot({ angRad, sec, tiltDeg, rotOffset, animOn, animSpeed, spdFactor, isStopped, isNight = false, braking = false, stageKey = null, mapFovDeg = 36.87, carOffsetPct = 50 }) {
     const stEntry = stageKey ? stageGlbs.get(stageKey) : null;
     const activeRoot = stEntry ? stEntry.root : mainRoot;
     const activeStudio = stEntry ? stEntry.studio : mainStudio;
@@ -1277,11 +1290,12 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     const activeLights = stEntry ? stEntry.lights : mainLights;
     if (!activeRoot) return null;
 
+    // Strictly flat ground-plane Y yaw only (zero X-axis nose-down pitch)
     activeRoot.rotation.set(0, -angRad + rotOffset, 0);
     applyAutoLights(activeLights, Boolean(isNight), Boolean(braking));
 
-    // Exact MapLibre pitch sync (0° true top-down -> 65° low oblique, flat ground-plane yaw only)
-    positionCameraForTilt(sharedCamera, tiltDeg, 3.7);
+    const ty = activeRoot.userData?.visualCenterY ?? 0.28;
+    positionCameraForTilt(sharedCamera, tiltDeg, 3.7, mapFovDeg, carOffsetPct, ty);
 
     const prevT = stEntry ? stEntry.clockPrev : mainClockPrev;
     if (activeMixer && animOn) {
@@ -1301,7 +1315,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return renderer.domElement;
   }
 
-  function renderDefaultSuvSnapshot({ angRad, sec, tiltDeg, spdFactor = 1, isStopped = false, isNight = false, braking = false }) {
+  function renderDefaultSuvSnapshot({ angRad, sec, tiltDeg, spdFactor = 1, isStopped = false, isNight = false, braking = false, mapFovDeg = 36.87, carOffsetPct = 50 }) {
     defaultSuvWrapper.rotation.set(0, -angRad, 0);
     applyAutoLights(defaultSuvObj.lights, Boolean(isNight), Boolean(braking));
 
@@ -1312,7 +1326,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
       for (const w of defaultSuvObj.wheels) w.rotation.x -= spin;
     }
 
-    positionCameraForTilt(sharedCamera, tiltDeg, 3.65);
+    positionCameraForTilt(sharedCamera, tiltDeg, 3.65, mapFovDeg, carOffsetPct, defaultSuvWrapper.userData?.visualCenterY ?? 0.28);
 
     renderer.clear();
     renderer.render(defaultSuvStudio.scene, sharedCamera);
@@ -1457,7 +1471,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     return entry;
   }
 
-  function renderProceduralVehicleSnapshot({ kind = 'suv', angRad = 0, sec = 0, tiltDeg = 50, spdFactor = 1, isStopped = false, isNight = false, braking = false, altFrac = 0.5, bodyTint = null, isDecorated = false }) {
+  function renderProceduralVehicleSnapshot({ kind = 'suv', angRad = 0, sec = 0, tiltDeg = 50, spdFactor = 1, isStopped = false, isNight = false, braking = false, altFrac = 0.5, bodyTint = null, isDecorated = false, mapFovDeg = 36.87, carOffsetPct = 50 }) {
     const entry = getProceduralEntry(kind, isDecorated);
     const { studio, obj, wrapper } = entry;
     wrapper.rotation.set(0, -angRad, 0);
@@ -1492,7 +1506,7 @@ export function createGlbEngine({ onToast = () => {} } = {}) {
     }
 
     const dist = obj.isAircraft ? 3.85 : 3.65;
-    positionCameraForTilt(sharedCamera, tiltDeg, dist);
+    positionCameraForTilt(sharedCamera, tiltDeg, dist, mapFovDeg, carOffsetPct, wrapper.userData?.visualCenterY ?? 0.28);
 
     renderer.clear();
     renderer.render(studio.scene, sharedCamera);

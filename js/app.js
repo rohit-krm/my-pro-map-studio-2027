@@ -198,6 +198,7 @@ let lastFrameTs = 0;
 // Exact Old-App Exponential Smoothing State
 let smoothBearing = 0;
 let smoothAngle = 0;
+let smoothWorldYaw = 0;
 let smoothZoom = state.camera.driveZoom;
 let smoothTilt = state.camera.driveTilt;
 let wheelSteer = 0;
@@ -2684,6 +2685,16 @@ function isLngLatVisibleIn3D(lngLat) {
   }
 }
 
+
+function computeWorldBearingDeg(pBack, pFwd) {
+  if (!pBack || !pFwd) return 0;
+  const midLatRad = (((pBack.lat + pFwd.lat) * 0.5) * Math.PI) / 180;
+  const dE = (pFwd.lng - pBack.lng) * Math.cos(midLatRad);
+  const dN = pFwd.lat - pBack.lat;
+  if (Math.hypot(dE, dN) < 1e-10) return 0;
+  return ((Math.atan2(dE, dN) * 180) / Math.PI + 360) % 360;
+}
+
 const virtualMap = { project: (c) => projectToVirtual(c) };
 
 function resizeCanvas() {
@@ -3539,7 +3550,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const distFrac = stagePos.distFrac;
   const speedFactor = stagePos.speedFactor;
   const pose = sampleAtKm(state.routeTable, km);
-  const aheadPose = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, km + 0.05));
+  const segMinKmNow = Number(stagePos.activeSeg?.kmStart) || 0;
+  const segMaxKmNow = Number(stagePos.activeSeg?.kmEnd) || state.routeTable.totalKm;
+  const axleEpsKm = Math.max(0.003, Math.min(0.007, (state.routeTable.totalKm || 1) * 0.0005));
+  const backPose = sampleAtKm(state.routeTable, Math.max(segMinKmNow, km - axleEpsKm));
+  const fwdPose = sampleAtKm(state.routeTable, Math.min(segMaxKmNow, km + axleEpsKm));
   const braking = !isEnd && (speedFactor < 0.70 || Boolean(orbitShop));
 
   const kZoom = 1 - Math.exp(-1.8 * dtHint);
@@ -3724,12 +3739,15 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     doneCoords = state.routeTable.coords.slice(startIdx, endIdx + 1);
     doneCoords.push([pose.lng, pose.lat]);
   }
-  // Compute Vehicle Screen Pose FIRST (for real ground-illuminating headlights + clean Z-order!)
+  // Compute BOTH un-distorted 3D World Yaw (Three.js) and 2D Screen Angle (2D headlights/sprites) from tight +-5m axle tangent!
   const vp = projectToVirtual([pose.lng, pose.lat]);
-  const vpAhead = projectToVirtual([aheadPose.lng, aheadPose.lat]);
-  const rawAng = Math.hypot(vpAhead.x - vp.x, vpAhead.y - vp.y) > 0.001
-    ? Math.atan2(vpAhead.y - vp.y, vpAhead.x - vp.x) + Math.PI / 2
-    : 0;
+  const vpBack = projectToVirtual([backPose.lng, backPose.lat]);
+  const vpFwd = projectToVirtual([fwdPose.lng, fwdPose.lat]);
+  const rawScreenAng = Math.hypot(vpFwd.x - vpBack.x, vpFwd.y - vpBack.y) > 0.001
+    ? Math.atan2(vpFwd.y - vpBack.y, vpFwd.x - vpBack.x) + Math.PI / 2
+    : smoothAngle;
+  const leadWorldBearDeg = computeWorldBearingDeg(backPose, fwdPose);
+  const rawWorldYaw = ((leadWorldBearDeg - activeBearing) * Math.PI) / 180;
   if (isEnd && playing && !exporting) {
     try { soundEngine.stopEngine(); } catch {}
   }
@@ -3738,16 +3756,23 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   }
   if (!isEnd) {
     if (instant) {
-      smoothAngle = rawAng;
+      smoothAngle = rawScreenAng;
+      smoothWorldYaw = rawWorldYaw;
       wheelSteer = 0;
     } else {
-      let diff = rawAng - smoothAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      wheelSteer = wheelSteer * 0.7 + diff * 0.3;
-      smoothAngle += diff * (1 - Math.exp(-11 * dtHint));
+      let sDiff = rawScreenAng - smoothAngle;
+      while (sDiff > Math.PI) sDiff -= Math.PI * 2;
+      while (sDiff < -Math.PI) sDiff += Math.PI * 2;
+      smoothAngle += sDiff * (1 - Math.exp(-16 * dtHint));
+
+      let wDiff = rawWorldYaw - smoothWorldYaw;
+      while (wDiff > Math.PI) wDiff -= Math.PI * 2;
+      while (wDiff < -Math.PI) wDiff += Math.PI * 2;
+      wheelSteer = wheelSteer * 0.7 + wDiff * 0.3;
+      smoothWorldYaw += wDiff * (1 - Math.exp(-16 * dtHint));
     }
   }
+  const liveMapFovDeg = (map && map.transform && Number.isFinite(map.transform.fov)) ? map.transform.fov : 36.87;
 
   // Live Clock (Per-Stage Real Journey Time + Wait Sync) & North/South-Aware Directional Sunlight!
   let currentClockMins = startClockMins + tripRealMins * distFrac + getCumulativeHaltMins(km);
@@ -3888,7 +3913,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         drawVehicleHeadlights(ctx, vp.x, vp.y, smoothAngle, activeVehSize, curMode === 'train');
       }
       const snap = glbEngine.renderMainSnapshot({
-        angRad: smoothAngle,
+        angRad: smoothWorldYaw,
         sec: s,
         tiltDeg: smoothTilt,
         rotOffset: Number.isFinite(activeSegNow?.rotOffset) ? activeSegNow.rotOffset : state.vehicle.rotOffset,
@@ -3896,9 +3921,11 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         animSpeed: state.vehicle.animSpeed,
         spdFactor: speedFactor,
         isStopped: Boolean(orbitShop || haltEvent),
-        isNight,
+        isNight: headlightsOn,
         braking,
-        stageKey: hasStageCustomGlb ? activeStageKey : null
+        stageKey: hasStageCustomGlb ? activeStageKey : null,
+        mapFovDeg: liveMapFovDeg,
+        carOffsetPct: activeCarOffsetPct
       });
       const glbEm = ((stagePos.stageIdx || 0) === 0 && (Number(stagePos.localT) || 0) < 0.7)
         ? Math.max(0.12, Math.min(1.06, 0.12 + 0.88 * easeOutBack(Math.max(0, (Number(stagePos.localT) || 0) / 0.7))))
@@ -3935,28 +3962,31 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         const cpFwd = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + tangentEpsKm));
         const pBack = projectToVirtual([cpBack.lng, cpBack.lat]);
         const pFwd = projectToVirtual([cpFwd.lng, cpFwd.lat]);
-        const cAng = Math.hypot(pFwd.x - pBack.x, pFwd.y - pBack.y) > 0.001
+        const cScreenAng = Math.hypot(pFwd.x - pBack.x, pFwd.y - pBack.y) > 0.001
           ? Math.atan2(pFwd.y - pBack.y, pFwd.x - pBack.x) + Math.PI / 2
           : smoothAngle;
-        coachPlacements.push({ c, p1, cAng });
+        const cWorldYaw = ((computeWorldBearingDeg(cpBack, cpFwd) - activeBearing) * Math.PI) / 180;
+        coachPlacements.push({ c, p1, cScreenAng, cWorldYaw });
       }
 
       // Draw back-to-front so engine renders cleanly on top
       for (let idxC = coachPlacements.length - 1; idxC >= 0; idxC--) {
-        const { c, p1, cAng } = coachPlacements[idxC];
-        if (c === 0 && isNight) drawVehicleHeadlights(ctx, p1.x, p1.y, cAng, activeVehSize * 0.88, true);
+        const { c, p1, cScreenAng, cWorldYaw } = coachPlacements[idxC];
+        if (c === 0 && isNight) drawVehicleHeadlights(ctx, p1.x, p1.y, cScreenAng, activeVehSize * 0.88, true);
         const tSnap = glbEngine.renderProceduralVehicleSnapshot({
           kind: `${trainVar}_${c === 0 ? 'engine' : 'coach'}`,
-          angRad: cAng,
+          angRad: cWorldYaw,
           sec: s,
           tiltDeg: smoothTilt,
           spdFactor: speedFactor,
           isStopped: Boolean(orbitShop || haltEvent),
           isNight,
-          braking
+          braking,
+          mapFovDeg: liveMapFovDeg,
+          carOffsetPct: activeCarOffsetPct
         });
         if (tSnap) ctx.drawImage(tSnap, p1.x - coachDrawSz / 2, p1.y - coachDrawSz / 2, coachDrawSz, coachDrawSz);
-        else drawTrainCoach(ctx, p1.x, p1.y, cAng, activeVehSize * 0.88, c === 0, isNight, smoothTilt);
+        else drawTrainCoach(ctx, p1.x, p1.y, cScreenAng, activeVehSize * 0.88, c === 0, isNight, smoothTilt);
       }
     } else if (curMode === 'walk') {
       drawWalkingHuman(ctx, vp.x, vp.y, smoothAngle, activeVehSize * 1.05, s, smoothTilt);
@@ -3970,14 +4000,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const airDrawSz = Math.round(drawSize * (1.05 + flightAltFrac * 0.22));
       const aSnap = glbEngine.renderProceduralVehicleSnapshot({
         kind: airVar,
-        angRad: smoothAngle,
+        angRad: smoothWorldYaw,
         sec: s,
         tiltDeg: smoothTilt,
         spdFactor: speedFactor,
         isStopped: Boolean(orbitShop || haltEvent),
         isNight,
         braking,
-        altFrac: flightAltFrac
+        altFrac: flightAltFrac,
+        mapFovDeg: liveMapFovDeg,
+        carOffsetPct: activeCarOffsetPct
       });
       if (aSnap) ctx.drawImage(aSnap, vp.x - airDrawSz / 2, vp.y - airDrawSz / 2, airDrawSz, airDrawSz);
       else drawAirplane(ctx, vp.x, vp.y, smoothAngle, activeVehSize, flightAltFrac);
@@ -4002,14 +4034,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         }
         const suvSnap = glbEngine.renderProceduralVehicleSnapshot({
           kind: roadVar,
-          angRad: smoothAngle,
+          angRad: smoothWorldYaw,
           sec: s,
           tiltDeg: smoothTilt,
           spdFactor: speedFactor,
           isStopped: Boolean(orbitShop || haltEvent),
           isNight: headlightsOn,
           braking,
-          isDecorated: leadDecorOn
+          isDecorated: leadDecorOn,
+          mapFovDeg: liveMapFovDeg,
+          carOffsetPct: activeCarOffsetPct
         });
         if (suvSnap) ctx.drawImage(suvSnap, vp.x - emDrawSz / 2, vp.y - emDrawSz / 2, emDrawSz, emDrawSz);
         else drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, activeVehSize * leadEmerge, smoothTilt, braking, wheelSteer, headlightsOn);
@@ -4046,31 +4080,38 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           }
           prevCarKm = cKm;
           prevCarP1 = p1;
-          const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + Math.max(0.025, baseCarStepKm * 0.35)));
-          const p2 = projectToVirtual([cpA.lng, cpA.lat]);
-          const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
-            ? Math.atan2(p2.y - p1.y, p2.x - p1.x) + Math.PI / 2
-            : smoothAngle;
+          let cScreenAng = smoothAngle;
+          let cWorldYaw = smoothWorldYaw;
+          if (ci > 0) {
+            const cBack = sampleAtKm(state.routeTable, Math.max(segMinKm, cKm - axleEpsKm));
+            const cFwd = sampleAtKm(state.routeTable, Math.min(segMaxKmNow, cKm + axleEpsKm));
+            const pb = projectToVirtual([cBack.lng, cBack.lat]);
+            const pf = projectToVirtual([cFwd.lng, cFwd.lat]);
+            cScreenAng = Math.hypot(pf.x - pb.x, pf.y - pb.y) > 0.001
+              ? Math.atan2(pf.y - pb.y, pf.x - pb.x) + Math.PI / 2
+              : smoothAngle;
+            cWorldYaw = ((computeWorldBearingDeg(cBack, cFwd) - activeBearing) * Math.PI) / 180;
+          }
           const trailFrac = ci === 0
             ? 1
             : Math.min(1, (km - emergeThresholdKm) / Math.max(0.01, baseCarStepKm * 0.75));
           const carScale = ci === 0
             ? leadEmerge
             : Math.max(0.15, Math.min(1.05, 0.15 + 0.85 * easeOutBack(trailFrac)));
-          carPlacements.push({ ci, p1, cAng, carScale });
+          carPlacements.push({ ci, p1, cScreenAng, cWorldYaw, carScale });
         }
 
         // Depth-sort by ascending screen Y so closer/lower cars cleanly overlap further cars at steep tilt
         carPlacements.sort((a, b) => a.p1.y - b.p1.y);
         for (let k = 0; k < carPlacements.length; k++) {
-          const { ci, p1, cAng, carScale } = carPlacements[k];
+          const { ci, p1, cScreenAng, cWorldYaw, carScale } = carPlacements[k];
           const cDrawSz = Math.round(drawSize * carScale);
           if (headlightsOn && carScale > 0.45) {
             drawVehicleHeadlights(
               ctx,
               p1.x,
               p1.y,
-              cAng,
+              cScreenAng,
               activeVehSize * carScale * (ci === 0 ? 1.0 : 0.85),
               false,
               ci === 0 ? 1.0 : 0.32
@@ -4078,7 +4119,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           }
           const cSnap = glbEngine.renderProceduralVehicleSnapshot({
             kind: roadVar,
-            angRad: cAng,
+            angRad: cWorldYaw,
             sec: s,
             tiltDeg: smoothTilt,
             spdFactor: speedFactor,
@@ -4086,10 +4127,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
             isNight: headlightsOn,
             braking,
             bodyTint: curMode === 'bike' ? null : convoyTints[ci % convoyTints.length],
-            isDecorated: ci === 0 && leadDecorOn
+            isDecorated: ci === 0 && leadDecorOn,
+            mapFovDeg: liveMapFovDeg,
+            carOffsetPct: activeCarOffsetPct
           });
           if (cSnap) ctx.drawImage(cSnap, p1.x - cDrawSz / 2, p1.y - cDrawSz / 2, cDrawSz, cDrawSz);
-          else drawSleekSUV(ctx, p1.x, p1.y, cAng, activeVehSize * carScale, smoothTilt, braking, wheelSteer, headlightsOn);
+          else drawSleekSUV(ctx, p1.x, p1.y, cScreenAng, activeVehSize * carScale, smoothTilt, braking, wheelSteer, headlightsOn);
         }
       }
     }
