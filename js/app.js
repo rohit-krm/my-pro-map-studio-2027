@@ -2003,6 +2003,7 @@ function ensureTrackLayers() {
   if (!map.getSource('ms-road-full')) map.addSource('ms-road-full', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-rail-full')) map.addSource('ms-rail-full', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-road-done')) map.addSource('ms-road-done', { type: 'geojson', data: empty });
+  if (!map.getSource('ms-lights-src')) map.addSource('ms-lights-src', { type: 'geojson', data: emptyFC });
   if (!map.getSource('ms-flight-trail')) map.addSource('ms-flight-trail', { type: 'geojson', data: empty });
 
   // CRISP REALISTIC BLACK-AND-WHITE HIGHWAY LAYERS
@@ -2017,6 +2018,50 @@ function ensureTrackLayers() {
   }
   if (!map.getLayer('ms-road-done-line')) {
     map.addLayer({ id: 'ms-road-done-line', type: 'line', source: 'ms-road-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#22c55e', 'line-width': 4.5, 'line-opacity': 0.78 } });
+  }
+  // ZERO-LAG NATIVE WEBGL GPU WEDDING LIGHTS (Full route + zoom-adaptive spacing!)
+  if (!map.getLayer('ms-lights-glow')) {
+    map.addLayer({
+      id: 'ms-lights-glow',
+      type: 'circle',
+      source: 'ms-lights-src',
+      filter: ['<=', ['get', 'minZoom'], ['zoom']],
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': ['get', 'color'],
+        'circle-blur': 0.85,
+        'circle-opacity': 0.72,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 7, 13, 9.5, 16, 12]
+      }
+    });
+  }
+  if (!map.getLayer('ms-lights-bulb')) {
+    map.addLayer({
+      id: 'ms-lights-bulb',
+      type: 'circle',
+      source: 'ms-lights-src',
+      filter: ['<=', ['get', 'minZoom'], ['zoom']],
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': ['get', 'color'],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2.6, 13, 3.6, 16, 4.5],
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 0.7
+      }
+    });
+  }
+  if (!map.getLayer('ms-lights-core')) {
+    map.addLayer({
+      id: 'ms-lights-core',
+      type: 'circle',
+      source: 'ms-lights-src',
+      filter: ['<=', ['get', 'minZoom'], ['zoom']],
+      layout: { visibility: 'none' },
+      paint: {
+        'circle-color': '#ffffff',
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 1.0, 13, 1.4, 16, 1.8]
+      }
+    });
   }
 
   // CRISP REALISTIC WEBGL RAILWAY TRACK (Dark Gravel + Prominent Horizontal Sleepers + 2 Metallic Silver Rails)
@@ -2063,21 +2108,68 @@ function syncStageGeoJsonSources() {
   const segs = state.legSegments || [];
   const roadFeatures = [];
   const railFeatures = [];
+  const lightFeatures = [];
+  const lightPalette = ['#ff2e63', '#facc15', '#00f0ff', '#22c55e', '#a855f7', '#fb923c'];
+  const baseStepKm = 0.032; // 32m base spacing along entire road/bike route
+  const offsetM = 13;
+
   segs.forEach((sg) => {
     if (!Array.isArray(sg.coords) || sg.coords.length < 2) return;
     const feat = { type: 'Feature', geometry: { type: 'LineString', coordinates: sg.coords } };
-    if (sg.mode === 'road' || sg.mode === 'bike') roadFeatures.push(feat);
-    else if (sg.mode === 'train') railFeatures.push(feat);
+    if (sg.mode === 'road' || sg.mode === 'bike') {
+      roadFeatures.push(feat);
+      // Precompute GPU wedding lights along BOTH shoulders across the entire stage ONCE
+      const segTbl = buildRouteTable(sg.coords);
+      const totalSegKm = segTbl.totalKm || 0;
+      const count = Math.min(3600, Math.floor(totalSegKm / baseStepKm));
+      for (let i = 0; i <= count; i++) {
+        const pKm = i * baseStepKm;
+        const p0 = sampleAtKm(segTbl, pKm);
+        const p1 = sampleAtKm(segTbl, Math.min(totalSegKm, pKm + 0.02));
+        if (!p0 || !p1) continue;
+        const cosLat = Math.max(0.2, Math.cos((p0.lat * Math.PI) / 180));
+        const dxM = (p1.lng - p0.lng) * 111320 * cosLat;
+        const dyM = (p1.lat - p0.lat) * 111320;
+        const lenM = Math.hypot(dxM, dyM) || 1;
+        // Perpendicular unit vector in meters
+        const nxM = -dyM / lenM;
+        const nyM = dxM / lenM;
+        const dLng = (nxM * offsetM) / (111320 * cosLat);
+        const dLat = (nyM * offsetM) / 111320;
+
+        const minZoom = (i % 16 === 0) ? 9.0
+          : (i % 8 === 0) ? 10.8
+          : (i % 4 === 0) ? 12.2
+          : (i % 2 === 0) ? 13.6
+          : 15.0;
+
+        lightFeatures.push(
+          {
+            type: 'Feature',
+            properties: { color: lightPalette[i % lightPalette.length], minZoom },
+            geometry: { type: 'Point', coordinates: [p0.lng + dLng, p0.lat + dLat] }
+          },
+          {
+            type: 'Feature',
+            properties: { color: lightPalette[(i + 3) % lightPalette.length], minZoom },
+            geometry: { type: 'Point', coordinates: [p0.lng - dLng, p0.lat - dLat] }
+          }
+        );
+      }
+    } else if (sg.mode === 'train') {
+      railFeatures.push(feat);
+    }
   });
   map.getSource('ms-road-full')?.setData({ type: 'FeatureCollection', features: roadFeatures });
   map.getSource('ms-rail-full')?.setData({ type: 'FeatureCollection', features: railFeatures });
+  map.getSource('ms-lights-src')?.setData({ type: 'FeatureCollection', features: lightFeatures });
   stageSourcesSynced = true;
 }
 
 let lastFlightColApplied = '';
-function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], flightColor = '#00f0ff') {
+function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], flightColor = '#00f0ff', showLights = false) {
   if (!map) return;
-  if (!map.getSource('ms-road-full') || !map.getLayer('ms-rail-ballast') || !map.getLayer('ms-flight-core')) {
+  if (!map.getSource('ms-road-full') || !map.getLayer('ms-rail-ballast') || !map.getLayer('ms-flight-core') || !map.getLayer('ms-lights-glow')) {
     try { ensureTrackLayers(); } catch { return; }
   }
   if (!stageSourcesSynced) syncStageGeoJsonSources();
@@ -2085,10 +2177,13 @@ function setTrackModeVisibility(modeToShow, doneCoords = [], flightCoords = [], 
   const roadIds = ['ms-road-casing', 'ms-road-asphalt', 'ms-road-dash', 'ms-road-done-line'];
   const railIds = ['ms-rail-ballast', 'ms-rail-ties', 'ms-rail-steel-outer', 'ms-rail-steel-inner', 'ms-rail-done-glow'];
   const flightIds = ['ms-flight-glow', 'ms-flight-mid', 'ms-flight-core'];
+  const lightIds = ['ms-lights-glow', 'ms-lights-bulb', 'ms-lights-core'];
 
   roadIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', isRoadLike ? 'visible' : 'none'); });
   railIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'train' ? 'visible' : 'none'); });
   flightIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', modeToShow === 'flight' ? 'visible' : 'none'); });
+  const lightsVis = (isRoadLike && showLights) ? 'visible' : 'none';
+  lightIds.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', lightsVis); });
 
   if (!pickTarget) {
     if (map.getLayer('ms-pick-guide-glow')) map.setLayoutProperty('ms-pick-guide-glow', 'visibility', 'none');
@@ -2268,8 +2363,8 @@ const VIRTUAL_H = 640;
 function projectToVirtual(lngLat) {
   if (!map) return { x: 0, y: 0 };
   const p = map.project(lngLat);
-  const frame = $('preview-frame');
-  const r = frame ? frame.getBoundingClientRect() : null;
+  const mapEl = map.getContainer ? map.getContainer() : $('preview-frame');
+  const r = mapEl ? mapEl.getBoundingClientRect() : null;
   const cssW = (r && r.width > 20) ? r.width : VIRTUAL_W;
   const cssH = (r && r.height > 20) ? r.height : VIRTUAL_H;
   return {
@@ -2282,7 +2377,8 @@ const virtualMap = { project: (c) => projectToVirtual(c) };
 
 function resizeCanvas() {
   if (exporting) return;
-  const frame = $('preview-frame'), cv = $('overlay-canvas');
+  const frame = (map && map.getContainer ? map.getContainer() : null) || $('preview-frame');
+  const cv = $('overlay-canvas');
   if (!frame || !cv) return;
   const r = frame.getBoundingClientRect();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -2917,8 +3013,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const total = getTotalSec();
   const s = Math.max(0, Math.min(total, sec));
   if (!exporting) {
-    $('timecode-badge').textContent = `${fmtSec(s)} / ${fmtSec(total)}`;
-    $('scrubber').value = Math.round((s / Math.max(0.1, total)) * 1000);
+    const tcStr = `${fmtSec(s)} / ${fmtSec(total)}`;
+    const scrubVal = Math.round((s / Math.max(0.1, total)) * 1000);
+    $('timecode-badge').textContent = tcStr;
+    $('scrubber').value = scrubVal;
+    if ($('fs-timecode')) $('fs-timecode').textContent = tcStr;
+    if ($('fs-scrubber')) $('fs-scrubber').value = scrubVal;
   }
 
   const startClockMins = parseStartClockMinutes(state.clock.startTime);
@@ -3337,6 +3437,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const activeLabelStyle = activeSegNow?.labelStyle || state.trip.labelStyle || 'upright';
   applyStageMapLabels(Boolean(activeSegNow?.showLabels), Number(activeSegNow?.labelSize) || 1.0, activeLabelFilter);
 
+  const baraatLightsActive = !isEnd && (curMode === 'road' || curMode === 'bike') && (Boolean(activeSegNow?.roadLightsOn) || Boolean(activePatternObj?.config?.lights));
   if (isEnd) {
     setTrackModeVisibility('none');
     if (state.outro?.enabled !== false && state.outro?.showNeon !== false && outroElapsed >= 0.6 && state.routeTable?.totalKm > 0) {
@@ -3355,7 +3456,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       }
     }
   } else if (curMode === 'road' || curMode === 'bike') {
-    setTrackModeVisibility('road', doneCoords);
+    setTrackModeVisibility('road', doneCoords, [], '#00f0ff', baraatLightsActive);
   } else if (curMode === 'train') {
     setTrackModeVisibility('train', doneCoords);
   } else if (curMode === 'walk') {
@@ -3380,12 +3481,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
     const flightNeonCol = activeSegNow?.flightColor || state.trip.flightColor || '#00f0ff';
     setTrackModeVisibility('flight', [], flightTrail, flightNeonCol);
-  }
-
-  // 0.5. BARAAT ROADSIDE COLORFUL STANDING LIGHTS (When Pattern has lights:true or Lights checkbox ON!)
-  const baraatLightsActive = !isEnd && (curMode === 'road' || curMode === 'bike') && (Boolean(activeSegNow?.roadLightsOn) || Boolean(activePatternObj?.config?.lights));
-  if (baraatLightsActive) {
-    drawRoadsideBaraatLights(ctx, w, h, km, activeSegNow, activePatternObj?.config || {}, s, activeRoadW);
   }
   if (!isEnd && Boolean(activeSegNow?.showLabels)) {
     const lblStartPt = projectToVirtual([state.start.lng, state.start.lat]);
@@ -3747,26 +3842,98 @@ function loop(ts) {
   renderFrame(curSec, false, dt);
   rafId = requestAnimationFrame(loop);
 }
-function stopPlayback() { playing = false; cancelAnimationFrame(rafId); soundEngine.stopEngine(); $('btn-play').textContent = '▶ Play'; }
+function stopPlayback() { playing = false; cancelAnimationFrame(rafId); soundEngine.stopEngine(); $('btn-play').textContent = '▶ Play'; if ($('btn-fs-play')) $('btn-fs-play').textContent = '▶ Play'; }
 $('btn-play').addEventListener('click', () => {
   if (playing) { stopPlayback(); return; }
   if (curSec >= getTotalSec() - 0.1) curSec = 0;
-  playing = true; lastFrameTs = performance.now(); $('btn-play').textContent = '❚❚ Pause';
+  playing = true; lastFrameTs = performance.now(); $('btn-play').textContent = '❚❚ Pause'; if ($('btn-fs-play')) $('btn-fs-play').textContent = '❚❚ Pause';
   try { soundEngine.setEnabled(state.camera.soundOn); } catch {}
   rafId = requestAnimationFrame(loop);
 });
 $('btn-replay').addEventListener('click', () => { curSec = 0; stopPlayback(); $('btn-play').click(); });
 $('scrubber').addEventListener('input', (e) => { stopPlayback(); curSec = (Number(e.target.value) / 1000) * getTotalSec(); renderFrame(curSec, true, 0.033); });
 
-function waitTiles(maxMs = 600) {
+function createExportBgHelper() {
+  let worker = null;
+  let workerUrl = null;
+  let nextId = 1;
+  const pending = new Map();
+  let keepAudioCtx = null;
+  let wakeLock = null;
+
+  try {
+    const code = 'self.onmessage = (e) => { const { id, ms } = e.data; setTimeout(() => self.postMessage(id), Math.max(1, ms || 16)); };';
+    workerUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    worker = new Worker(workerUrl);
+    worker.onmessage = (e) => {
+      const fn = pending.get(e.data);
+      if (fn) { pending.delete(e.data); fn(); }
+    };
+  } catch {
+    worker = null;
+  }
+
+  // Ultra-quiet silent Web Audio keepalive so browser doesn't freeze background tab
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      keepAudioCtx = new AC();
+      const osc = keepAudioCtx.createOscillator();
+      const gain = keepAudioCtx.createGain();
+      gain.gain.value = 0.00001;
+      osc.connect(gain);
+      gain.connect(keepAudioCtx.destination);
+      osc.start();
+    }
+  } catch {
+    keepAudioCtx = null;
+  }
+
+  // Optional Screen Wake Lock
+  try {
+    if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+      navigator.wakeLock.request('screen').then((wl) => { wakeLock = wl; }).catch(() => {});
+    }
+  } catch {}
+
+  const waitWorkerTick = (ms = 16) => new Promise((resolve) => {
+    if (!worker) { setTimeout(resolve, Math.max(1, ms)); return; }
+    const id = nextId++;
+    pending.set(id, resolve);
+    worker.postMessage({ id, ms: Math.max(1, ms) });
+  });
+
+  const cleanup = () => {
+    try { pending.forEach((fn) => fn()); pending.clear(); } catch {}
+    try { if (worker) worker.terminate(); } catch {}
+    try { if (workerUrl) URL.revokeObjectURL(workerUrl); } catch {}
+    try { if (keepAudioCtx) keepAudioCtx.close(); } catch {}
+    try { if (wakeLock) wakeLock.release(); } catch {}
+  };
+
+  return { waitWorkerTick, cleanup };
+}
+
+function waitTiles(maxMs = 600, waitFn = null) {
   map.triggerRepaint();
-  if (map.loaded() && map.areTilesLoaded()) return new Promise((r) => requestAnimationFrame(r));
+  // When browser tab is in background, NEVER wait on requestAnimationFrame (browsers pause rAF!)
+  if (document.hidden) {
+    const bgWait = Math.min(maxMs, 75);
+    return waitFn ? waitFn(bgWait) : new Promise((r) => setTimeout(r, bgWait));
+  }
+  if (map.loaded() && map.areTilesLoaded()) {
+    return new Promise((r) => requestAnimationFrame(r));
+  }
   return new Promise((resolve) => {
     let done = false;
     const fin = () => { if (!done) { done = true; resolve(); } };
     const onRender = () => { if (map.areTilesLoaded()) { map.off('render', onRender); fin(); } };
     map.on('render', onRender);
-    setTimeout(() => { map.off('render', onRender); fin(); }, maxMs);
+    if (waitFn) {
+      waitFn(maxMs).then(() => { map.off('render', onRender); fin(); });
+    } else {
+      setTimeout(() => { map.off('render', onRender); fin(); }, maxMs);
+    }
   });
 }
 
@@ -3813,11 +3980,21 @@ $('btn-exp-start')?.addEventListener('click', async () => {
   if ($('inp-export-res')) $('inp-export-res').value = resVal;
   if ($('inp-export-fps')) $('inp-export-fps').value = String(fps);
 
-  const is1080 = resVal === '1080';
-  const outW = is1080 ? 1080 : 720;
-  const outH = is1080 ? 1920 : 1280;
-  const bitrate = is1080 ? (fps === 60 ? 22_000_000 : 16_000_000) : (fps === 60 ? 12_000_000 : 8_000_000);
+  const EXPORT_PRESETS = {
+    '240': { w: 240, h: 432, bitrate: 800_000, tileMaxMs: 80, tag: '240p' },
+    '360': { w: 360, h: 640, bitrate: 1_500_000, tileMaxMs: 90, tag: '360p' },
+    '480': { w: 480, h: 848, bitrate: 2_800_000, tileMaxMs: 110, tag: '480p' },
+    '720': { w: 720, h: 1280, bitrate: fps === 60 ? 12_000_000 : 8_000_000, tileMaxMs: 600, tag: '720p' },
+    '1080': { w: 1080, h: 1920, bitrate: fps === 60 ? 22_000_000 : 16_000_000, tileMaxMs: 600, tag: '1080p' }
+  };
+  const preset = EXPORT_PRESETS[resVal] || EXPORT_PRESETS['1080'];
+  const outW = preset.w;
+  const outH = preset.h;
+  const bitrate = preset.bitrate;
+  const tileWaitMaxMs = preset.tileMaxMs;
+  const resTag = preset.tag;
   const totalSec = getTotalSec();
+  const bgHelper = createExportBgHelper();
   const totalFrames = Math.ceil(totalSec * fps);
 
   // 1:1 WYSIWYG — NEVER mutate live #preview-frame CSS size! Scale HiDPI pixelRatio cleanly on existing 9:16 frame!
@@ -3944,14 +4121,14 @@ $('btn-exp-start')?.addEventListener('click', async () => {
     for (let i = 0; i <= totalFrames; i++) {
       if (cancelExportFlag) break;
       renderFrame(i / fps, i === 0, dtStep);
-      await waitTiles(600);
+      await waitTiles(tileWaitMaxMs, bgHelper.waitWorkerTick);
       cc.fillStyle = '#070b14';
       cc.fillRect(0, 0, outW, outH);
       cc.drawImage(mapCv, 0, 0, outW, outH);
       cc.drawImage(ovCv, 0, 0, outW, outH);
 
       while (enc.encodeQueueSize > 6 && !cancelExportFlag) {
-        await new Promise((r) => setTimeout(r, 8));
+        await bgHelper.waitWorkerTick(8);
       }
       const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
       enc.encode(vf, { keyFrame: i % fps === 0 });
@@ -3960,7 +4137,7 @@ $('btn-exp-start')?.addEventListener('click', async () => {
         const pct = Math.min(100, Math.round((i / Math.max(1, totalFrames)) * 100));
         if ($('exp-progress-fill')) $('exp-progress-fill').style.width = `${pct}%`;
         if ($('exp-progress-pct')) $('exp-progress-pct').textContent = `${pct}%`;
-        if ($('exp-status-text')) $('exp-status-text').textContent = `Encoding frame ${i}/${totalFrames}...`;
+        if ($('exp-status-text')) $('exp-status-text').textContent = `Encoding ${resTag} (${i}/${totalFrames}) • Exporting in background OK`;
       }
     }
 
@@ -3996,9 +4173,9 @@ $('btn-exp-start')?.addEventListener('click', async () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
       const safeName = String(state.journeyName || 'mapstudio-reel').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40) || 'mapstudio-reel';
-      a.download = `${safeName}-${is1080 ? '1080p' : '720p'}-${fps}fps.mp4`;
+      a.download = `${safeName}-${resTag}-${fps}fps.mp4`;
       a.click();
-      toast(`✓ 1:1 WYSIWYG ${is1080 ? '1080p' : '720p'} ${fps}fps MP4 Downloaded!`);
+      toast(`✓ 1:1 WYSIWYG ${resTag} ${fps}fps MP4 Downloaded!`);
       $('export-modal')?.classList.add('hidden');
     } else {
       try { enc.close(); } catch {}
@@ -4009,6 +4186,7 @@ $('btn-exp-start')?.addEventListener('click', async () => {
   } catch (err) {
     toast(`Export error: ${err.message || err}`, 5000);
   } finally {
+    bgHelper.cleanup();
     exporting = false;
     map.setPixelRatio(window.devicePixelRatio || 1);
     map.resize();
@@ -6428,18 +6606,37 @@ document.querySelectorAll('[data-sub5]').forEach((btn) => {
   });
 });
 
-// ⛶ Fullscreen Preview Toggle!
-$('btn-fullscreen')?.addEventListener('click', () => {
+// ⛶ Fullscreen Preview Toggle + Top Exit + Floating Playback Bar (Zero Pin Shift!)
+function setPreviewFullscreen(enable) {
   const pf = $('preview-frame');
   if (!pf) return;
-  const isFs = pf.classList.toggle('is-fullscreen');
+  const isFs = typeof enable === 'boolean'
+    ? (pf.classList.toggle('is-fullscreen', enable), enable)
+    : pf.classList.toggle('is-fullscreen');
   const ico = $('btn-fullscreen')?.querySelector('.ms-ico');
   if (ico) ico.textContent = isFs ? 'fullscreen_exit' : 'fullscreen';
-  setTimeout(() => { resizeCanvas(); renderFrame(curSec, true, 0.033); }, 60);
+  $('btn-fs-exit')?.classList.toggle('hidden', !isFs);
+  $('fs-playback-bar')?.classList.toggle('hidden', !isFs);
+  const syncFsSize = () => {
+    try { map?.resize(); } catch {}
+    resizeCanvas();
+    renderFrame(curSec, true, 0.033);
+  };
+  syncFsSize();
+  setTimeout(syncFsSize, 80);
+}
+$('btn-fullscreen')?.addEventListener('click', () => setPreviewFullscreen());
+$('btn-fs-exit')?.addEventListener('click', () => setPreviewFullscreen(false));
+$('btn-fs-play')?.addEventListener('click', () => $('btn-play')?.click());
+$('btn-fs-replay')?.addEventListener('click', () => $('btn-replay')?.click());
+$('fs-scrubber')?.addEventListener('input', (e) => {
+  stopPlayback();
+  curSec = (Number(e.target.value) / 1000) * getTotalSec();
+  renderFrame(curSec, true, 0.033);
 });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('preview-frame')?.classList.contains('is-fullscreen')) {
-    $('btn-fullscreen')?.click();
+    setPreviewFullscreen(false);
   }
 });
 

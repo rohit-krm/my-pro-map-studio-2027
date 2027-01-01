@@ -637,6 +637,13 @@
           <div id="preview-frame" class="preview-frame">
             <div id="map"></div>
             <canvas id="overlay-canvas"></canvas>
+            <button id="btn-fs-exit" type="button" class="fs-exit-btn hidden" title="Exit Fullscreen (Esc)">✕ Exit</button>
+            <div id="fs-playback-bar" class="fs-playback-bar hidden">
+              <button id="btn-fs-play" type="button" class="btn-primary btn-play-compact"><span class="ms-ico">play_arrow</span> Play</button>
+              <button id="btn-fs-replay" type="button" class="btn-icon-sq" title="Replay"><span class="ms-ico">replay</span></button>
+              <input id="fs-scrubber" type="range" min="0" max="1000" value="0" class="scrubber-inline" />
+              <span id="fs-timecode" class="tc-badge">0.0s / 28.0s</span>
+            </div>
 
             <!-- CLEAN DRAGGABLE MAP PIN PICKER OVERLAY -->
             <div id="pick-overlay" class="pick-overlay hidden">
@@ -676,8 +683,11 @@
             <option value="60">60 FPS</option>
           </select>
           <select id="inp-export-res" class="res-select" title="Export Resolution">
-            <option value="720">720p</option>
-            <option value="1080" selected>1080p</option>
+            <option value="240">240p (Ultra Fast)</option>
+            <option value="360">360p (AI Review)</option>
+            <option value="480">480p (Fast Draft)</option>
+            <option value="720">720p (HD)</option>
+            <option value="1080" selected>1080p (Full HD)</option>
           </select>
           <button id="btn-export-mp4" type="button" class="btn-export"><span class="ms-ico">download</span> Export MP4</button>
         </div>
@@ -790,8 +800,11 @@
         <div class="row" style="gap:8px;margin-top:10px;">
           <label style="flex:1;font-size:11px;color:#94a3b8;">Resolution
             <select id="exp-modal-res" style="width:100%;margin-top:3px;">
-              <option value="720">720×1280 (HD Fast)</option>
-              <option value="1080" selected>1080×1920 (Full HD)</option>
+              <option value="240">240p (Ultra Fast • 240×432)</option>
+              <option value="360">360p (AI Review • 360×640)</option>
+              <option value="480">480p (Fast Draft • 480×848)</option>
+              <option value="720">720p (HD • 720×1280)</option>
+              <option value="1080" selected>1080p (Full HD • 1080×1920)</option>
             </select>
           </label>
           <label style="flex:1;font-size:11px;color:#94a3b8;">Frame Rate
