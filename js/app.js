@@ -2645,14 +2645,36 @@ const VIRTUAL_H = 640;
 function projectToVirtual(lngLat) {
   if (!map) return { x: 0, y: 0 };
   const p = map.project(lngLat);
-  const mapEl = map.getContainer ? map.getContainer() : $('preview-frame');
-  const r = mapEl ? mapEl.getBoundingClientRect() : null;
-  const cssW = (r && r.width > 20) ? r.width : VIRTUAL_W;
-  const cssH = (r && r.height > 20) ? r.height : VIRTUAL_H;
+  const cv = map.getCanvas ? map.getCanvas() : null;
+  const cssW = (map.transform && map.transform.width > 20)
+    ? map.transform.width
+    : ((cv && cv.clientWidth > 20) ? cv.clientWidth : VIRTUAL_W);
+  const cssH = (map.transform && map.transform.height > 20)
+    ? map.transform.height
+    : ((cv && cv.clientHeight > 20) ? cv.clientHeight : VIRTUAL_H);
   return {
     x: (p.x / cssW) * VIRTUAL_W,
     y: (p.y / cssH) * VIRTUAL_H
   };
+}
+
+function isLngLatVisibleIn3D(lngLat) {
+  if (!map || !Array.isArray(lngLat) || lngLat.length < 2) return true;
+  try {
+    const cam = map.getFreeCameraOptions?.()?.position;
+    if (!cam || !Number.isFinite(cam.x) || !Number.isFinite(cam.y) || !Number.isFinite(cam.z)) return true;
+    const pt = maplibregl.MercatorCoordinate.fromLngLat(lngLat, 0);
+    const ctr = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter(), 0);
+    const lx = ctr.x - cam.x, ly = ctr.y - cam.y, lz = -cam.z;
+    const vx = pt.x - cam.x, vy = pt.y - cam.y, vz = -cam.z;
+    const lLen = Math.hypot(lx, ly, lz);
+    const vLen = Math.hypot(vx, vy, vz);
+    if (lLen < 1e-12 || vLen < 1e-12) return true;
+    const cosAngle = (lx * vx + ly * vy + lz * vz) / (lLen * vLen);
+    return Number.isFinite(cosAngle) && cosAngle >= 0.22;
+  } catch {
+    return true;
+  }
 }
 
 const virtualMap = { project: (c) => projectToVirtual(c) };
@@ -3460,7 +3482,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const startPose = sampleAtKm(state.routeTable, 0);
   const startBear = state.camera.mode === 'steady_north' ? 0 : getLookAheadBearing(state.routeTable, 0);
   const s1CarOffset = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62);
-  let shiftDownPx = Math.round(h * ((s1CarOffset - 50) / 100));
+  const liveMapCvH = map.getCanvas ? map.getCanvas().clientHeight : 0;
+  const mapH = (map.transform && map.transform.height > 20) ? map.transform.height : (liveMapCvH > 20 ? liveMapCvH : VIRTUAL_H);
+  const s1PadTop = Math.max(0, Math.min(Math.round(mapH * 0.52), Math.round(mapH * ((s1CarOffset - 50) / 100) * 2)));
 
   if (s < hookDur + glideDur) {
     const g = easeInOutCubic((s - hookDur) / Math.max(0.1, glideDur));
@@ -3473,7 +3497,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       zoom: fromZ + (state.camera.driveZoom - fromZ) * g,
       pitch: state.camera.driveTilt * g,
       bearing: lerpAngle(0, startBear, g),
-      padding: { top: Math.round(shiftDownPx * 2 * g), bottom: 0, left: 0, right: 0 }
+      padding: { top: Math.round(s1PadTop * g), bottom: 0, left: 0, right: 0 }
     });
     smoothBearing = startBear;
     smoothZoom = state.camera.driveZoom;
@@ -3502,7 +3526,8 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   const activeCarOffsetPct = Number.isFinite(Number(stagePos.activeSeg?.carOffsetPct))
     ? Number(stagePos.activeSeg.carOffsetPct)
     : s1CarOffset;
-  shiftDownPx = Math.round(h * ((activeCarOffsetPct - 50) / 100));
+  const padTop = Math.max(0, Math.min(Math.round(mapH * 0.52), Math.round(mapH * ((activeCarOffsetPct - 50) / 100) * 2)));
+  const shiftDownPx = padTop / 2;
   const km = stagePos.km;
   const distFrac = stagePos.distFrac;
   const speedFactor = stagePos.speedFactor;
@@ -3677,7 +3702,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       zoom: kfCam.zoom,
       pitch: kfCam.tilt,
       bearing: kfCam.bear,
-      padding: { top: shiftDownPx * 2, bottom: 0, left: 0, right: 0 }
+      padding: { top: padTop, bottom: 0, left: 0, right: 0 }
     });
   }
 
@@ -4059,12 +4084,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     ctx.restore();
   }
 
+  const isDrivingPhase = !isEnd && s >= hookDur + glideDur;
+
   // 2. DRAW STOPS OVER VEHICLE (Car drives UNDERNEATH!) + Short 1.6s Explosive Confetti/Balloons!
   if (state.stopsVisible && !isEnd) {
     const avgKmPerSec = state.routeTable.totalKm / Math.max(0.5, state.trip.durationSec);
     state.stops.forEach((st) => {
       if (st.enabled === false) return;
+      if (isDrivingPhase && !isLngLatVisibleIn3D([st.lng, st.lat])) return;
       const p = projectToVirtual([st.lng, st.lat]);
+      if (isDrivingPhase && km > (st.km || 0) + 0.35 && p.y < h * 0.48) return;
       if (p.x < -35 || p.x > w + 35 || p.y < 12 || p.y > h + 28) return;
       const topFade = Math.min(1, Math.max(0.18, (p.y - 12) / 52));
       const passed = km >= (st.km || 0);
@@ -4084,7 +4113,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
   if (!isEnd && Array.isArray(state.shops)) {
     state.shops.forEach((sh) => {
       if (sh.enabled === false) return;
+      const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
+      if (!isSpot && isDrivingPhase && !isLngLatVisibleIn3D([sh.lng, sh.lat])) return;
       const p = projectToVirtual([sh.lng, sh.lat]);
+      if (!isSpot && isDrivingPhase && km > (sh.km || 0) + 0.35 && p.y < h * 0.48) return;
       if (p.x < -80 || p.x > w + 80 || p.y < 10 || p.y > h + 80) return;
 
       // Auto-detect Left vs Right side of road so shop sits cleanly beside asphalt!
@@ -4092,7 +4124,6 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
       const rp = projectToVirtual([roadPose.lng, roadPose.lat]);
       const dx = p.x - rp.x;
       const sideSign = Math.abs(dx) > 4 ? Math.sign(dx) : 1;
-      const isSpot = Boolean(orbitShop && orbitShop.id === sh.id);
       const minClear = 26;
       const drawX = isSpot ? p.x : (Math.abs(dx) < minClear ? rp.x + sideSign * minClear : p.x);
 
@@ -4106,8 +4137,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
 
   // 4. START & END PINS + MEGA DESTINATION CELEBRATION BURST!
   const roadStartC = state.routeTable.coords[0];
-  const sPt3 = projectToVirtual(roadStartC || [state.start.lng, state.start.lat]);
-  if (sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
+  const startCoord3D = roadStartC || [state.start.lng, state.start.lat];
+  const sPt3 = projectToVirtual(startCoord3D);
+  const startVisible3D = !isDrivingPhase || (isLngLatVisibleIn3D(startCoord3D) && !(km > 0.45 && sPt3.y < h * 0.48));
+  if (startVisible3D && sPt3.x >= -60 && sPt3.x <= w + 60 && sPt3.y >= -60 && sPt3.y <= h + 60) {
     drawRadarPin(ctx, sPt3.x, sPt3.y, 17 * state.start.pinSize, state.start.name, '#22c55e', state.start.mediaEl, isEnd ? 1.18 : 0.9, s, '', w, { photoZoom: state.start.photoZoom, boldCreative: isEnd });
   }
 
@@ -4120,8 +4153,10 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     }
   }
   const roadEndC = state.routeTable.coords[state.routeTable.coords.length - 1];
-  const ePt = projectToVirtual(roadEndC || [finalEnd.lng, finalEnd.lat]);
-  if (ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
+  const endCoord3D = roadEndC || [finalEnd.lng, finalEnd.lat];
+  const ePt = projectToVirtual(endCoord3D);
+  const endVisible3D = !isDrivingPhase || isLngLatVisibleIn3D(endCoord3D);
+  if (endVisible3D && ePt.x >= -60 && ePt.x <= w + 60 && ePt.y >= -60 && ePt.y <= h + 60) {
     drawRadarPin(ctx, ePt.x, ePt.y, 17 * (finalEnd.pinSize || state.end.pinSize), finalEnd.name, '#ef4444', finalEnd.mediaEl || state.end.mediaEl, isEnd ? 1.24 : 0.9, s, state.end.bigText, w, { photoZoom: state.end.photoZoom, boldCreative: isEnd });
     // MEGA Finale Celebration right as car arrives (clears in 1.6s before full zoom-out settles!)
     if (isEnd && state.outro?.enabled !== false && outroElapsed <= 1.75 && state.outro?.fx && state.outro.fx !== 'none') {
@@ -4368,7 +4403,70 @@ function waitTiles(maxMs = 600, waitFn = null) {
   });
 }
 
-$('btn-export-cancel')?.addEventListener('click', () => { cancelExportFlag = true; });
+let exportPaused = false;
+let exportAutoPaused = false;
+let exportResumeResolve = null;
+let lastExportPct = 0;
+let exportOrigDocTitle = '';
+
+function setExportBtnState(mode) {
+  const btn = $('btn-exp-start');
+  if (!btn) return;
+  btn.disabled = false;
+  if (mode === 'pause') {
+    btn.textContent = '⏸ Pause Export';
+    btn.style.background = '';
+    btn.style.color = '';
+  } else if (mode === 'resume') {
+    btn.textContent = `▶ Resume Export (${lastExportPct}%)`;
+    btn.style.background = 'linear-gradient(135deg, #16a34a, #22c55e)';
+    btn.style.color = '#021a0a';
+  } else {
+    btn.textContent = '⬇ Start Export';
+    btn.style.background = '';
+    btn.style.color = '';
+  }
+}
+
+function pauseActiveExport(isAuto = false) {
+  if (!exporting) return;
+  exportPaused = true;
+  exportAutoPaused = Boolean(isAuto);
+  setExportBtnState('resume');
+  if ($('exp-status-text')) {
+    $('exp-status-text').textContent = `⏸ Paused at ${lastExportPct}% — Click "Resume Export" to continue`;
+  }
+  document.title = '⏸ Export Paused';
+}
+
+function resumeActiveExport() {
+  if (!exporting || !exportPaused) return;
+  exportPaused = false;
+  exportAutoPaused = false;
+  setExportBtnState('pause');
+  if (exportOrigDocTitle) document.title = exportOrigDocTitle;
+  const res = exportResumeResolve;
+  exportResumeResolve = null;
+  if (res) res();
+}
+
+function waitUntilExportResumed() {
+  if (!exportPaused || cancelExportFlag) return Promise.resolve();
+  return new Promise((resolve) => {
+    exportResumeResolve = resolve;
+  });
+}
+
+function cancelActiveExport() {
+  cancelExportFlag = true;
+  exportPaused = false;
+  exportAutoPaused = false;
+  const res = exportResumeResolve;
+  exportResumeResolve = null;
+  if (res) res();
+}
+
+$('btn-export-cancel')?.addEventListener('click', cancelActiveExport);
 
 function openExportModal() {
   if (!hasValidEnd() || !state.routeTable) {
@@ -4385,13 +4483,14 @@ function openExportModal() {
   $('exp-progress-wrap')?.classList.add('hidden');
   if ($('exp-progress-fill')) $('exp-progress-fill').style.width = '0%';
   if ($('exp-progress-pct')) $('exp-progress-pct').textContent = '0%';
-  if ($('btn-exp-start')) { $('btn-exp-start').disabled = false; $('btn-exp-start').textContent = '⬇ Start Export'; }
+  lastExportPct = 0;
+  setExportBtnState('start');
   $('export-modal')?.classList.remove('hidden');
 }
 
 function closeExportModal() {
   if (exporting) {
-    cancelExportFlag = true;
+    cancelActiveExport();
     return;
   }
   $('export-modal')?.classList.add('hidden');
@@ -4402,11 +4501,21 @@ $('btn-exp-close')?.addEventListener('click', closeExportModal);
 $('btn-exp-cancel')?.addEventListener('click', closeExportModal);
 
 $('btn-exp-start')?.addEventListener('click', async () => {
-  if (exporting || !state.routeTable) return;
+  if (exporting) {
+    if (exportPaused) resumeActiveExport();
+    else pauseActiveExport(false);
+    return;
+  }
+  if (!state.routeTable) return;
   exporting = true;
   cancelExportFlag = false;
+  exportPaused = false;
+  exportAutoPaused = false;
+  exportResumeResolve = null;
+  lastExportPct = 0;
+  exportOrigDocTitle = document.title;
   const startBtn = $('btn-exp-start');
-  if (startBtn) { startBtn.disabled = true; startBtn.textContent = '⏳ Exporting...'; }
+  setExportBtnState('pause');
   $('exp-progress-wrap')?.classList.remove('hidden');
   if ($('exp-status-text')) $('exp-status-text').textContent = 'Rendering 1:1 WYSIWYG frames...';
 
@@ -4552,59 +4661,69 @@ $('btn-exp-start')?.addEventListener('click', async () => {
 
     const dtStep = 1 / fps;
     const frameUs = Math.round(1_000_000 / fps);
-    const origDocTitle = document.title;
 
-    const waitUntilTabVisible = () => new Promise((resolve) => {
-      if (!document.hidden || cancelExportFlag) { resolve(); return; }
-      document.title = '⏸ Export Paused — Return to Tab';
-      if ($('exp-status-text')) {
-        $('exp-status-text').textContent = '⏸ Paused (Tab hidden) — Tip: Keep this studio in a separate non-minimized window to work in other tabs while exporting';
+    const onExportVisibilityChange = () => {
+      if (!exporting || cancelExportFlag) return;
+      if (document.hidden && !exportPaused) {
+        pauseActiveExport(true);
+      } else if (!document.hidden && exportPaused && exportAutoPaused) {
+        resumeActiveExport();
       }
-      const onVis = () => {
-        if (!document.hidden || cancelExportFlag) {
-          document.removeEventListener('visibilitychange', onVis);
-          clearInterval(chk);
-          document.title = origDocTitle;
-          resolve();
-        }
-      };
-      const chk = setInterval(() => {
-        if (cancelExportFlag || !document.hidden) onVis();
-      }, 250);
-      document.addEventListener('visibilitychange', onVis);
-    });
+    };
+    document.addEventListener('visibilitychange', onExportVisibilityChange);
 
-    for (let i = 0; i <= totalFrames; i++) {
-      if (cancelExportFlag) break;
-      if (document.hidden) {
-        await waitUntilTabVisible();
+    try {
+      for (let i = 0; i <= totalFrames; i++) {
         if (cancelExportFlag) break;
-        await new Promise((r) => requestAnimationFrame(r));
-        try { map.triggerRepaint(); } catch {}
-      }
-      renderFrame(i / fps, i === 0, dtStep);
-      await waitTiles(tileWaitMaxMs, bgHelper.waitWorkerTick);
-      if (document.hidden && !cancelExportFlag) {
-        i--;
-        continue;
-      }
-      cc.fillStyle = '#070b14';
-      cc.fillRect(0, 0, outW, outH);
-      cc.drawImage(mapCv, 0, 0, outW, outH);
-      cc.drawImage(ovCv, 0, 0, outW, outH);
+        if (document.hidden && !exportPaused) {
+          pauseActiveExport(true);
+        }
+        if (exportPaused) {
+          await waitUntilExportResumed();
+          if (cancelExportFlag) break;
+          if (Math.abs((map.getPixelRatio?.() || 1) - exportDpr) > 0.001) {
+            map.setPixelRatio(exportDpr);
+            map.resize();
+          }
+          await new Promise((r) => requestAnimationFrame(r));
+          try { map.triggerRepaint(); } catch {}
+          await waitTiles(tileWaitMaxMs, bgHelper.waitWorkerTick);
+        }
+        if (Math.abs((map.getPixelRatio?.() || 1) - exportDpr) > 0.001) {
+          map.setPixelRatio(exportDpr);
+          map.resize();
+        }
+        renderFrame(i / fps, i === 0, dtStep);
+        await waitTiles(tileWaitMaxMs, bgHelper.waitWorkerTick);
+        if ((exportPaused || document.hidden) && !cancelExportFlag) {
+          if (document.hidden && !exportPaused) pauseActiveExport(true);
+          i--;
+          continue;
+        }
+        cc.fillStyle = '#070b14';
+        cc.fillRect(0, 0, outW, outH);
+        cc.drawImage(mapCv, 0, 0, outW, outH);
+        cc.drawImage(ovCv, 0, 0, outW, outH);
 
-      while (enc.encodeQueueSize > 6 && !cancelExportFlag) {
-        await bgHelper.waitWorkerTick(8);
+        while (enc.encodeQueueSize > 6 && !cancelExportFlag) {
+          await bgHelper.waitWorkerTick(8);
+        }
+        const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
+        enc.encode(vf, { keyFrame: i % fps === 0 });
+        vf.close();
+        if (i % 3 === 0 || i === totalFrames) {
+          const pct = Math.min(100, Math.round((i / Math.max(1, totalFrames)) * 100));
+          lastExportPct = pct;
+          if ($('exp-progress-fill')) $('exp-progress-fill').style.width = `${pct}%`;
+          if ($('exp-progress-pct')) $('exp-progress-pct').textContent = `${pct}%`;
+          if (!exportPaused && $('exp-status-text')) {
+            $('exp-status-text').textContent = `Encoding ${resTag} (${i}/${totalFrames}) • Keep window visible (separate window OK)`;
+          }
+        }
       }
-      const vf = new VideoFrame(comp, { timestamp: i * frameUs, duration: frameUs });
-      enc.encode(vf, { keyFrame: i % fps === 0 });
-      vf.close();
-      if (i % 3 === 0 || i === totalFrames) {
-        const pct = Math.min(100, Math.round((i / Math.max(1, totalFrames)) * 100));
-        if ($('exp-progress-fill')) $('exp-progress-fill').style.width = `${pct}%`;
-        if ($('exp-progress-pct')) $('exp-progress-pct').textContent = `${pct}%`;
-        if ($('exp-status-text')) $('exp-status-text').textContent = `Encoding ${resTag} (${i}/${totalFrames}) • Keep window visible (separate window OK)`;
-      }
+    } finally {
+      document.removeEventListener('visibilitychange', onExportVisibilityChange);
+      if (exportOrigDocTitle) document.title = exportOrigDocTitle;
     }
 
     if (!cancelExportFlag) {
@@ -4654,10 +4773,15 @@ $('btn-exp-start')?.addEventListener('click', async () => {
   } finally {
     bgHelper.cleanup();
     exporting = false;
+    exportPaused = false;
+    exportAutoPaused = false;
+    exportResumeResolve = null;
+    lastExportPct = 0;
+    if (exportOrigDocTitle) document.title = exportOrigDocTitle;
     map.setPixelRatio(window.devicePixelRatio || 1);
     map.resize();
     resizeCanvas();
-    if (startBtn) { startBtn.disabled = false; startBtn.textContent = '⬇ Start Export'; }
+    if (startBtn) setExportBtnState('start');
     renderFrame(curSec, true, 0.033);
   }
 });
