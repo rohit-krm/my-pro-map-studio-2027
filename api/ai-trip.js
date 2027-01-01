@@ -89,35 +89,53 @@ function supaHeaders(key, extra = {}) {
   };
 }
 
-async function fetchStoredSystemPrompt() {
+function getDefaultModel() {
+  return process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+}
+
+function sanitizeModelId(raw) {
+  const s = String(raw || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '').slice(0, 64);
+  return s || '';
+}
+
+async function fetchStoredAiConfig() {
   const cfg = supaConfig();
-  if (!cfg) return null;
+  if (!cfg) return { systemPrompt: null, geminiModel: null };
   try {
     const r = await fetch(
       `${cfg.url}/rest/v1/studio_assets?slug=eq.${encodeURIComponent(PROMPT_SLUG)}&select=id,config&limit=1`,
       { headers: supaHeaders(cfg.key) }
     );
-    if (!r.ok) return null;
+    if (!r.ok) return { systemPrompt: null, geminiModel: null };
     const rows = await r.json();
-    const saved = rows?.[0]?.config?.systemPrompt;
-    return (typeof saved === 'string' && saved.trim()) ? saved.trim() : null;
+    const c = rows?.[0]?.config || {};
+    const sp = (typeof c.systemPrompt === 'string' && c.systemPrompt.trim()) ? c.systemPrompt.trim() : null;
+    const gm = sanitizeModelId(c.geminiModel) || null;
+    return { systemPrompt: sp, geminiModel: gm };
   } catch {
-    return null;
+    return { systemPrompt: null, geminiModel: null };
   }
 }
 
-async function saveStoredSystemPrompt(promptText) {
+async function saveStoredAiConfig(promptText, modelText, resetAll = false) {
   const cfg = supaConfig();
   if (!cfg) throw new Error('Supabase ENV missing');
-  const trimmed = String(promptText || '').trim();
-  if (!trimmed) {
+  const defModel = getDefaultModel();
+  const trimmedPrompt = resetAll ? '' : String(promptText || '').trim();
+  const cleanModel = resetAll ? '' : sanitizeModelId(modelText);
+
+  if (resetAll || (!trimmedPrompt && !cleanModel)) {
     await fetch(
       `${cfg.url}/rest/v1/studio_assets?slug=eq.${encodeURIComponent(PROMPT_SLUG)}`,
       { method: 'DELETE', headers: supaHeaders(cfg.key) }
     );
-    return { isCustom: false, prompt: DEFAULT_AI_TRIP_PROMPT };
+    return { isCustom: false, prompt: DEFAULT_AI_TRIP_PROMPT, model: defModel, defaultModel: defModel };
   }
 
+  const nextCfg = {
+    systemPrompt: trimmedPrompt || DEFAULT_AI_TRIP_PROMPT,
+    geminiModel: cleanModel || ''
+  };
   const checkRes = await fetch(
     `${cfg.url}/rest/v1/studio_assets?slug=eq.${encodeURIComponent(PROMPT_SLUG)}&select=id&limit=1`,
     { headers: supaHeaders(cfg.key) }
@@ -129,7 +147,7 @@ async function saveStoredSystemPrompt(promptText) {
       {
         method: 'PATCH',
         headers: supaHeaders(cfg.key),
-        body: JSON.stringify({ config: { systemPrompt: trimmed }, is_active: false })
+        body: JSON.stringify({ config: nextCfg, is_active: false })
       }
     );
     if (!up.ok) throw new Error(`Supabase update failed (${up.status})`);
@@ -148,7 +166,7 @@ async function saveStoredSystemPrompt(promptText) {
           coach_count: null,
           file_url: null,
           icon_value: null,
-          config: { systemPrompt: trimmed },
+          config: nextCfg,
           sort_order: 9999,
           is_active: false
         })
@@ -156,7 +174,12 @@ async function saveStoredSystemPrompt(promptText) {
     );
     if (!ins.ok) throw new Error(`Supabase insert failed (${ins.status})`);
   }
-  return { isCustom: true, prompt: trimmed };
+  return {
+    isCustom: true,
+    prompt: nextCfg.systemPrompt,
+    model: cleanModel || defModel,
+    defaultModel: defModel
+  };
 }
 
 async function expandShortMapsLinks(text) {
@@ -187,12 +210,15 @@ export default async function handler(req, res) {
   // Admin-only GET /api/ai-trip?prompt=1
   if (req.method === 'GET') {
     if (!isAdmin) return res.status(403).json({ error: 'Admin access required' });
-    const stored = await fetchStoredSystemPrompt();
+    const stored = await fetchStoredAiConfig();
+    const defaultModel = getDefaultModel();
     return res.status(200).json({
       ok: true,
-      prompt: stored || DEFAULT_AI_TRIP_PROMPT,
+      prompt: stored.systemPrompt || DEFAULT_AI_TRIP_PROMPT,
       defaultPrompt: DEFAULT_AI_TRIP_PROMPT,
-      isCustom: Boolean(stored)
+      model: stored.geminiModel || defaultModel,
+      defaultModel,
+      isCustom: Boolean(stored.systemPrompt || stored.geminiModel)
     });
   }
 
@@ -204,15 +230,15 @@ export default async function handler(req, res) {
   }
   body = body || {};
 
-  // Admin-only prompt save/reset actions
+  // Admin-only prompt + model save/reset actions
   if (body.action === 'save_prompt' || body.action === 'reset_prompt') {
     if (!isAdmin) return res.status(403).json({ error: 'Admin access required' });
     try {
-      const nextPrompt = body.action === 'reset_prompt' ? '' : String(body.prompt || '');
-      const saved = await saveStoredSystemPrompt(nextPrompt);
+      const isReset = body.action === 'reset_prompt';
+      const saved = await saveStoredAiConfig(body.prompt, body.model, isReset);
       return res.status(200).json({ ok: true, ...saved, defaultPrompt: DEFAULT_AI_TRIP_PROMPT });
     } catch (err) {
-      return res.status(500).json({ error: err.message || 'Could not save system prompt' });
+      return res.status(500).json({ error: err.message || 'Could not save AI settings' });
     }
   }
 
@@ -237,7 +263,8 @@ export default async function handler(req, res) {
     };
   }
 
-  const activeSysPrompt = (await fetchStoredSystemPrompt()) || DEFAULT_AI_TRIP_PROMPT;
+  const storedCfg = await fetchStoredAiConfig();
+  const activeSysPrompt = storedCfg.systemPrompt || DEFAULT_AI_TRIP_PROMPT;
   const currentJourneyCtx = body.currentJourney
     ? `\n\nCURRENT STUDIO JOURNEY CONTEXT (JSON):\n${JSON.stringify(body.currentJourney)}`
     : '';
@@ -248,7 +275,7 @@ export default async function handler(req, res) {
     .join('\n\n');
 
   try {
-    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const model = storedCfg.geminiModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const r = await fetch(url, {
       method: 'POST',

@@ -69,11 +69,11 @@ const state = {
   channel: savedChannelId,
   supabaseReady: false,
   journeyId: null,
-  journeyName: 'Shahi Pul → Mungra',
+  journeyName: 'New Journey',
   routeMode: 'road',
   trainCoaches: 5,
   start: { ...JAUNPUR_CONFIG.defaultStart, mediaEl: null, pinSize: 1.0, photoZoom: 1.0 },
-  end: { ...JAUNPUR_CONFIG.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 },
+  end: { name: '', lat: null, lng: null, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 },
   hook: {
     enabled: true,
     style: 'cinematic_tilt',
@@ -93,7 +93,7 @@ const state = {
   hud: {
     enabled: true,
     showTitle: true,
-    title: `${JAUNPUR_CONFIG.defaultStart.name} → ${JAUNPUR_CONFIG.defaultEnd.name}`,
+    title: JAUNPUR_CONFIG.defaultStart.name,
     titleColor: '#facc15',
     titleFontSize: 16,
     showTime: false,
@@ -236,6 +236,9 @@ function toast(msg, ms = 2400) {
   el._tm = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
+function hasValidEnd() {
+  return Boolean(state.end && state.end.lat !== null && state.end.lng !== null && state.end.lat !== '' && state.end.lng !== '' && Number.isFinite(Number(state.end.lat)) && Number.isFinite(Number(state.end.lng)));
+}
 function getHookDur() { return state.hook.enabled ? state.hook.durSec : 0; }
 
 function parseStartClockMinutes(str) {
@@ -1138,7 +1141,7 @@ async function applyObjectToActiveStage(item, chosenCoaches = 5) {
       state.legSegments[0].modelAssetSlug = state.trip.modelAssetSlug;
       if (targetMode === 'train') state.legSegments[0].trainCoaches = state.trainCoaches;
     }
-    syncInputsFromState();
+    syncInputs();
     await applyStageModelSelection('s1', item.id, targetMode, $('s1-glb-spinner'));
     markDirty();
     if (modeChanged) await rebuildRoute();
@@ -1669,9 +1672,10 @@ function syncInputs() {
   $('inp-start-pin-size').value = state.start.pinSize;
   $('val-start-pin-size').textContent = `${state.start.pinSize.toFixed(1)}x`;
 
-  $('inp-end-search').value = state.end.name;
-  $('inp-end-label').value = state.end.name;
-  $('inp-end-coords').value = `${state.end.lat.toFixed(5)}, ${state.end.lng.toFixed(5)}`;
+  const validEndNow = hasValidEnd();
+  $('inp-end-search').value = state.end?.name || '';
+  $('inp-end-label').value = state.end?.name || '';
+  $('inp-end-coords').value = validEndNow ? `${Number(state.end.lat).toFixed(5)}, ${Number(state.end.lng).toFixed(5)}` : '';
   $('inp-end-pin-size').value = state.end.pinSize;
   $('val-end-pin-size').textContent = `${state.end.pinSize.toFixed(1)}x`;
   $('inp-end-bigtext').value = state.end.bigText || '';
@@ -2394,6 +2398,22 @@ function getCumulativeLegMetrics(km, distFrac) {
 }
 
 async function rebuildRoute() {
+  if (!hasValidEnd()) {
+    state.legSegments = [];
+    state.routeTable = null;
+    stageSourcesSynced = false;
+    setRouteReadyUI(false);
+    if ($('val-route-dist')) $('val-route-dist').textContent = '-- km';
+    if (map) {
+      try {
+        map.jumpTo({ center: [state.start.lng, state.start.lat], zoom: 13.5, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+      } catch {}
+      try { setTrackModeVisibility('none'); } catch {}
+    }
+    syncStage1Accordion();
+    renderFrame(0, true, 0.033);
+    return;
+  }
   setRouteReadyUI(false);
   const segs = [];
   let allCoords = [];
@@ -3163,7 +3183,40 @@ function drawIntroWaypointPop(ctx, x, y, reached, popAge = 0, colorHex = '#10b98
 
 function renderFrame(sec, instant = false, dtHint = 0.033) {
   const cv = $('overlay-canvas');
-  if (!cv || !map || !state.routeTable || pickTarget) return;
+  if (!cv || !map || pickTarget) return;
+  if (!state.routeTable) {
+    const ctx0 = cv.getContext('2d');
+    logicalW = VIRTUAL_W;
+    logicalH = VIRTUAL_H;
+    ctx0.setTransform(cv.width / VIRTUAL_W, 0, 0, cv.height / VIRTUAL_H, 0, 0);
+    ctx0.clearRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+    try { setTrackModeVisibility('none'); } catch {}
+    if (state.start && Number.isFinite(Number(state.start.lat)) && Number.isFinite(Number(state.start.lng))) {
+      const sp0 = projectToVirtual([state.start.lng, state.start.lat]);
+      drawRadarPin(ctx0, sp0.x, sp0.y, 19 * (state.start.pinSize || 1.0), state.start.name || 'Start', '#22c55e', state.start.mediaEl, 1, 0, '', VIRTUAL_W, { photoZoom: state.start.photoZoom || 1.0 });
+    }
+    // Subtle bottom pill hint prompting user to set destination or use AI Chat
+    const hintText = 'Destination set karein ya AI Chat me route bhejein';
+    ctx0.save();
+    ctx0.font = '600 11px "Noto Sans Devanagari", "Inter", sans-serif';
+    const tw = ctx0.measureText(hintText).width;
+    const pw = Math.min(VIRTUAL_W - 24, tw + 24);
+    const px = (VIRTUAL_W - pw) / 2;
+    const py = VIRTUAL_H - 54;
+    ctx0.fillStyle = 'rgba(7, 13, 25, 0.86)';
+    ctx0.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx0.lineWidth = 1;
+    ctx0.beginPath();
+    ctx0.roundRect(px, py, pw, 30, 15);
+    ctx0.fill();
+    ctx0.stroke();
+    ctx0.fillStyle = '#e2e8f0';
+    ctx0.textAlign = 'center';
+    ctx0.textBaseline = 'middle';
+    ctx0.fillText(hintText, VIRTUAL_W / 2, py + 15);
+    ctx0.restore();
+    return;
+  }
   const ctx = cv.getContext('2d');
   logicalW = VIRTUAL_W;
   logicalH = VIRTUAL_H;
@@ -4064,6 +4117,10 @@ function stopPlayback() {
 }
 $('btn-play').addEventListener('click', () => {
   if (playing) { stopPlayback(); return; }
+  if (!hasValidEnd() || !state.routeTable) {
+    toast('Pehle Destination location set karein');
+    return;
+  }
   // Synchronously unlock Web Audio inside user gesture!
   try {
     soundEngine.setEnabled(state.camera.soundOn);
@@ -4189,7 +4246,11 @@ function waitTiles(maxMs = 600, waitFn = null) {
 $('btn-export-cancel')?.addEventListener('click', () => { cancelExportFlag = true; });
 
 function openExportModal() {
-  if (!state.routeTable || typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') {
+  if (!hasValidEnd() || !state.routeTable) {
+    toast('Pehle Destination location set karein');
+    return;
+  }
+  if (typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') {
     toast('Use Chrome/Edge desktop browser for MP4 export');
     return;
   }
@@ -5313,7 +5374,8 @@ function syncStage1Accordion() {
   body.classList.toggle('collapsed', !isOpen);
   const titleEl = $('stage1-acc-title'), metaEl = $('stage1-acc-meta');
   const rg0 = getStageVideoTimeRanges()[0] || { startSec: 0, endSec: state.trip.durationSec, durSec: state.trip.durationSec };
-  if (titleEl) titleEl.innerHTML = `${isOpen ? '▾' : '▸'} Stage 1: ${getHeaderModeIconHtml(state.routeMode || 'road')} ${state.start.name} → ${state.end.name}`;
+  const endLblAcc = (hasValidEnd() && state.end?.name) ? state.end.name : 'Set Destination';
+  if (titleEl) titleEl.innerHTML = `${isOpen ? '▾' : '▸'} Stage 1: ${getHeaderModeIconHtml(state.routeMode || 'road')} ${state.start.name} → ${endLblAcc}`;
   if (metaEl) metaEl.textContent = `${fmtMinSec(rg0.startSec)}–${fmtMinSec(rg0.endSec)} • ${rg0.durSec}s`;
 }
 
@@ -6024,7 +6086,7 @@ async function autoSaveCurrentJourney() {
     priority: state.journeyPriority || 'normal',
     stagesSummary,
     startName: state.start.name,
-    endName: getFinalDestination().name
+    endName: hasValidEnd() ? (getFinalDestination()?.name || '') : ''
   };
   const name = ($('inp-journey-title')?.value || state.journeyName || `${state.start.name} → ${summary_meta.endName}`).trim();
   state.journeyName = name;
@@ -6472,7 +6534,7 @@ $('btn-new-journey')?.addEventListener('click', async () => {
   state.journeyId = null;
   state.journeyName = title.trim();
   state.start = { ...preset.defaultStart, mediaEl: null, pinSize: 1.0, photoZoom: 1.0 };
-  state.end = { ...preset.defaultEnd, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 };
+  state.end = { name: '', lat: null, lng: null, mediaEl: null, pinSize: 1.2, bigText: '', photoZoom: 1.0 };
   state.brand.accent = preset.accent;
   state.hook.title = preset.defaultHook;
   state.outro.cta = preset.defaultEndingCta;
@@ -6514,8 +6576,8 @@ function getCurrentJourneySummary() {
         startLat: Number((state.start?.lat || 0).toFixed(5)),
         startLng: Number((state.start?.lng || 0).toFixed(5)),
         endName: state.end?.name || '',
-        endLat: Number((state.end?.lat || 0).toFixed(5)),
-        endLng: Number((state.end?.lng || 0).toFixed(5)),
+        endLat: hasValidEnd() ? Number(Number(state.end.lat).toFixed(5)) : null,
+        endLng: hasValidEnd() ? Number(Number(state.end.lng).toFixed(5)) : null,
         mode: state.routeMode || 'road',
         cost: Number(state.trip?.cost) || 0,
         durSec: Number(state.trip?.durationSec) || 22,
@@ -6559,8 +6621,8 @@ async function applyAiPlan(plan, operation = 'replace') {
     return {
       id: `leg_ai_${Date.now()}_${idx}`,
       name: st.endName || `Stage ${idx + 2}`,
-      lat: Number.isFinite(Number(st.endLat)) ? Number(st.endLat) : state.end.lat,
-      lng: Number.isFinite(Number(st.endLng)) ? Number(st.endLng) : state.end.lng,
+      lat: (st.endLat !== null && st.endLat !== undefined && st.endLat !== '' && Number.isFinite(Number(st.endLat))) ? Number(st.endLat) : state.end.lat,
+      lng: (st.endLng !== null && st.endLng !== undefined && st.endLng !== '' && Number.isFinite(Number(st.endLng))) ? Number(st.endLng) : state.end.lng,
       mode: m,
       variant: getDefaultVariant(m),
       cost: Math.max(0, Number(st.cost) || 0),
@@ -6605,17 +6667,18 @@ async function applyAiPlan(plan, operation = 'replace') {
     const s0Zoom = pickSmartZoom(s0Mode, s0.mapZoom);
 
     state.routeMode = s0Mode;
+    const parseCoordSafe = (val, fallback) => (val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val)) ? Number(val) : fallback);
     state.start = {
       ...state.start,
       name: s0.startName || state.start.name,
-      lat: Number.isFinite(Number(s0.startLat)) ? Number(s0.startLat) : state.start.lat,
-      lng: Number.isFinite(Number(s0.startLng)) ? Number(s0.startLng) : state.start.lng
+      lat: parseCoordSafe(s0.startLat, state.start.lat),
+      lng: parseCoordSafe(s0.startLng, state.start.lng)
     };
     state.end = {
       ...state.end,
-      name: s0.endName || state.end.name,
-      lat: Number.isFinite(Number(s0.endLat)) ? Number(s0.endLat) : state.end.lat,
-      lng: Number.isFinite(Number(s0.endLng)) ? Number(s0.endLng) : state.end.lng
+      name: s0.endName || state.end.name || 'Destination',
+      lat: parseCoordSafe(s0.endLat, state.end.lat),
+      lng: parseCoordSafe(s0.endLng, state.end.lng)
     };
     state.trip.variant = getDefaultVariant(s0Mode);
     state.trip.modelAssetSlug = '';
@@ -6700,7 +6763,7 @@ async function applyAiPlan(plan, operation = 'replace') {
   }
 
   curSec = 0;
-  syncInputsFromState();
+  syncInputs();
   renderLegsList();
   renderStopsList();
   renderShopsList();

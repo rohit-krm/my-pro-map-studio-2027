@@ -10,6 +10,7 @@ export function initAiChat({ getCurrentJourneySummary, applyAiPlan, toast, isAdm
   const drawerPromptBtn = $('btn-drawer-ai-prompt');
 
   const modalEl = $('ai-prompt-modal');
+  const modelInpEl = $('inp-ai-model');
   const promptTxtEl = $('inp-ai-sys-prompt');
   const promptStatusEl = $('lbl-ai-prompt-status');
   const savePromptBtn = $('btn-ai-prompt-save');
@@ -195,19 +196,21 @@ export function initAiChat({ getCurrentJourneySummary, applyAiPlan, toast, isAdm
     modalEl.classList.remove('hidden');
     if (promptStatusEl) promptStatusEl.textContent = 'Loading prompt from Supabase...';
     if (promptTxtEl) { promptTxtEl.value = ''; promptTxtEl.disabled = true; }
+    if (modelInpEl) { modelInpEl.value = ''; modelInpEl.disabled = true; }
     try {
       const r = await fetch('/api/ai-trip?prompt=1', { credentials: 'include' });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || 'Failed to load prompt');
+      const activeM = d.model || d.defaultModel || 'gemini-3.5-flash-lite';
+      if (modelInpEl) { modelInpEl.value = activeM; modelInpEl.disabled = false; }
       if (promptTxtEl) { promptTxtEl.value = d.prompt || ''; promptTxtEl.disabled = false; }
       if (promptStatusEl) {
-        promptStatusEl.textContent = d.isCustom
-          ? '✅ Custom Admin Prompt active (saved in Supabase)'
-          : 'ℹ️ Default System Prompt active';
+        promptStatusEl.textContent = `${d.isCustom ? '✅ Custom Admin Settings' : 'ℹ️ Default Settings'} • Active Model: ${activeM}`;
       }
     } catch (err) {
       if (promptStatusEl) promptStatusEl.textContent = `⚠️ ${err?.message || 'Error loading prompt'}`;
       if (promptTxtEl) promptTxtEl.disabled = false;
+      if (modelInpEl) modelInpEl.disabled = false;
     }
   }
 
@@ -225,6 +228,7 @@ export function initAiChat({ getCurrentJourneySummary, applyAiPlan, toast, isAdm
 
   savePromptBtn?.addEventListener('click', async () => {
     const val = (promptTxtEl?.value || '').trim();
+    const modelVal = (modelInpEl?.value || '').trim();
     if (!val) { toast('Prompt cannot be empty — use Reset Default instead.'); return; }
     savePromptBtn.disabled = true;
     savePromptBtn.textContent = '⏳ Saving...';
@@ -233,12 +237,14 @@ export function initAiChat({ getCurrentJourneySummary, applyAiPlan, toast, isAdm
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ action: 'save_prompt', prompt: val })
+        body: JSON.stringify({ action: 'save_prompt', prompt: val, model: modelVal })
       });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || 'Save failed');
-      if (promptStatusEl) promptStatusEl.textContent = '✅ Custom Admin Prompt saved in Supabase';
-      toast('✓ AI System Prompt saved!');
+      const activeM = d.model || d.defaultModel || 'gemini-3.5-flash-lite';
+      if (modelInpEl) modelInpEl.value = activeM;
+      if (promptStatusEl) promptStatusEl.textContent = `✅ Saved in Supabase • Active Model: ${activeM}`;
+      toast(`✓ AI Settings saved (${activeM})!`);
     } catch (err) {
       toast(`⚠️ ${err?.message || 'Could not save prompt'}`);
     } finally {
@@ -260,8 +266,10 @@ export function initAiChat({ getCurrentJourneySummary, applyAiPlan, toast, isAdm
       });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || 'Reset failed');
+      const defM = d.model || d.defaultModel || 'gemini-3.5-flash-lite';
+      if (modelInpEl) modelInpEl.value = defM;
       if (promptTxtEl) promptTxtEl.value = d.prompt || d.defaultPrompt || '';
-      if (promptStatusEl) promptStatusEl.textContent = 'ℹ️ Default System Prompt restored';
+      if (promptStatusEl) promptStatusEl.textContent = `ℹ️ Default Settings restored • Active Model: ${defM}`;
       toast('✓ AI System Prompt reset to default');
     } catch (err) {
       toast(`⚠️ ${err?.message || 'Could not reset prompt'}`);

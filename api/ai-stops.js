@@ -24,8 +24,24 @@ export default async function handler(req, res) {
     ? `List 4 to 8 major real intermediate railway station stops for Indian train "${query}" between "${startName}" and "${endName}" in exact travel order. Return ONLY a JSON array of objects: [{"name":"Station Name","lat":25.32,"lng":82.98}]. No markdown, no extra text.`
     : `List 3 to 6 real major intermediate cities/landmarks along the route from "${startName}" to "${endName}"${query ? ` matching: ${query}` : ''}. Return ONLY a JSON array of objects: [{"name":"Place Name","lat":25.32,"lng":82.98}]. No markdown, no extra text.`;
 
+  let storedModel = '';
   try {
-    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const sUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    if (sUrl && sKey) {
+      const mr = await fetch(`${sUrl}/rest/v1/studio_assets?slug=eq.sys-ai-trip-prompt&select=config&limit=1`, {
+        headers: { apikey: sKey, Authorization: `Bearer ${sKey}` }
+      });
+      if (mr.ok) {
+        const rows = await mr.json();
+        const rawM = String(rows?.[0]?.config?.geminiModel || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '').slice(0, 64);
+        if (rawM) storedModel = rawM;
+      }
+    }
+  } catch {}
+
+  try {
+    const model = storedModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const r = await fetch(url, {
       method: 'POST',
