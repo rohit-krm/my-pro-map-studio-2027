@@ -7,6 +7,7 @@ import { attachSmartSearch } from './smartSearch.js';
 import { createSoundEngine } from './soundEngine.js';
 import {
   fetchRouteCoords,
+  shapeRoadCoords,
   buildRouteTable,
   buildSpeedCurve,
   mapTimeToDistAndSpeed,
@@ -125,6 +126,9 @@ const state = {
     roadLightGap: 64,
     roadLightScale: 1.15,
     convoyCount: 1,
+    convoyGap: 1.4,
+    turnCurvePct: 25,
+    roadSmoothPct: 0,
     showLabels: false,
     labelFilter: 'popular_cities',
     labelStyle: 'upright',
@@ -1743,8 +1747,11 @@ function syncInputs() {
   $('wrap-s1-flightcol')?.classList.toggle('hidden', state.routeMode !== 'flight');
   const showPatNow = state.routeMode === 'road' || state.routeMode === 'bike' || state.routeMode === 'train';
   $('wrap-s1-pattern')?.classList.toggle('hidden', !showPatNow);
-  $('wrap-s1-lights')?.classList.toggle('hidden', !(state.routeMode === 'road' || state.routeMode === 'bike'));
-  $('wrap-s1-convoy')?.classList.toggle('hidden', !(state.routeMode === 'road' || state.routeMode === 'bike'));
+  const s1IsRoadOrBike = state.routeMode === 'road' || state.routeMode === 'bike';
+  $('wrap-s1-lights')?.classList.toggle('hidden', !s1IsRoadOrBike);
+  $('wrap-s1-convoy')?.classList.toggle('hidden', !s1IsRoadOrBike);
+  $('wrap-s1-convoygap')?.classList.toggle('hidden', !s1IsRoadOrBike);
+  $('wrap-s1-roadshape')?.classList.toggle('hidden', !s1IsRoadOrBike);
   if (showPatNow && $('sel-s1-pattern')) {
     state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), state.routeMode, getDefaultRoadPatternSlug(state.routeMode));
   }
@@ -1769,6 +1776,21 @@ function syncInputs() {
     const cc1 = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1));
     $('inp-s1-convoy').value = cc1;
     if ($('val-s1-convoy')) $('val-s1-convoy').textContent = String(cc1);
+  }
+  if ($('inp-s1-convoygap')) {
+    const cg1 = Math.max(0.8, Math.min(2.5, Number(state.trip.convoyGap) || 1.4));
+    $('inp-s1-convoygap').value = cg1;
+    if ($('val-s1-convoygap')) $('val-s1-convoygap').textContent = `${cg1.toFixed(1)}x`;
+  }
+  if ($('inp-s1-turncurve')) {
+    const tc1 = Math.max(0, Math.min(100, Number.isFinite(Number(state.trip.turnCurvePct)) ? Number(state.trip.turnCurvePct) : 25));
+    $('inp-s1-turncurve').value = tc1;
+    if ($('val-s1-turncurve')) $('val-s1-turncurve').textContent = `${Math.round(tc1)}%`;
+  }
+  if ($('inp-s1-roadsmooth')) {
+    const rs1 = Math.max(0, Math.min(100, Number.isFinite(Number(state.trip.roadSmoothPct)) ? Number(state.trip.roadSmoothPct) : 0));
+    $('inp-s1-roadsmooth').value = rs1;
+    if ($('val-s1-roadsmooth')) $('val-s1-roadsmooth').textContent = `${Math.round(rs1)}%`;
   }
   if ($('chk-outro-km')) $('chk-outro-km').checked = state.outro.showKm !== false;
   if ($('chk-outro-time')) $('chk-outro-time').checked = state.outro.showTime !== false;
@@ -2424,10 +2446,15 @@ async function rebuildRoute() {
   let costCursor = 0;
 
   // Leg 1: Start -> End
-  const leg1Coords = await fetchRouteCoords(state.start, state.end, state.routeMode);
+  const leg1Raw = await fetchRouteCoords(state.start, state.end, state.routeMode);
+  const s1TurnCurve = Math.max(0, Math.min(100, Number.isFinite(Number(state.trip.turnCurvePct)) ? Number(state.trip.turnCurvePct) : 25));
+  const s1RoadSmooth = Math.max(0, Math.min(100, Number.isFinite(Number(state.trip.roadSmoothPct)) ? Number(state.trip.roadSmoothPct) : 0));
+  const leg1Coords = (state.routeMode === 'road' || state.routeMode === 'bike')
+    ? shapeRoadCoords(leg1Raw, { turnCurvePct: s1TurnCurve, roadSmoothPct: s1RoadSmooth })
+    : leg1Raw;
   const leg1Tbl = buildRouteTable(leg1Coords);
   const leg1Cost = Number(state.trip.cost) || 0;
-  segs.push({ kmStart: 0, kmEnd: leg1Tbl.totalKm, coordStartIdx: 0, costStart: 0, costEnd: leg1Cost, mode: state.routeMode });
+  segs.push({ kmStart: 0, kmEnd: leg1Tbl.totalKm, coordStartIdx: 0, costStart: 0, costEnd: leg1Cost, mode: state.routeMode, rawCoords: leg1Raw, turnCurvePct: s1TurnCurve, roadSmoothPct: s1RoadSmooth, convoyGap: Math.max(0.8, Math.min(2.5, Number(state.trip.convoyGap) || 1.4)) });
   allCoords = allCoords.concat(leg1Coords);
   kmCursor = leg1Tbl.totalKm;
   costCursor = leg1Cost;
@@ -2443,7 +2470,13 @@ async function rebuildRoute() {
   segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].carOffsetPct = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62); segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].roadLightStyle = state.trip.roadLightStyle || 'wedding_colorful'; segs[0].roadLightGap = Number(state.trip.roadLightGap) || 64; segs[0].roadLightScale = Number(state.trip.roadLightScale) || 1.15; segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
-    const lc = await fetchRouteCoords(prevPt, lg, lg.mode || 'road');
+    const lgMode = lg.mode || 'road';
+    const lcRaw = await fetchRouteCoords(prevPt, lg, lgMode);
+    const lgTurnCurve = Math.max(0, Math.min(100, Number.isFinite(Number(lg.turnCurvePct)) ? Number(lg.turnCurvePct) : 25));
+    const lgRoadSmooth = Math.max(0, Math.min(100, Number.isFinite(Number(lg.roadSmoothPct)) ? Number(lg.roadSmoothPct) : 0));
+    const lc = (lgMode === 'road' || lgMode === 'bike')
+      ? shapeRoadCoords(lcRaw, { turnCurvePct: lgTurnCurve, roadSmoothPct: lgRoadSmooth })
+      : lcRaw;
     const lt = buildRouteTable(lc);
     const lCost = Number(lg.cost) || 0;
     const hMins = Math.max(0, Number(lg.haltMins) || 0);
@@ -2463,7 +2496,11 @@ async function rebuildRoute() {
       clockEndMins: segClockEnd,
       startPt: { ...prevPt },
       endPt: { lat: lg.lat, lng: lg.lng, name: lg.name || 'Stage End', mediaEl: lg.mediaEl || null, pinSize: lg.pinSize || 1.2 },
+      rawCoords: lcRaw,
       coords: lc,
+      turnCurvePct: lgTurnCurve,
+      roadSmoothPct: lgRoadSmooth,
+      convoyGap: Math.max(0.8, Math.min(2.5, Number(lg.convoyGap) || 1.4)),
       durSec: Math.max(3, Number(lg.durSec) || 12),
       stageZoom: Number(lg.stageZoom) || 14.2,
       stageTilt: Number.isFinite(Number(lg.stageTilt)) ? Number(lg.stageTilt) : 48,
@@ -2540,6 +2577,54 @@ async function rebuildRoute() {
   }
   renderMultiTrackTimeline();
   if (!isInitialBoot) toast(`✓ Ultra-Smooth Route Ready (${state.routeTable.totalKm.toFixed(1)} km)`);
+}
+
+
+function reshapeFromRawCoords() {
+  const segs = state.legSegments;
+  if (!Array.isArray(segs) || !segs.length) return;
+  let allCoords = [];
+  let kmCursor = 0;
+  for (let i = 0; i < segs.length; i++) {
+    const sg = segs[i];
+    const baseRaw = Array.isArray(sg.rawCoords) && sg.rawCoords.length >= 2 ? sg.rawCoords : sg.coords;
+    if (!Array.isArray(baseRaw) || baseRaw.length < 2) continue;
+    const isRoadOrBike = sg.mode === 'road' || sg.mode === 'bike';
+    const tc = Math.max(0, Math.min(100, Number.isFinite(Number(sg.turnCurvePct)) ? Number(sg.turnCurvePct) : 25));
+    const rs = Math.max(0, Math.min(100, Number.isFinite(Number(sg.roadSmoothPct)) ? Number(sg.roadSmoothPct) : 0));
+    const shaped = isRoadOrBike ? shapeRoadCoords(baseRaw, { turnCurvePct: tc, roadSmoothPct: rs }) : baseRaw.map((p) => [p[0], p[1]]);
+    const lt = buildRouteTable(shaped);
+    sg.coords = shaped;
+    sg.kmStart = kmCursor;
+    sg.kmEnd = kmCursor + lt.totalKm;
+    sg.coordStartIdx = i === 0 ? 0 : Math.max(0, allCoords.length - 1);
+    allCoords = i === 0 ? allCoords.concat(shaped) : allCoords.concat(shaped.slice(1));
+    kmCursor += lt.totalKm;
+  }
+  if (allCoords.length < 2) return;
+  state.routeTable = buildRouteTable(allCoords);
+  if (Array.isArray(state.stops) && state.stops.length && state.routeTable) {
+    state.stops.forEach((st) => {
+      if (!Number.isFinite(Number(st.lat)) || !Number.isFinite(Number(st.lng))) return;
+      const snappedKm = findNearestKmOnRoute(state.routeTable, Number(st.lat), Number(st.lng));
+      const snappedPt = sampleAtKm(state.routeTable, snappedKm);
+      st.km = snappedKm;
+      if (snappedPt) {
+        st.lat = snappedPt.lat;
+        st.lng = snappedPt.lng;
+      }
+    });
+  }
+  refreshSpeedProfile();
+  stageSourcesSynced = false;
+  if (map) {
+    try {
+      ensureTrackLayers();
+      syncStageGeoJsonSources();
+    } catch {}
+  }
+  if ($('val-route-dist')) $('val-route-dist').textContent = `${state.routeTable.totalKm.toFixed(1)} km`;
+  renderFrame(curSec, true, 0.033);
 }
 
 // Fixed Virtual 360x640 Coordinate Space — guarantees 100% 1:1 WYSIWYG Preview & MP4 Export!
@@ -3869,21 +3954,38 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         if (suvSnap) ctx.drawImage(suvSnap, vp.x - emDrawSz / 2, vp.y - emDrawSz / 2, emDrawSz, emDrawSz);
         else drawSleekSUV(ctx, vp.x, vp.y, smoothAngle, activeVehSize * leadEmerge, smoothTilt, braking, wheelSteer, isNight);
       } else {
-        // Multi-Car Convoy: consistent spline spacing + sequential Start-Pin emerge (ZERO 0:03 pileup!)
+        // Multi-Car Convoy: pitch-compensated spacing + screen-space non-overlap + depth sort
         const mapElC = map && typeof map.getContainer === 'function' ? map.getContainer() : null;
         const cssPerVirtC = ((mapElC && mapElC.clientWidth > 40) ? mapElC.clientWidth : VIRTUAL_W) / VIRTUAL_W;
         const metersPerPxC = (78271.51696 * Math.cos(((pose.lat || 25.7) * Math.PI) / 180)) / Math.pow(2, smoothZoom);
-        const targetCarGapPx = drawSize * 0.96;
+        const convoyGap = Math.max(0.8, Math.min(2.5, Number(activeSegNow?.convoyGap) || Number(state.trip.convoyGap) || 1.4));
+        const tiltRadC = (Math.max(0, Math.min(75, Number(smoothTilt) || 0)) * Math.PI) / 180;
+        const pitchComp = 1 / Math.max(0.32, Math.cos(tiltRadC));
+        const targetCarGapPx = drawSize * 0.96 * convoyGap * pitchComp;
         const baseCarStepKm = Math.max(0.016, (targetCarGapPx * cssPerVirtC * metersPerPxC) / 1000);
+        const minPxGap = drawSize * 0.62 * convoyGap;
         const segMinKm = Number(activeSegNow?.kmStart) || 0;
 
         const carPlacements = [];
+        let prevCarKm = km;
+        let prevCarP1 = null;
         for (let ci = 0; ci < convoyCount; ci++) {
           const emergeThresholdKm = segMinKm + ci * baseCarStepKm * 0.25;
           if (ci > 0 && km <= emergeThresholdKm) continue; // Keep hidden inside Start Pin until lead car clears!
-          const cKm = ci === 0 ? km : Math.max(segMinKm, km - ci * baseCarStepKm);
-          const cp = sampleAtKm(state.routeTable, cKm);
-          const p1 = projectToVirtual([cp.lng, cp.lat]);
+          let cKm = ci === 0 ? km : Math.max(segMinKm, prevCarKm - baseCarStepKm);
+          let cp = sampleAtKm(state.routeTable, cKm);
+          let p1 = projectToVirtual([cp.lng, cp.lat]);
+          if (ci > 0 && prevCarP1) {
+            let steps = 0;
+            while (steps < 8 && cKm > segMinKm && Math.hypot(p1.x - prevCarP1.x, p1.y - prevCarP1.y) < minPxGap) {
+              cKm = Math.max(segMinKm, cKm - baseCarStepKm * 0.35);
+              cp = sampleAtKm(state.routeTable, cKm);
+              p1 = projectToVirtual([cp.lng, cp.lat]);
+              steps++;
+            }
+          }
+          prevCarKm = cKm;
+          prevCarP1 = p1;
           const cpA = sampleAtKm(state.routeTable, Math.min(state.routeTable.totalKm, cKm + Math.max(0.025, baseCarStepKm * 0.35)));
           const p2 = projectToVirtual([cpA.lng, cpA.lat]);
           const cAng = Math.hypot(p2.x - p1.x, p2.y - p1.y) > 0.001
@@ -3898,8 +4000,9 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           carPlacements.push({ ci, p1, cAng, carScale });
         }
 
-        // Draw back-to-front so lead VIP car renders cleanly on top
-        for (let k = carPlacements.length - 1; k >= 0; k--) {
+        // Depth-sort by ascending screen Y so closer/lower cars cleanly overlap further cars at steep tilt
+        carPlacements.sort((a, b) => a.p1.y - b.p1.y);
+        for (let k = 0; k < carPlacements.length; k++) {
           const { ci, p1, cAng, carScale } = carPlacements[k];
           const cDrawSz = Math.round(drawSize * carScale);
           if ((isNight || baraatLightsActive) && carScale > 0.45) {
@@ -4693,8 +4796,11 @@ $('sel-s1-mode')?.addEventListener('change', (e) => {
   $('wrap-s1-flightcol')?.classList.toggle('hidden', state.routeMode !== 'flight');
   const showPatMode = state.routeMode === 'road' || state.routeMode === 'bike' || state.routeMode === 'train';
   $('wrap-s1-pattern')?.classList.toggle('hidden', !showPatMode);
-  $('wrap-s1-lights')?.classList.toggle('hidden', !(state.routeMode === 'road' || state.routeMode === 'bike'));
-  $('wrap-s1-convoy')?.classList.toggle('hidden', !(state.routeMode === 'road' || state.routeMode === 'bike'));
+  const isRoadOrBikeMode = state.routeMode === 'road' || state.routeMode === 'bike';
+  $('wrap-s1-lights')?.classList.toggle('hidden', !isRoadOrBikeMode);
+  $('wrap-s1-convoy')?.classList.toggle('hidden', !isRoadOrBikeMode);
+  $('wrap-s1-convoygap')?.classList.toggle('hidden', !isRoadOrBikeMode);
+  $('wrap-s1-roadshape')?.classList.toggle('hidden', !isRoadOrBikeMode);
   if (showPatMode && $('sel-s1-pattern')) {
     const pMode = state.routeMode === 'bike' ? 'road' : state.routeMode;
     state.trip.roadPatternSlug = populateRoadPatternSelect($('sel-s1-pattern'), pMode, getDefaultRoadPatternSlug(pMode));
@@ -4839,6 +4945,30 @@ $('inp-s1-convoy')?.addEventListener('input', (e) => {
   if (state.legSegments?.[0]) state.legSegments[0].convoyCount = cc;
   markDirty();
   renderFrame(curSec, true, 0.033);
+});
+$('inp-s1-convoygap')?.addEventListener('input', (e) => {
+  const cg = Math.max(0.8, Math.min(2.5, parseFloat(e.target.value) || 1.4));
+  state.trip.convoyGap = cg;
+  if ($('val-s1-convoygap')) $('val-s1-convoygap').textContent = `${cg.toFixed(1)}x`;
+  if (state.legSegments?.[0]) state.legSegments[0].convoyGap = cg;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('inp-s1-turncurve')?.addEventListener('input', (e) => {
+  const tc = Math.max(0, Math.min(100, Math.round(parseFloat(e.target.value) || 0)));
+  state.trip.turnCurvePct = tc;
+  if ($('val-s1-turncurve')) $('val-s1-turncurve').textContent = `${tc}%`;
+  if (state.legSegments?.[0]) state.legSegments[0].turnCurvePct = tc;
+  markDirty();
+  reshapeFromRawCoords();
+});
+$('inp-s1-roadsmooth')?.addEventListener('input', (e) => {
+  const rs = Math.max(0, Math.min(100, Math.round(parseFloat(e.target.value) || 0)));
+  state.trip.roadSmoothPct = rs;
+  if ($('val-s1-roadsmooth')) $('val-s1-roadsmooth').textContent = `${rs}%`;
+  if (state.legSegments?.[0]) state.legSegments[0].roadSmoothPct = rs;
+  markDirty();
+  reshapeFromRawCoords();
 });
 $('inp-s1-flightcol')?.addEventListener('input', (e) => {
   state.trip.flightColor = e.target.value || '#00f0ff';
@@ -5355,9 +5485,20 @@ $('btn-add-shop')?.addEventListener('click', () => {
   pickShopIndex = -1;
   enterPickMode('shop');
 });
+$('btn-add-leg')?.addEventListener('click', () => {
+  pickLegIndex = -1;
+  enterPickMode('leg');
+});
 
 $('chk-clock-on')?.addEventListener('change', (e) => { state.clock.enabled = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 $('inp-clock-start')?.addEventListener('input', (e) => { state.clock.startTime = e.target.value || '06:30'; markDirty(); renderFrame(curSec, true, 0.033); });
+$('inp-clock-size')?.addEventListener('input', (e) => {
+  const sc = Math.max(0.5, Math.min(1.8, parseFloat(e.target.value) || 1.0));
+  state.clock.scale = sc;
+  if ($('val-clock-size')) $('val-clock-size').textContent = `${sc.toFixed(1)}x`;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
 $('sel-clock-style')?.addEventListener('change', (e) => { state.clock.style = e.target.value; markDirty(); renderFrame(curSec, true, 0.033); });
 $('chk-sunlight-on')?.addEventListener('change', (e) => { state.clock.sunlightOn = e.target.checked; markDirty(); renderFrame(curSec, true, 0.033); });
 
@@ -5505,7 +5646,8 @@ function renderLegsList() {
           <label class="slider-lbl" style="margin-top:8px;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
 
           ${(modeNow === 'road' || modeNow === 'bike') ? `
-          <label class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong>${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}</strong><input type="range" data-k="convoyCount" min="1" max="7" step="1" value="${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}" /></label>` : ''}
+          <label class="slider-lbl" style="margin-top:4px;">🚗 Cars <strong>${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}</strong><input type="range" data-k="convoyCount" min="1" max="7" step="1" value="${Math.max(1, Math.min(7, Number(lg.convoyCount) || 1))}" /></label>
+          <label class="slider-lbl" style="margin-top:4px;">↔️ Car Gap <strong>${Math.max(0.8, Math.min(2.5, Number(lg.convoyGap) || 1.4)).toFixed(1)}x</strong><input type="range" data-k="convoyGap" min="0.8" max="2.5" step="0.1" value="${Math.max(0.8, Math.min(2.5, Number(lg.convoyGap) || 1.4))}" /></label>` : ''}
           ${modeNow === 'train' ? `
           <label class="slider-lbl" style="margin-top:6px;">🚆 Coaches <strong>${Math.max(2, Math.min(12, Number(lg.trainCoaches) || state.trainCoaches || 5))}</strong><input type="range" data-k="trainCoaches" min="2" max="12" step="1" value="${Math.max(2, Math.min(12, Number(lg.trainCoaches) || state.trainCoaches || 5))}" /></label>` : ''}
           ${modeNow === 'flight' ? `
@@ -5551,6 +5693,10 @@ function renderLegsList() {
           </label>
           <label class="slider-lbl" style="margin-top:8px;">🛣️ Road Width <strong>${(Number(lg.roadWidth) || 1.0).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="roadWidth" min="0.6" max="1.8" step="0.05" value="${Number(lg.roadWidth) || 1.0}" /></label>` : '<div class="hint" style="padding:6px 0;">Road decoration applies to Car, Bike, and Train stages.</div>'}
           ${(modeNow === 'road' || modeNow === 'bike') ? `
+          <div style="margin-top:6px;">
+            <label class="slider-lbl" style="margin-top:4px;">↪️ Turn Curve <strong>${Math.round(Math.max(0, Math.min(100, Number.isFinite(Number(lg.turnCurvePct)) ? Number(lg.turnCurvePct) : 25)))}%</strong><input type="range" data-k="turnCurvePct" min="0" max="100" step="5" value="${Math.round(Math.max(0, Math.min(100, Number.isFinite(Number(lg.turnCurvePct)) ? Number(lg.turnCurvePct) : 25)))}" /></label>
+            <label class="slider-lbl" style="margin-top:4px;">〰️ Road Smooth <strong>${Math.round(Math.max(0, Math.min(100, Number.isFinite(Number(lg.roadSmoothPct)) ? Number(lg.roadSmoothPct) : 0)))}%</strong><input type="range" data-k="roadSmoothPct" min="0" max="100" step="5" value="${Math.round(Math.max(0, Math.min(100, Number.isFinite(Number(lg.roadSmoothPct)) ? Number(lg.roadSmoothPct) : 0)))}" /></label>
+          </div>
           <div style="margin-top:8px;">
             <label class="row-between" style="padding:6px 9px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11.5px;cursor:pointer;">
               <span>💡 Roadside Lights</span>
@@ -5753,6 +5899,19 @@ function renderLegsList() {
           const stLbl = inp.parentElement.querySelector('strong');
           if (stLbl) stLbl.textContent = String(lg.convoyCount);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].convoyCount = lg.convoyCount;
+        } else if (k === 'convoyGap') {
+          lg.convoyGap = Math.max(0.8, Math.min(2.5, parseFloat(e.target.value) || 1.4));
+          const stLbl = inp.parentElement.querySelector('strong');
+          if (stLbl) stLbl.textContent = `${lg.convoyGap.toFixed(1)}x`;
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].convoyGap = lg.convoyGap;
+        } else if (k === 'turnCurvePct' || k === 'roadSmoothPct') {
+          lg[k] = Math.max(0, Math.min(100, Math.round(parseFloat(e.target.value) || 0)));
+          const stLbl = inp.parentElement.querySelector('strong');
+          if (stLbl) stLbl.textContent = `${lg[k]}%`;
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1][k] = lg[k];
+          markDirty();
+          reshapeFromRawCoords();
+          return;
         } else if (k === 'trainCoaches') {
           lg.trainCoaches = Math.max(2, Math.min(12, parseInt(e.target.value, 10) || 5));
           const stLbl = inp.parentElement.querySelector('strong');
@@ -5907,6 +6066,16 @@ $('inp-neon-color')?.addEventListener('input', (e) => {
   renderFrame(curSec, true, 0.033);
 });
 
+$('chk-chip-cost')?.addEventListener('change', (e) => {
+  state.costChip.enabled = e.target.checked;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
+$('chk-chip-km')?.addEventListener('change', (e) => {
+  state.kmChip.enabled = e.target.checked;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
 $('inp-cost-size')?.addEventListener('input', (e) => {
   state.costChip.fontSize = parseInt(e.target.value, 10) || 16;
   $('val-cost-size').textContent = `${state.costChip.fontSize}px`;
@@ -6044,7 +6213,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, convoyCount: l.convoyCount, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, convoyCount: l.convoyCount, convoyGap: Number(l.convoyGap) || 1.4, turnCurvePct: Number.isFinite(Number(l.turnCurvePct)) ? Number(l.turnCurvePct) : 25, roadSmoothPct: Number.isFinite(Number(l.roadSmoothPct)) ? Number(l.roadSmoothPct) : 0, cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -6674,6 +6843,9 @@ async function applyAiPlan(plan, operation = 'replace') {
       roadLightGap: [42, 64, 92].includes(Number(st.roadLightGap)) ? Number(st.roadLightGap) : 64,
       roadLightScale: 1.15,
       convoyCount: Math.max(1, Math.min(7, parseInt(st.convoyCount, 10) || 1)),
+      convoyGap: 1.4,
+      turnCurvePct: 25,
+      roadSmoothPct: 0,
       roadWidth: 1.0,
       vehSize: 1.2,
       soundMode: 'auto',

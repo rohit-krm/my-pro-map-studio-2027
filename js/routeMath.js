@@ -145,6 +145,59 @@ export function smoothRoadCoords(raw, mode = 'road') {
   return pts;
 }
 
+
+export function shapeRoadCoords(rawCoords, { turnCurvePct = 25, roadSmoothPct = 0 } = {}) {
+  if (!Array.isArray(rawCoords) || rawCoords.length < 3) {
+    return Array.isArray(rawCoords) ? rawCoords.map((p) => [p[0], p[1]]) : rawCoords;
+  }
+  const startLock = [rawCoords[0][0], rawCoords[0][1]];
+  const endLock = [rawCoords[rawCoords.length - 1][0], rawCoords[rawCoords.length - 1][1]];
+  const smoothPct = Math.max(0, Math.min(100, Number(roadSmoothPct) || 0));
+  const curvePct = Math.max(0, Math.min(100, Number(turnCurvePct) || 0));
+
+  let pts = rawCoords.map((p) => [p[0], p[1]]);
+
+  // 1. Optional gentle Douglas-Peucker simplification (0.00003 -> 0.0014 deg)
+  if (smoothPct > 0 && pts.length > 2) {
+    const t = smoothPct / 100;
+    const tol = 0.00003 + (0.0014 - 0.00003) * (t * t * 0.65 + t * 0.35);
+    pts = simplifyDouglasPeucker(pts, tol);
+  }
+
+  // 2. Round ONLY sharp turns (bearing change >= 18 deg), keeping straight highway segments untouched
+  if (curvePct > 0 && pts.length >= 3) {
+    const cut = Math.max(0.10, Math.min(0.34, 0.10 + (0.34 - 0.10) * (curvePct / 100)));
+    const passes = curvePct <= 35 ? 1 : (curvePct <= 70 ? 2 : 3);
+    const maxPts = 8500;
+    for (let pass = 0; pass < passes; pass++) {
+      const next = [startLock];
+      for (let i = 1; i < pts.length - 1; i++) {
+        const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+        const b1 = bearingDeg(a[0], a[1], b[0], b[1]);
+        const b2 = bearingDeg(b[0], b[1], c[0], c[1]);
+        if (angleDiff(b1, b2) >= 18) {
+          const q1 = [b[0] + (a[0] - b[0]) * cut, b[1] + (a[1] - b[1]) * cut];
+          const q2 = [b[0] + (c[0] - b[0]) * cut, b[1] + (c[1] - b[1]) * cut];
+          const mid = [
+            0.25 * q1[0] + 0.5 * b[0] + 0.25 * q2[0],
+            0.25 * q1[1] + 0.5 * b[1] + 0.25 * q2[1]
+          ];
+          next.push(q1, mid, q2);
+        } else {
+          next.push(b);
+        }
+      }
+      next.push(endLock);
+      pts = next;
+      if (pts.length > maxPts) break;
+    }
+  }
+
+  pts[0] = startLock;
+  pts[pts.length - 1] = endLock;
+  return pts;
+}
+
 export function buildFlightArc(start, end, steps = 110) {
   const pts = [];
   const dLat = end.lat - start.lat, dLng = end.lng - start.lng;
