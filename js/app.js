@@ -117,6 +117,7 @@ const state = {
     roadWidth: 1.0,
     soundMode: 'auto',
     vehSize: 1.2,
+    animSpeed: 1.0,
     cameraMode: 'smooth_follow',
     variant: 'suv',
     modelAssetSlug: '',
@@ -1788,6 +1789,11 @@ function syncInputs() {
     $('inp-s1-convoy').value = cc1;
     if ($('val-s1-convoy')) $('val-s1-convoy').textContent = String(cc1);
   }
+  if ($('inp-s1-animspeed')) {
+    const as1 = Math.max(0.2, Math.min(6.0, Number(state.trip.animSpeed) || Number(state.vehicle.animSpeed) || 1.0));
+    $('inp-s1-animspeed').value = as1;
+    if ($('val-s1-animspeed')) $('val-s1-animspeed').textContent = `${as1.toFixed(1)}x`;
+  }
   if ($('inp-s1-convoygap')) {
     const cg1 = Math.max(0.8, Math.min(2.5, Number(state.trip.convoyGap) || 1.4));
     $('inp-s1-convoygap').value = cg1;
@@ -2481,7 +2487,7 @@ async function rebuildRoute() {
   let clockCursor = baseStartClock + s1RealMins;
   segs[0].startPt = state.start; segs[0].endPt = state.end; segs[0].haltMins = 0; segs[0].haltBeforeMins = 0;
   segs[0].coords = leg1Coords; segs[0].durSec = state.trip.durationSec;
-  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].carOffsetPct = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62); segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].roadLightStyle = state.trip.roadLightStyle || 'wedding_colorful'; segs[0].roadLightGap = Number(state.trip.roadLightGap) || 64; segs[0].roadLightScale = Number(state.trip.roadLightScale) || 1.15; segs[0].headlightMode = state.trip.headlightMode || 'auto'; segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].leadCarDecor = Boolean(state.trip.leadCarDecor); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
+  segs[0].realMins = s1RealMins; segs[0].clockStartMins = baseStartClock; segs[0].clockEndMins = clockCursor; segs[0].stageZoom = Number(state.trip.stageZoom) || 14.2; segs[0].stageTilt = Number.isFinite(Number(state.trip.stageTilt)) ? Number(state.trip.stageTilt) : 48; segs[0].carOffsetPct = Number.isFinite(Number(state.trip.carOffsetPct)) ? Number(state.trip.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62); segs[0].roadWidth = Number(state.trip.roadWidth) || 1.0; segs[0].stageKey = 's1'; segs[0].soundMode = state.trip.soundMode || 'auto'; segs[0].rotOffset = state.vehicle.rotOffset || 0; segs[0].vehSize = Number(state.trip.vehSize) || Number(state.vehicle.size) || 1.2; segs[0].animSpeed = Math.max(0.2, Math.min(6.0, Number(state.trip.animSpeed) || Number(state.vehicle.animSpeed) || 1.0)); segs[0].cameraMode = state.trip.cameraMode || state.camera.mode || 'smooth_follow'; segs[0].variant = state.trip.variant || getDefaultVariant(state.routeMode); segs[0].flightColor = state.trip.flightColor || '#00f0ff'; segs[0].roadPatternSlug = state.trip.roadPatternSlug || getDefaultRoadPatternSlug(state.routeMode); segs[0].roadLightsOn = Boolean(state.trip.roadLightsOn); segs[0].roadLightStyle = state.trip.roadLightStyle || 'wedding_colorful'; segs[0].roadLightGap = Number(state.trip.roadLightGap) || 64; segs[0].roadLightScale = Number(state.trip.roadLightScale) || 1.15; segs[0].headlightMode = state.trip.headlightMode || 'auto'; segs[0].convoyCount = Math.max(1, Math.min(7, Number(state.trip.convoyCount) || 1)); segs[0].leadCarDecor = Boolean(state.trip.leadCarDecor); segs[0].showLabels = Boolean(state.trip.showLabels); segs[0].labelFilter = state.trip.labelFilter || 'popular_cities'; segs[0].labelStyle = state.trip.labelStyle || 'upright'; segs[0].labelSize = Number(state.trip.labelSize) || 1.0; segs[0].modelAssetSlug = state.trip.modelAssetSlug || ''; segs[0].trainCoaches = Number(state.trainCoaches) || 5;
   for (const lg of (state.legs || [])) {
     if (!Number.isFinite(lg.lat) || !Number.isFinite(lg.lng)) continue;
     const lgMode = lg.mode || 'road';
@@ -2527,6 +2533,7 @@ async function rebuildRoute() {
       soundMode: lg.soundMode || 'auto',
       rotOffset: Number.isFinite(lg.rotOffset) ? lg.rotOffset : (state.vehicle.rotOffset || 0),
       vehSize: Number(lg.vehSize) || Number(state.vehicle.size) || 1.2,
+      animSpeed: Math.max(0.2, Math.min(6.0, Number(lg.animSpeed) || Number(state.vehicle.animSpeed) || 1.0)),
       cameraMode: lg.cameraMode || state.camera.mode || 'smooth_follow',
       variant: lg.variant || getDefaultVariant(lg.mode || 'road'),
       flightColor: lg.flightColor || '#00f0ff',
@@ -3918,7 +3925,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         tiltDeg: smoothTilt,
         rotOffset: Number.isFinite(activeSegNow?.rotOffset) ? activeSegNow.rotOffset : state.vehicle.rotOffset,
         animOn: true,
-        animSpeed: state.vehicle.animSpeed,
+        animSpeed: Math.max(0.2, Math.min(6.0, Number(activeSegNow?.animSpeed) || Number(state.trip.animSpeed) || Number(state.vehicle.animSpeed) || 1.0)),
         spdFactor: speedFactor,
         isStopped: Boolean(orbitShop || haltEvent),
         isNight: headlightsOn,
@@ -4032,6 +4039,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
         if (headlightsOn && leadEmerge > 0.45) {
           drawVehicleHeadlights(ctx, vp.x, vp.y, smoothAngle, activeVehSize * leadEmerge, false, 1.0);
         }
+        const leadSteerRad = Math.max(-0.45, Math.min(0.45, (Number(wheelSteer) || 0) * 1.4));
         const suvSnap = glbEngine.renderProceduralVehicleSnapshot({
           kind: roadVar,
           angRad: smoothWorldYaw,
@@ -4042,6 +4050,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           isNight: headlightsOn,
           braking,
           isDecorated: leadDecorOn,
+          steerAngle: leadSteerRad,
           mapFovDeg: liveMapFovDeg,
           carOffsetPct: activeCarOffsetPct
         });
@@ -4082,6 +4091,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           prevCarP1 = p1;
           let cScreenAng = smoothAngle;
           let cWorldYaw = smoothWorldYaw;
+          let cSteer = Math.max(-0.45, Math.min(0.45, (Number(wheelSteer) || 0) * 1.4));
           if (ci > 0) {
             const cBack = sampleAtKm(state.routeTable, Math.max(segMinKm, cKm - axleEpsKm));
             const cFwd = sampleAtKm(state.routeTable, Math.min(segMaxKmNow, cKm + axleEpsKm));
@@ -4091,6 +4101,12 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
               ? Math.atan2(pf.y - pb.y, pf.x - pb.x) + Math.PI / 2
               : smoothAngle;
             cWorldYaw = ((computeWorldBearingDeg(cBack, cFwd) - activeBearing) * Math.PI) / 180;
+            const sBack = sampleAtKm(state.routeTable, Math.max(segMinKm, cKm - 0.012));
+            const sFwd = sampleAtKm(state.routeTable, Math.min(segMaxKmNow, cKm + 0.012));
+            const bIn = computeWorldBearingDeg(sBack, cp);
+            const bOut = computeWorldBearingDeg(cp, sFwd);
+            const dDeg = ((bOut - bIn + 540) % 360) - 180;
+            cSteer = Math.max(-0.45, Math.min(0.45, (dDeg * Math.PI) / 180));
           }
           const trailFrac = ci === 0
             ? 1
@@ -4098,13 +4114,13 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
           const carScale = ci === 0
             ? leadEmerge
             : Math.max(0.15, Math.min(1.05, 0.15 + 0.85 * easeOutBack(trailFrac)));
-          carPlacements.push({ ci, p1, cScreenAng, cWorldYaw, carScale });
+          carPlacements.push({ ci, p1, cScreenAng, cWorldYaw, cSteer, carScale });
         }
 
         // Depth-sort by ascending screen Y so closer/lower cars cleanly overlap further cars at steep tilt
         carPlacements.sort((a, b) => a.p1.y - b.p1.y);
         for (let k = 0; k < carPlacements.length; k++) {
-          const { ci, p1, cScreenAng, cWorldYaw, carScale } = carPlacements[k];
+          const { ci, p1, cScreenAng, cWorldYaw, cSteer, carScale } = carPlacements[k];
           const cDrawSz = Math.round(drawSize * carScale);
           if (headlightsOn && carScale > 0.45) {
             drawVehicleHeadlights(
@@ -4128,6 +4144,7 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
             braking,
             bodyTint: curMode === 'bike' ? null : convoyTints[ci % convoyTints.length],
             isDecorated: ci === 0 && leadDecorOn,
+            steerAngle: cSteer,
             mapFovDeg: liveMapFovDeg,
             carOffsetPct: activeCarOffsetPct
           });
@@ -5172,6 +5189,14 @@ $('inp-s1-convoy')?.addEventListener('input', (e) => {
   markDirty();
   renderFrame(curSec, true, 0.033);
 });
+$('inp-s1-animspeed')?.addEventListener('input', (e) => {
+  const as = Math.max(0.2, Math.min(6.0, parseFloat(e.target.value) || 1.0));
+  state.trip.animSpeed = as;
+  if ($('val-s1-animspeed')) $('val-s1-animspeed').textContent = `${as.toFixed(1)}x`;
+  if (state.legSegments?.[0]) state.legSegments[0].animSpeed = as;
+  markDirty();
+  renderFrame(curSec, true, 0.033);
+});
 $('inp-s1-convoygap')?.addEventListener('input', (e) => {
   const cg = Math.max(0.8, Math.min(2.5, parseFloat(e.target.value) || 1.4));
   state.trip.convoyGap = cg;
@@ -5891,6 +5916,7 @@ function renderLegsList() {
             <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span>${glbEngine.hasStageGlb(lg.id) ? glbEngine.getStageGlbName(lg.id).slice(0, 18) : 'Upload .glb'}</span> <input type="file" accept=".glb,.gltf" class="hidden" data-act="leg-glb" /></label>
             <button type="button" class="btn-xs btn-danger ${glbEngine.hasStageGlb(lg.id) ? '' : 'hidden'}" data-act="leg-glb-clear" title="Remove Stage .GLB">✕</button>
           </div>
+          <label class="slider-lbl" style="margin-top:6px;">🏃 Anim Speed <strong>${Math.max(0.2, Math.min(6.0, Number(lg.animSpeed) || Number(state.vehicle.animSpeed) || 1.0)).toFixed(1)}x</strong><input type="range" data-k="animSpeed" min="0.2" max="6.0" step="0.1" value="${Math.max(0.2, Math.min(6.0, Number(lg.animSpeed) || Number(state.vehicle.animSpeed) || 1.0))}" /></label>
           <label class="slider-lbl" style="margin-top:8px;">🚗 Object Size <strong>${(Number(lg.vehSize) || 1.2).toFixed(2).replace(/\.00$/, '.0')}x</strong><input type="range" data-k="vehSize" min="0.4" max="2.5" step="0.05" value="${Number(lg.vehSize) || 1.2}" /></label>
 
           ${(modeNow === 'road' || modeNow === 'bike') ? `
@@ -6191,6 +6217,11 @@ function renderLegsList() {
           const stLbl = inp.parentElement.querySelector('strong');
           if (stLbl) stLbl.textContent = String(lg.convoyCount);
           if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].convoyCount = lg.convoyCount;
+        } else if (k === 'animSpeed') {
+          lg.animSpeed = Math.max(0.2, Math.min(6.0, parseFloat(e.target.value) || 1.0));
+          const stLbl = inp.parentElement.querySelector('strong');
+          if (stLbl) stLbl.textContent = `${lg.animSpeed.toFixed(1)}x`;
+          if (state.legSegments?.[idx + 1]) state.legSegments[idx + 1].animSpeed = lg.animSpeed;
         } else if (k === 'convoyGap') {
           lg.convoyGap = Math.max(0.8, Math.min(2.5, parseFloat(e.target.value) || 1.4));
           const stLbl = inp.parentElement.querySelector('strong');
@@ -6512,7 +6543,7 @@ function serializeJourneyPayload() {
     trainCoaches: state.trainCoaches,
     start: { name: state.start.name, lat: state.start.lat, lng: state.start.lng, pinSize: state.start.pinSize, photoZoom: state.start.photoZoom },
     end: { name: state.end.name, lat: state.end.lat, lng: state.end.lng, pinSize: state.end.pinSize, photoZoom: state.end.photoZoom, bigText: state.end.bigText },
-    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, headlightMode: l.headlightMode || 'auto', convoyCount: l.convoyCount, convoyGap: Number(l.convoyGap) || 1.4, leadCarDecor: Boolean(l.leadCarDecor), turnCurvePct: Number.isFinite(Number(l.turnCurvePct)) ? Number(l.turnCurvePct) : 25, roadSmoothPct: Number.isFinite(Number(l.roadSmoothPct)) ? Number(l.roadSmoothPct) : 0, customCoords: roundCustomCoords(l.customCoords), cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
+    legs: (state.legs || []).map((l) => ({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, mode: l.mode, cost: l.cost, haltMins: l.haltMins, realTime: l.realTime, haltEffect: l.haltEffect, durSec: l.durSec, stageZoom: l.stageZoom, stageTilt: Number.isFinite(Number(l.stageTilt)) ? Number(l.stageTilt) : 48, carOffsetPct: Number.isFinite(Number(l.carOffsetPct)) ? Number(l.carOffsetPct) : (Number(state.camera.carOffsetPct) || 62), roadWidth: l.roadWidth, vehSize: l.vehSize, animSpeed: Math.max(0.2, Math.min(6.0, Number(l.animSpeed) || Number(state.vehicle.animSpeed) || 1.0)), variant: l.variant, modelAssetSlug: l.modelAssetSlug || '', trainCoaches: l.trainCoaches || null, flightColor: l.flightColor, roadPatternSlug: l.roadPatternSlug, roadLightsOn: l.roadLightsOn, roadLightStyle: l.roadLightStyle || 'wedding_colorful', roadLightGap: Number(l.roadLightGap) || 64, roadLightScale: Number(l.roadLightScale) || 1.15, headlightMode: l.headlightMode || 'auto', convoyCount: l.convoyCount, convoyGap: Number(l.convoyGap) || 1.4, leadCarDecor: Boolean(l.leadCarDecor), turnCurvePct: Number.isFinite(Number(l.turnCurvePct)) ? Number(l.turnCurvePct) : 25, roadSmoothPct: Number.isFinite(Number(l.roadSmoothPct)) ? Number(l.roadSmoothPct) : 0, customCoords: roundCustomCoords(l.customCoords), cameraMode: l.cameraMode, showLabels: l.showLabels, labelFilter: l.labelFilter || 'popular_cities', labelStyle: l.labelStyle || 'upright', labelSize: l.labelSize, soundMode: l.soundMode, rotOffset: l.rotOffset, pinSize: l.pinSize })),
     stops: (state.stops || []).map((st) => ({ id: st.id, name: st.name, lat: st.lat, lng: st.lng, km: st.km, enabled: st.enabled, color: st.color, fx: st.fx, fxIntensity: st.fxIntensity })),
     shops: (state.shops || []).map((sh) => ({ id: sh.id, name: sh.name, offer: sh.offer, lat: sh.lat, lng: sh.lng, km: sh.km, color: sh.color, displayStyle: sh.displayStyle, scale: sh.scale, orbitZoom: sh.orbitZoom, orbitSec: sh.orbitSec, hideHud: sh.hideHud, enabled: sh.enabled })),
     overlays: state.overlays || [],
@@ -6552,6 +6583,7 @@ function hydrateJourneyPayload(p, id, name) {
   if (p.trip) {
     Object.assign(state.trip, p.trip);
     state.trip.customCoords = roundCustomCoords(p.trip.customCoords);
+    if (!Number.isFinite(Number(state.trip.animSpeed))) state.trip.animSpeed = Number(state.vehicle.animSpeed) || 1.0;
   }
   if (p.camera) Object.assign(state.camera, p.camera);
   if (state.outro.enabled === undefined) state.outro.enabled = true;
@@ -7153,6 +7185,7 @@ async function applyAiPlan(plan, operation = 'replace') {
       roadSmoothPct: 0,
       roadWidth: 1.0,
       vehSize: 1.2,
+      animSpeed: 1.0,
       soundMode: 'auto',
       pinSize: 1.2
     };
