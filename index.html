@@ -510,6 +510,10 @@
               </select>
               <label class="row-between" style="margin-top:8px"><span class="hint">🌅 3D Sky Horizon</span><input id="chk-3d-sky" type="checkbox" checked /></label>
               <label class="row-between" style="margin-top:4px"><span class="hint">🏙️ 3D Buildings (Zoom 14+)</span><input id="chk-3d-buildings" type="checkbox" checked /></label>
+              <div class="row-between" style="margin-top:8px;padding-top:7px;border-top:1px solid #1e2d4a;">
+                <span class="hint">💾 Tile Cache: <strong id="lbl-tile-cache-count" style="color:#38bdf8;">0 tiles</strong></span>
+                <button id="btn-clear-tile-cache" type="button" class="btn-xs btn-danger" title="Clear local disk tile cache">Clear Cache</button>
+              </div>
             </div>
 
             <div class="card">
@@ -714,6 +718,7 @@
             <option value="720">720p (HD)</option>
             <option value="1080" selected>1080p (Full HD)</option>
           </select>
+          <button id="btn-preload-tiles" type="button" class="btn-secondary" style="width:auto;padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;" title="Preload Route Satellite Tiles to Local Disk Cache"><span class="ms-ico" style="font-size:15px;">download_for_offline</span> <span id="lbl-preload-tiles">Preload</span></button>
           <button id="btn-export-mp4" type="button" class="btn-export"><span class="ms-ico">download</span> Export MP4</button>
         </div>
       </main>

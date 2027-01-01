@@ -102,27 +102,26 @@ export function smoothRoadCoords(raw, mode = 'road') {
   const startLock = [raw[0][0], raw[0][1]];
   const endLock = [raw[raw.length - 1][0], raw[raw.length - 1][1]];
 
-  let pts;
-  if (isTrain) {
-    // Ultra-Smooth Railway Track: Douglas-Peucker (0.0042 deg) + 400m uniform resample + 6-pass Chaikin
-    const simplified = simplifyDouglasPeucker(raw, 0.0042);
-    pts = uniformResamplePolyline(simplified, 0.40);
-  } else {
-    const minStepKm = 0.16;
-    const resampled = [raw[0]];
-    let last = raw[0];
+  if (!isTrain) {
+    // Exact Road-Hugging Geometry for Car/Bike: preserve real OSRM highway vertices (only drop <8m micro-duplicates)
+    const exact = [startLock];
+    let last = startLock;
     for (let i = 1; i < raw.length - 1; i++) {
-      if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= minStepKm) {
-        resampled.push(raw[i]);
+      if (haversineKm(last[1], last[0], raw[i][1], raw[i][0]) >= 0.008) {
+        exact.push([raw[i][0], raw[i][1]]);
         last = raw[i];
       }
     }
-    resampled.push(raw[raw.length - 1]);
-    pts = resampled;
+    exact.push(endLock);
+    return exact;
   }
 
-  const passes = isTrain ? 6 : 4;
-  const maxPts = isTrain ? 9600 : 4800;
+  // Ultra-Smooth Railway Track: Douglas-Peucker (0.0042 deg) + 400m uniform resample + 6-pass Chaikin
+  const simplified = simplifyDouglasPeucker(raw, 0.0042);
+  let pts = uniformResamplePolyline(simplified, 0.40);
+
+  const passes = 6;
+  const maxPts = 9600;
   for (let pass = 0; pass < passes; pass++) {
     const next = [startLock];
     for (let i = 0; i < pts.length - 1; i++) {

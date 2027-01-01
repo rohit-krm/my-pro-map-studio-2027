@@ -2713,3 +2713,69 @@ input[type="range"] {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* ===== MOBILE 100dvh PREVIEW, PLAYBACK & EXPORT FIX (<= 768px) ===== */
+@media (max-width: 768px) {
+  #studio-view.studio-shell {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 52px;
+  }
+  #studio-view .workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: calc(100dvh - 102px) !important;
+    overflow: hidden !important;
+  }
+  .studio-shell.mob-mode-preview .stage-right {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto;
+    height: 100% !important;
+    min-height: 0 !important;
+    padding: 6px 8px 4px !important;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .studio-shell.mob-mode-preview .preview-viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .studio-shell.mob-mode-preview #preview-frame:not(.is-fullscreen) {
+    height: 100%;
+    max-height: calc(100dvh - 170px);
+    width: auto;
+    max-width: 100%;
+    aspect-ratio: 9 / 16;
+  }
+  .studio-shell.mob-mode-preview .playback-bar {
+    flex-shrink: 0;
+    height: auto !important;
+    min-height: 44px;
+    padding: 6px 8px !important;
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px !important;
+    background: #0a1224;
+    border: 1px solid #1e2d4a;
+    border-radius: 10px;
+  }
+  .studio-shell.mob-mode-preview .playback-bar .scrubber-inline {
+    flex: 1 1 110px;
+    min-width: 90px;
+  }
+  .studio-shell.mob-mode-preview .playback-bar .btn-play-compact,
+  .studio-shell.mob-mode-preview .playback-bar .btn-export {
+    padding: 6px 10px !important;
+    font-size: 11.5px !important;
+  }
+}

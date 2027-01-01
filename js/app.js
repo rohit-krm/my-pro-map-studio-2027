@@ -687,7 +687,9 @@ function setMobileStudioMode(mode = 'edit') {
   $('btn-mob-edit')?.classList.toggle('active', !isPreview);
   $('btn-mob-preview')?.classList.toggle('active', isPreview);
   if (isPreview) {
-    setTimeout(() => { resizeCanvas(); if (map) map.resize(); renderFrame(curSec, true, 0.033); }, 60);
+    const syncMob = () => { if (map) map.resize(); resizeCanvas(); renderFrame(curSec, true, 0.033); };
+    setTimeout(syncMob, 40);
+    setTimeout(syncMob, 160);
   }
 }
 
@@ -1982,6 +1984,7 @@ function initMap() {
   map = new maplibregl.Map({
     container: 'map',
     maxPitch: 75,
+    maxTileCacheSize: window.innerWidth <= 768 ? 60 : 140,
     style: buildMapStyleSpec(state.mapStyle),
     center: JAUNPUR_CONFIG.defaultCenter,
     zoom: state.hook.overviewZoom,
@@ -2424,7 +2427,7 @@ async function rebuildRoute() {
   const leg1Coords = await fetchRouteCoords(state.start, state.end, state.routeMode);
   const leg1Tbl = buildRouteTable(leg1Coords);
   const leg1Cost = Number(state.trip.cost) || 0;
-  segs.push({ kmStart: 0, kmEnd: leg1Tbl.totalKm, costStart: 0, costEnd: leg1Cost, mode: state.routeMode });
+  segs.push({ kmStart: 0, kmEnd: leg1Tbl.totalKm, coordStartIdx: 0, costStart: 0, costEnd: leg1Cost, mode: state.routeMode });
   allCoords = allCoords.concat(leg1Coords);
   kmCursor = leg1Tbl.totalKm;
   costCursor = leg1Cost;
@@ -2450,6 +2453,7 @@ async function rebuildRoute() {
     const segClockEnd = segClockStart + rMins;
     segs.push({
       kmStart: kmCursor, kmEnd: kmCursor + lt.totalKm,
+      coordStartIdx: Math.max(0, allCoords.length - 1),
       costStart: costCursor, costEnd: costCursor + lCost,
       mode: lg.mode || 'road',
       haltMins: hMins,
@@ -3573,17 +3577,16 @@ function renderFrame(sec, instant = false, dtHint = 0.033) {
     });
   }
 
-  // Active-stage-only doneCoords (segStartKm -> km) so Road/Rail progress never bleeds from/into other stages!
+  // Exact vertex-sliced doneCoords from active stage start -> pose.idx + exact [pose.lng, pose.lat] (ZERO field shortcutting!)
   const activeSegPre = stagePos.activeSeg || getActiveStageSegment(km);
   const doneStartKm = Number(activeSegPre?.kmStart) || 0;
   const doneSpanKm = Math.max(0, km - doneStartKm);
-  const doneCoords = [];
-  if (doneSpanKm > 0.002) {
-    const dSteps = Math.max(8, Math.min(90, Math.ceil(doneSpanKm * 4) + 10));
-    for (let di = 0; di <= dSteps; di++) {
-      const dp = sampleAtKm(state.routeTable, doneStartKm + (doneSpanKm * di) / dSteps);
-      if (dp) doneCoords.push([dp.lng, dp.lat]);
-    }
+  let doneCoords = [];
+  if (doneSpanKm > 0.002 && state.routeTable?.coords?.length >= 2) {
+    const startIdx = Math.max(0, Math.min(state.routeTable.coords.length - 1, Number(activeSegPre?.coordStartIdx) || 0));
+    const endIdx = Math.max(startIdx, Math.min(state.routeTable.coords.length - 1, Number(pose.idx) || startIdx));
+    doneCoords = state.routeTable.coords.slice(startIdx, endIdx + 1);
+    doneCoords.push([pose.lng, pose.lat]);
   }
   // Compute Vehicle Screen Pose FIRST (for real ground-illuminating headlights + clean Z-order!)
   const vp = projectToVirtual([pose.lng, pose.lat]);
@@ -4427,11 +4430,42 @@ $('btn-exp-start')?.addEventListener('click', async () => {
 
     const dtStep = 1 / fps;
     const frameUs = Math.round(1_000_000 / fps);
+    const origDocTitle = document.title;
+
+    const waitUntilTabVisible = () => new Promise((resolve) => {
+      if (!document.hidden || cancelExportFlag) { resolve(); return; }
+      document.title = '⏸ Export Paused — Return to Tab';
+      if ($('exp-status-text')) {
+        $('exp-status-text').textContent = '⏸ Paused (Tab hidden) — Tip: Keep this studio in a separate non-minimized window to work in other tabs while exporting';
+      }
+      const onVis = () => {
+        if (!document.hidden || cancelExportFlag) {
+          document.removeEventListener('visibilitychange', onVis);
+          clearInterval(chk);
+          document.title = origDocTitle;
+          resolve();
+        }
+      };
+      const chk = setInterval(() => {
+        if (cancelExportFlag || !document.hidden) onVis();
+      }, 250);
+      document.addEventListener('visibilitychange', onVis);
+    });
 
     for (let i = 0; i <= totalFrames; i++) {
       if (cancelExportFlag) break;
+      if (document.hidden) {
+        await waitUntilTabVisible();
+        if (cancelExportFlag) break;
+        await new Promise((r) => requestAnimationFrame(r));
+        try { map.triggerRepaint(); } catch {}
+      }
       renderFrame(i / fps, i === 0, dtStep);
       await waitTiles(tileWaitMaxMs, bgHelper.waitWorkerTick);
+      if (document.hidden && !cancelExportFlag) {
+        i--;
+        continue;
+      }
       cc.fillStyle = '#070b14';
       cc.fillRect(0, 0, outW, outH);
       cc.drawImage(mapCv, 0, 0, outW, outH);
@@ -4447,7 +4481,7 @@ $('btn-exp-start')?.addEventListener('click', async () => {
         const pct = Math.min(100, Math.round((i / Math.max(1, totalFrames)) * 100));
         if ($('exp-progress-fill')) $('exp-progress-fill').style.width = `${pct}%`;
         if ($('exp-progress-pct')) $('exp-progress-pct').textContent = `${pct}%`;
-        if ($('exp-status-text')) $('exp-status-text').textContent = `Encoding ${resTag} (${i}/${totalFrames}) • Exporting in background OK`;
+        if ($('exp-status-text')) $('exp-status-text').textContent = `Encoding ${resTag} (${i}/${totalFrames}) • Keep window visible (separate window OK)`;
       }
     }
 
@@ -7174,3 +7208,121 @@ $('btn-ed-add-text')?.addEventListener('click', () => {
   $('lp-overlays')?.classList.remove('hidden');
 });
 $('btn-ed-export')?.addEventListener('click', () => $('btn-export-mp4')?.click());
+
+
+// ==============================================================================
+// LOCAL SSD DISK TILE CACHE (sw.js) + ROUTE PRELOADER + CACHE MANAGER
+// ==============================================================================
+const TILE_CACHE_NAME = 'ms-tile-cache-v1';
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+async function refreshTileCacheCount() {
+  const el = $('lbl-tile-cache-count');
+  if (!el || typeof caches === 'undefined') return;
+  try {
+    const has = await caches.has(TILE_CACHE_NAME);
+    if (!has) { el.textContent = '0 tiles'; return; }
+    const cache = await caches.open(TILE_CACHE_NAME);
+    const keys = await cache.keys();
+    el.textContent = `${keys.length.toLocaleString()} tiles`;
+  } catch {
+    el.textContent = '0 tiles';
+  }
+}
+refreshTileCacheCount();
+
+$('btn-clear-tile-cache')?.addEventListener('click', async () => {
+  if (!window.confirm('Clear all locally cached satellite map tiles from disk?')) return;
+  try {
+    if (typeof caches !== 'undefined') await caches.delete(TILE_CACHE_NAME);
+    await refreshTileCacheCount();
+    toast('✓ Local tile cache cleared');
+  } catch {
+    toast('⚠️ Could not clear tile cache');
+  }
+});
+
+let preloadingTiles = false;
+let cancelPreloadFlag = false;
+
+function lngLatToTileXY(lng, lat, z) {
+  const n = Math.pow(2, z);
+  const x = Math.floor(((lng + 180) / 360) * n);
+  const latRad = (Math.max(-85, Math.min(85, lat)) * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+  return { x: Math.max(0, Math.min(n - 1, x)), y: Math.max(0, Math.min(n - 1, y)) };
+}
+
+function buildTileUrlForStyle(styleKey, z, x, y) {
+  const tpl = MAP_TILES[styleKey] || MAP_TILES.clean_sat;
+  return tpl.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
+}
+
+$('btn-preload-tiles')?.addEventListener('click', async () => {
+  if (preloadingTiles) {
+    cancelPreloadFlag = true;
+    return;
+  }
+  if (!hasValidEnd() || !state.routeTable) {
+    toast('Pehle Destination location set karein');
+    return;
+  }
+  preloadingTiles = true;
+  cancelPreloadFlag = false;
+  const lbl = $('lbl-preload-tiles');
+  const setLbl = (t) => { if (lbl) lbl.textContent = t; };
+  setLbl('0%');
+
+  try {
+    const urlSet = new Set();
+    const styleKey = state.mapStyle || 'clean_sat';
+    const maxZ = styleKey === 'esri_hd' ? 17 : 19;
+    const segs = state.legSegments || [];
+
+    segs.forEach((sg) => {
+      if (!Array.isArray(sg.coords) || sg.coords.length < 2) return;
+      const baseZ = Math.max(5, Math.min(maxZ, Math.round(Number(sg.stageZoom) || 14)));
+      const zooms = baseZ < maxZ ? [baseZ, baseZ + 1] : [baseZ];
+      const stepStride = Math.max(1, Math.floor(sg.coords.length / 80));
+      for (let i = 0; i < sg.coords.length; i += stepStride) {
+        const [lng, lat] = sg.coords[i];
+        for (const z of zooms) {
+          const { x, y } = lngLatToTileXY(lng, lat, z);
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              urlSet.add(buildTileUrlForStyle(styleKey, z, x + dx, y + dy));
+            }
+          }
+        }
+      }
+    });
+
+    const urls = Array.from(urlSet).slice(0, 900);
+    const total = urls.length;
+    if (!total) {
+      toast('No tiles to preload');
+      return;
+    }
+    const batchSize = 6;
+    let done = 0;
+    for (let i = 0; i < total; i += batchSize) {
+      if (cancelPreloadFlag) break;
+      const slice = urls.slice(i, i + batchSize);
+      await Promise.all(slice.map((u) => fetch(u, { mode: 'no-cors' }).catch(() => {})));
+      done = Math.min(total, i + slice.length);
+      setLbl(`${Math.round((done / total) * 100)}%`);
+    }
+    await refreshTileCacheCount();
+    toast(cancelPreloadFlag ? `Preload stopped (${done}/${total} tiles cached)` : `✓ Preloaded ${done} route tiles to disk cache!`);
+  } catch {
+    toast('⚠️ Tile preload failed');
+  } finally {
+    preloadingTiles = false;
+    cancelPreloadFlag = false;
+    setLbl('Preload');
+  }
+});
